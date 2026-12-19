@@ -80,6 +80,18 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
             }
         }
     }
+    // a turned JPEG picture: `Originals` moves the DCT blocks, no pixel is re-encoded (I7); sides off the block grid render below
+    if st.format == Format::Originals && turned {
+        if let PageSrc::Image { source } = &page.src {
+            if let SourceKind::Image { data, info } = &source.kind {
+                if info.kind == ImgKind::Jpeg {
+                    if let Some(bytes) = super::lossless::turn_jpeg(&data[..], info.orient, own) {
+                        return Ok(Made { bytes, rendered: false, pixels: 0 });
+                    }
+                }
+            }
+        }
+    }
     // a PDF page that is one plain JPEG: the picture's own bytes
     if st.format == Format::Originals && !turned {
         if let Some(bytes) = raw_jpeg(page) {

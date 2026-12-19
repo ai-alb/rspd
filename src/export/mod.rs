@@ -6,6 +6,7 @@ pub mod imgjob;
 pub mod imgpage;
 pub mod imgs;
 pub mod job;
+pub mod lossless;
 pub mod names;
 pub mod orig;
 pub mod pdf;
