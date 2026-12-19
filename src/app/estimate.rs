@@ -128,13 +128,17 @@ impl App {
         });
     }
 
-    /// The text of the dock: `Size ≈ 3.2 MB  ·  Selected ≈ 1.1 MB`; empty while there is no figure yet.
-    pub(super) fn estimate_text(&self) -> String {
-        let Some(all) = self.est.all else { return String::new() };
-        let mut text = format!("Size \u{2248} {}", fmt_size(all));
-        if let (Some(sel), true) = (self.est.sel, edit::selected(&self.items) > 0) {
-            text.push_str(&format!("  \u{b7}  Selected \u{2248} {}", fmt_size(sel)));
+    /// The size pills of the dock: all pages, selected pages. Empty while there is no figure yet, and in a picture mode
+    /// (the Export settings window has the picture estimate).
+    pub(super) fn estimate_parts(&self) -> (String, String) {
+        if self.export_images {
+            return (String::new(), String::new());
         }
-        text
+        let Some(all) = self.est.all else { return (String::new(), String::new()) };
+        let sel = match (self.est.sel, edit::selected(&self.items) > 0) {
+            (Some(size), true) => format!("Selected \u{2248} {}", fmt_size(size)),
+            _ => String::new(),
+        };
+        (format!("All \u{2248} {}", fmt_size(all)), sel)
     }
 }

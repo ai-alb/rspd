@@ -57,9 +57,22 @@ impl App {
     /// The dock's Export images button: opens the window.
     pub(super) fn open_images(&mut self, ctx: &egui::Context) {
         if self.can_export() {
-            self.images = Some(ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs));
+            let mut ask = ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs);
+            ask.name = self.fname.clone();
+            self.images = Some(ask);
             self.start_img_est(ctx);
         }
+    }
+
+    /// The dock's primary button in a picture mode: exports with the remembered options, no window (the selected
+    /// pages when some are selected, else all). `Export settings` opens the window to change them.
+    pub(super) fn start_images_bar(&mut self, ctx: &egui::Context) {
+        if !self.can_export() {
+            return;
+        }
+        let mut ask = ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs);
+        ask.name = self.fname.clone();
+        self.start_images(ctx, &ask);
     }
 
     /// Once a frame: the window, if open. Export closes it and opens the folder or Save window.

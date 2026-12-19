@@ -95,6 +95,51 @@ pub fn button(ui: &mut egui::Ui, rect: Rect, role: Role, icon: Option<glyph::Gly
     response.clicked() && enabled
 }
 
+/// Html `.seg`: a row of choices in one rounded box, the chosen one blue. `items` = (label, tip). Returns the index clicked.
+pub fn segmented(ui: &mut egui::Ui, items: &[(&str, &str)], chosen: usize) -> Option<usize> {
+    const PAD: f32 = 3.0;
+    const GAP: f32 = 2.0;
+    const H: f32 = 32.0;
+    let widths: Vec<f32> = items.iter().map(|(text, _)| ui.painter().layout_no_wrap((*text).to_owned(), theme::semibold(13.76), theme::TEXT).size().x + 26.0).collect();
+    let total = widths.iter().sum::<f32>() + GAP * items.len().saturating_sub(1) as f32 + 2.0 * PAD;
+    let (outer, _) = ui.allocate_exact_size(vec2(total, H + 2.0 * PAD), Sense::hover());
+    ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    let mut x = outer.left() + PAD;
+    let mut clicked = None;
+    for (i, ((text, tip), w)) in items.iter().zip(widths).enumerate() {
+        let r = Rect::from_min_size(pos2(x, outer.top() + PAD), vec2(w, H));
+        let response = ui.interact(r, ui.make_persistent_id(("segmented", *text)), Sense::click());
+        let on = i == chosen;
+        let hover = response.hovered();
+        let painter = ui.painter();
+        if on {
+            painter.rect(r, 7.0, theme::mix(theme::ACCENT, theme::SURF2, 0.55), Stroke::new(1.0, theme::mix(theme::ACCENT_TEXT, theme::SURF2, 0.55)), StrokeKind::Inside);
+        } else if hover {
+            painter.rect_filled(r, 7.0, theme::SURF3);
+        }
+        let colour = if on { Color32::WHITE } else if hover { theme::TEXT } else { theme::MUTED };
+        painter.text(r.center(), Align2::CENTER_CENTER, *text, theme::semibold(13.76), colour);
+        if response.clicked() && !on {
+            clicked = Some(i);
+        }
+        response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(*tip);
+        x += w + GAP;
+    }
+    clicked
+}
+
+/// Html `.szbox`: a round pill with a short figure; `blue` = the selected pages' one.
+pub fn pill(ui: &mut egui::Ui, text: &str, blue: bool, tip: &str) {
+    let colour = if blue { theme::ACCENT_TEXT } else { theme::TEXT };
+    let g = ui.painter().layout_no_wrap(text.to_owned(), theme::semibold(12.5), colour);
+    let (rect, response) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 26.0), Sense::hover());
+    let (fill, line) = if blue { (theme::mix(theme::ACCENT, theme::SURF2, 0.16), theme::mix(theme::ACCENT_TEXT, theme::LINE2, 0.5)) } else { (theme::SURF2, theme::LINE2) };
+    let painter = ui.painter();
+    painter.rect(rect, 13.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    painter.galley(rect.center() - g.size() / 2.0, g, colour);
+    response.on_hover_text(tip);
+}
+
 /// The button row of a dialog: right aligned, exactly one button high. A bare `with_layout` takes all the free height
 /// of a window, which stretched the Close box to a tall empty panel.
 pub fn button_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {

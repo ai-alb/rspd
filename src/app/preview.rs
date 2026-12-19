@@ -67,7 +67,7 @@ impl App {
         let format = if self.prefs.format == Format::Originals { Format::Png } else { self.prefs.format };
         let settings = Settings { format, dpi: self.prefs.dpi, quality: self.prefs.quality.round().clamp(1.0, 100.0) as u8 };
         let ext = render::ext_of(&page, own, format);
-        let base = names::file_name("combined");
+        let base = names::file_name(&self.fname);
         let src = page.source().map_or("", |s| stem(&s.name)).to_owned();
         let file = imgs::image_name(&self.prefs.pattern, &base, i, self.items.len().max(2), &src, page.page_no(), ext);
         let dir = page.source().and_then(|s| s.path.parent().map(PathBuf::from));

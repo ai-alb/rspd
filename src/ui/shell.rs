@@ -5,6 +5,7 @@ use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Margin, Rec
 
 use super::look::{self, Role};
 use super::{glyph, theme};
+use crate::export::imgs::Format;
 
 /// What the status line says.
 #[derive(Default)]
@@ -25,42 +26,114 @@ pub enum Pick {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Dock {
     Nothing,
+    /// The primary button in PDF mode.
     Create,
     Split,
+    /// The primary button in a picture mode.
     Images,
-    PdfOptions,
+    /// `Export settings`.
+    Settings,
 }
 
-/// The bottom bar, shown once there is something to say or there are pages: the status line on the left, then
-/// `Split & export...` (html `#split`), `Export images...` and the `Create PDF` button (html `#go`) on the right.
-pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool, size: &str) -> Dock {
+/// What the bottom bar shows and edits.
+pub struct DockArgs<'a> {
+    pub status: &'a Status,
+    pub show: bool,
+    pub can_export: bool,
+    /// Size pills (empty = hidden): all pages, selected pages.
+    pub all: String,
+    pub sel: String,
+    /// Pictures instead of one PDF.
+    pub images: &'a mut bool,
+    /// The picture format (used when `images`).
+    pub format: &'a mut Format,
+    /// The file name box.
+    pub name: &'a mut String,
+}
+
+/// Choices of the `Export as` switch, in order: PDF, then the picture formats.
+const AS: [(&str, &str); 5] = [
+    ("PDF", "One PDF file"),
+    ("PNG", "PNG pictures: lossless, large files"),
+    ("JPEG", "JPEG pictures: small files"),
+    ("WebP", "WebP pictures: smaller than JPEG"),
+    ("Originals", "Pictures as they are; a PDF page that is one plain JPEG gives that JPEG, other pages are rendered as JPEG"),
+];
+
+/// The bottom bar (html `.dock`, CSS 167-201): status line and size pills on top; below, `Export as` switch,
+/// file name, `Export settings`, then `Split & export...` and the primary button on the right.
+pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
+    let DockArgs { status, show, can_export, all, sel, images, format, name } = args;
     if !show {
         return Dock::Nothing;
     }
     let mut pressed = Dock::Nothing;
     let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 12));
     egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if look::flow(ui, Role::Primary, None, "Create PDF", "Save all pages as one PDF (Ctrl+S)", can_export) {
-                pressed = Dock::Create;
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(vec2(width, 28.0), Layout::right_to_left(Align::Center), |ui| {
+            let tip = "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size";
+            if !sel.is_empty() {
+                look::pill(ui, &sel, true, tip);
             }
-            if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Cols), "Split & export\u{2026}", "Save several PDFs: a new one every N pages, one per source file, or one per page range", can_export) {
-                pressed = Dock::Split;
-            }
-            if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Grid), "Export images\u{2026}", "Save pages as PNG or JPEG pictures, into a folder or one ZIP", can_export) {
-                pressed = Dock::Images;
-            }
-            if look::flow(ui, Role::Secondary, None, "PDF options\u{2026}", "Page size, orientation and margin of picture pages; Original or Compressed JPEG pictures", can_export) {
-                pressed = Dock::PdfOptions;
-            }
-            if !size.is_empty() {
-                ui.add_space(8.0);
-                let tip = "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size";
-                ui.label(RichText::new(size).font(theme::regular(13.0)).color(theme::MUTED)).on_hover_text(tip);
+            if !all.is_empty() {
+                look::pill(ui, &all, false, tip);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let colour = if status.bad { theme::ERR } else { theme::MUTED };
                 ui.label(RichText::new(if status.text.is_empty() { " " } else { &status.text }).font(theme::regular(13.0)).color(colour));
+            });
+        });
+        ui.add_space(8.0);
+        ui.allocate_ui_with_layout(vec2(width, 38.0), Layout::right_to_left(Align::Center), |ui| {
+            let (label, tip, ext) = if !*images {
+                ("Create PDF", "Save all pages as one PDF (Ctrl+S)", ".pdf")
+            } else {
+                match *format {
+                    Format::Png => ("Export PNGs", "Save the pages as PNG pictures (the selected ones when some are selected)", ".png"),
+                    Format::Jpeg => ("Export JPEGs", "Save the pages as JPEG pictures (the selected ones when some are selected)", ".jpg"),
+                    Format::Webp => ("Export WebPs", "Save the pages as WebP pictures (the selected ones when some are selected)", ".webp"),
+                    Format::Originals => ("Export originals", "Save the pictures as they are (the selected ones when some are selected)", "(own types)"),
+                }
+            };
+            if look::flow(ui, Role::Primary, None, label, tip, can_export) {
+                pressed = if *images { Dock::Images } else { Dock::Create };
+            }
+            if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Cols), "Split & export\u{2026}", "Save several PDFs: a new one every N pages, one per source file, or one per page range", can_export) {
+                pressed = Dock::Split;
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(RichText::new("Export as").font(theme::regular(12.8)).color(theme::MUTED));
+                let at = if *images {
+                    match *format {
+                        Format::Png => 1,
+                        Format::Jpeg => 2,
+                        Format::Webp => 3,
+                        Format::Originals => 4,
+                    }
+                } else {
+                    0
+                };
+                if let Some(i) = look::segmented(ui, &AS, at) {
+                    *images = i > 0;
+                    match i {
+                        1 => *format = Format::Png,
+                        2 => *format = Format::Jpeg,
+                        3 => *format = Format::Webp,
+                        4 => *format = Format::Originals,
+                        _ => {}
+                    }
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new("Filename").font(theme::regular(12.8)).color(theme::MUTED));
+                let edit = egui::TextEdit::singleline(&mut *name).desired_width(130.0).char_limit(80).font(theme::regular(13.0));
+                ui.add(edit).on_hover_text("Name of the file (a PDF), of the ZIP, or the {name} of the picture names. Characters Windows does not allow are removed");
+                ui.label(RichText::new(ext).font(theme::regular(13.0)).color(theme::MUTED));
+                ui.add_space(4.0);
+                if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Sliders), "Export settings", "Page size and margin, picture quality, sharpness and file names", can_export) {
+                    pressed = Dock::Settings;
+                }
             });
         });
     });

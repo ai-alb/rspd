@@ -74,6 +74,10 @@ pub struct App {
     images: Option<ImagesAsk>,
     /// The PDF options window is open.
     pdfopts: bool,
+    /// The bottom bar exports pictures (the format is `prefs.format`) instead of one PDF.
+    export_images: bool,
+    /// The file name box of the bottom bar.
+    fname: String,
     /// Page facts and Measure of the Export images window.
     img_est: Option<imgest::ImgEst>,
     /// Closing the window with pages loaded asks first.
@@ -121,6 +125,8 @@ impl App {
             split: None,
             images: None,
             pdfopts: false,
+            export_images: false,
+            fname: "combined".to_owned(),
             img_est: None,
             leave: leave::Leave::default(),
             scan: None,
@@ -572,11 +578,16 @@ impl eframe::App for App {
         };
         let pressed = toolbar::show(ui, bar);
         self.bar_action(pressed, &ctx);
-        match shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), self.can_export(), &self.estimate_text()) {
+        let (all, sel) = self.estimate_parts();
+        let show = !self.items.is_empty() || !self.status.text.is_empty();
+        let can_export = self.can_export();
+        let args = shell::DockArgs { status: &self.status, show, can_export, all, sel, images: &mut self.export_images, format: &mut self.prefs.format, name: &mut self.fname };
+        match shell::dock(ui, args) {
             Dock::Create => self.start_export(&ctx),
             Dock::Split => self.open_split(),
-            Dock::Images => self.open_images(&ctx),
-            Dock::PdfOptions => self.open_pdfopts(),
+            Dock::Images => self.start_images_bar(&ctx),
+            Dock::Settings if self.export_images => self.open_images(&ctx),
+            Dock::Settings => self.open_pdfopts(),
             Dock::Nothing => {}
         }
 

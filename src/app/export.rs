@@ -46,7 +46,8 @@ impl App {
             return;
         }
         let list = self.items.iter().map(|item| (item.page.clone(), item.rot)).collect();
-        self.ask_for_file(ctx, Plan { groups: vec![Group { list, src: None }], zip: false }, "combined.pdf");
+        let name = format!("{}.pdf", names::file_name(&self.fname));
+        self.ask_for_file(ctx, Plan { groups: vec![Group { list, src: None }], zip: false }, &name);
     }
 
     /// Export selected: the selected pages as one PDF (html `expSel`, 1632).
@@ -55,7 +56,8 @@ impl App {
         if list.is_empty() || !self.can_export() {
             return;
         }
-        self.ask_for_file(ctx, Plan { groups: vec![Group { list, src: None }], zip: false }, "combined-selected.pdf");
+        let name = format!("{}-selected.pdf", names::file_name(&self.fname));
+        self.ask_for_file(ctx, Plan { groups: vec![Group { list, src: None }], zip: false }, &name);
     }
 
     /// The dock's Split button: opens the Split window.
@@ -74,7 +76,8 @@ impl App {
             SplitAnswer::Go(text) => match self.split_plan(&text) {
                 Ok(plan) => {
                     self.split = None;
-                    let name = if plan.zip { "combined.zip".to_owned() } else { split::part_name("combined", 0, 1, plan.groups.first().and_then(|g| g.src.as_deref())) };
+                    let base = names::file_name(&self.fname);
+                    let name = if plan.zip { format!("{base}.zip") } else { split::part_name(&base, 0, 1, plan.groups.first().and_then(|g| g.src.as_deref())) };
                     self.ask_for_file(ctx, plan, &name);
                 }
                 Err(e) => {
