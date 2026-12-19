@@ -308,7 +308,7 @@ pub fn text_field(ui: &mut egui::Ui, salt: &str, text: &mut String, width: f32, 
         .margin(Margin::ZERO)
         .desired_width(inner.width())
         .min_size(vec2(inner.width(), HEIGHT - 2.0))
-        .vertical_align(Align::Center)
+        .align(egui::Align2::LEFT_CENTER)
         .font(theme::regular(14.0))
         .hint_text(hint)
         .password(password);
