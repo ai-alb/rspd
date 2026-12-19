@@ -8,6 +8,7 @@ use std::thread;
 
 use eframe::egui;
 
+use super::images::ImgPlan;
 use super::App;
 use crate::export::job::{Job, Made, Outcome, Part, Target};
 use crate::export::{names, split};
@@ -19,6 +20,8 @@ use crate::ui::split::{SplitAnswer, SplitAsk};
 pub enum Export {
     /// The Save window is open; the pages are as they were when the button was pressed.
     Choosing(Receiver<Option<PathBuf>>, Plan),
+    /// The folder (or ZIP) window of an image export is open.
+    Images(Receiver<Option<PathBuf>>, ImgPlan),
     Running(Job),
 }
 
@@ -101,7 +104,7 @@ impl App {
 
     /// Nothing is running and there are pages.
     pub(super) fn can_export(&self) -> bool {
-        !self.items.is_empty() && self.export.is_none() && self.split.is_none() && !self.adder.busy()
+        !self.items.is_empty() && self.export.is_none() && self.split.is_none() && self.images.is_none() && !self.adder.busy()
     }
 
     /// Opens the Save window in a thread (S8: starts in the folder of the first file).
@@ -143,6 +146,12 @@ impl App {
                 Err(TryRecvError::Empty) => self.export = Some(Export::Choosing(rx, plan)),
                 Err(TryRecvError::Disconnected) => self.say("The Save window did not open.", true),
             },
+            Some(Export::Images(rx, plan)) => match rx.try_recv() {
+                Ok(Some(path)) => self.export = Some(Export::Running(plan.start(path, ctx))),
+                Ok(None) => {}
+                Err(TryRecvError::Empty) => self.export = Some(Export::Images(rx, plan)),
+                Err(TryRecvError::Disconnected) => self.say("The window did not open.", true),
+            },
             Some(Export::Running(job)) => match job.poll() {
                 None => self.export = Some(Export::Running(job)),
                 Some(outcome) => self.export_done(outcome),
@@ -166,6 +175,7 @@ impl App {
                 };
                 self.say(text, false);
             }
+            Outcome::Images(saved) => self.images_done(saved),
             Outcome::Cancelled => self.say("Export cancelled. Nothing was saved.", false),
             Outcome::Failed(text) => self.say(text, true),
         }
@@ -177,14 +187,19 @@ impl App {
         let cancel = match export {
             Export::Choosing(_, plan) => {
                 let title = if plan.zip { "Save ZIP" } else { "Save PDF" };
-                let busy = Busy { title, detail: "Choose the file in the window that opened.", fraction: None, can_cancel: false };
+                let busy = Busy { title, detail: "Choose the file in the window that opened.", fraction: None, can_cancel: false, cancel_tip: "" };
+                busy::show(ctx, &busy)
+            }
+            Export::Images(_, plan) => {
+                let (title, detail) = if plan.zip { ("Save ZIP", "Choose the ZIP file in the window that opened.") } else { ("Choose folder", "Choose the folder in the window that opened.") };
+                let busy = Busy { title, detail, fraction: None, can_cancel: false, cancel_tip: "" };
                 busy::show(ctx, &busy)
             }
             Export::Running(job) => {
                 let (done, total) = (job.done(), job.total.max(1));
                 let detail = if job.cancelled() { "Cancelling\u{2026}".to_owned() } else { format!("{done} of {total} pages") };
-                let title = if job.files > 1 { "Creating PDFs" } else { "Creating PDF" };
-                let busy = Busy { title, detail: &detail, fraction: Some(done as f32 / total as f32), can_cancel: !job.cancelled() };
+                let tip = if job.title == "Creating images" { "Stop. Images already saved in a folder stay" } else { "Stop and save nothing (Esc)" };
+                let busy = Busy { title: job.title, detail: &detail, fraction: Some(done as f32 / total as f32), can_cancel: !job.cancelled(), cancel_tip: tip };
                 busy::show(ctx, &busy)
             }
         };
@@ -215,7 +230,7 @@ impl Plan {
 }
 
 /// The name always ends in `ext` (html adds it to the file name box).
-fn with_ext(path: PathBuf, ext: &str) -> PathBuf {
+pub(super) fn with_ext(path: PathBuf, ext: &str) -> PathBuf {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
         return path;
     }
@@ -226,7 +241,7 @@ fn with_ext(path: PathBuf, ext: &str) -> PathBuf {
 }
 
 /// File size for the status line.
-fn size(bytes: usize) -> String {
+pub(super) fn size(bytes: usize) -> String {
     const KB: f64 = 1024.0;
     let b = bytes as f64;
     if b >= KB * KB {

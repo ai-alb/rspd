@@ -27,10 +27,11 @@ pub enum Dock {
     Nothing,
     Create,
     Split,
+    Images,
 }
 
 /// The bottom bar, shown once there is something to say or there are pages: the status line on the left, then
-/// `Split & export...` (html `#split`) and the `Create PDF` button (html `#go`) on the right.
+/// `Split & export...` (html `#split`), `Export images...` and the `Create PDF` button (html `#go`) on the right.
 pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) -> Dock {
     if !show {
         return Dock::Nothing;
@@ -44,6 +45,9 @@ pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) ->
             }
             if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Cols), "Split & export\u{2026}", "Save several PDFs: a new one every N pages, one per source file, or one per page range", can_export) {
                 pressed = Dock::Split;
+            }
+            if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Grid), "Export images\u{2026}", "Save pages as PNG or JPEG pictures, into a folder or one ZIP", can_export) {
+                pressed = Dock::Images;
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let colour = if status.bad { theme::ERR } else { theme::MUTED };

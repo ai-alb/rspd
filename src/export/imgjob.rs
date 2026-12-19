@@ -52,6 +52,9 @@ pub struct Saved {
     pub renamed: usize,
     /// Stopped by the person; `files` were saved before that (folder only).
     pub cancelled: bool,
+    /// Name of the first and of the last file, for the message.
+    pub first: String,
+    pub last: String,
 }
 
 /// Starts the export on its own thread.
@@ -63,11 +66,12 @@ pub fn start(plan: Plan, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
 fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
     let n = plan.items.len();
     let mut zipped: Vec<(String, Vec<u8>)> = Vec::new();
+    let (first, last) = (plan.names.first().cloned().unwrap_or_default(), plan.names.last().cloned().unwrap_or_default());
     let (mut bytes, mut rendered, mut renamed, mut saved) = (0, 0, 0, 0);
     for (i, ((page, own), name)) in plan.items.iter().zip(&plan.names).enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return match &plan.dest {
-                Dest::Folder(dir) => Outcome::Images(Saved { path: dir.clone(), files: saved, bytes, place: Place::Folder, rendered, renamed, cancelled: true }),
+                Dest::Folder(dir) => Outcome::Images(Saved { path: dir.clone(), files: saved, bytes, place: Place::Folder, rendered, renamed, cancelled: true, first, last }),
                 Dest::Zip(_) => Outcome::Cancelled,
             };
         }
@@ -90,7 +94,7 @@ fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn()
         done.store(i + 1, Ordering::Relaxed);
         repaint();
     }
-    let result = |path: PathBuf, place: Place| Outcome::Images(Saved { path, files: n, bytes, place, rendered, renamed, cancelled: false });
+    let result = |path: PathBuf, place: Place| Outcome::Images(Saved { path, files: n, bytes, place, rendered, renamed, cancelled: false, first: first.clone(), last: last.clone() });
     match &plan.dest {
         Dest::Folder(dir) => result(dir.clone(), Place::Folder),
         Dest::Zip(path) => {

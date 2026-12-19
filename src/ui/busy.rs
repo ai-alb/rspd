@@ -11,6 +11,8 @@ pub struct Busy<'a> {
     /// 0 to 1; `None` when the amount is not known (no bar).
     pub fraction: Option<f32>,
     pub can_cancel: bool,
+    /// Hover text of the Cancel button.
+    pub cancel_tip: &'a str,
 }
 
 /// Dims the window and takes every click, so a box on top is the only thing that works.
@@ -52,7 +54,7 @@ pub fn show(ctx: &egui::Context, busy: &Busy<'_>) -> bool {
             if busy.can_cancel {
                 ui.add_space(14.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    cancel = look::flow(ui, Role::Secondary, None, "Cancel", "Stop and save nothing (Esc)", true);
+                    cancel = look::flow(ui, Role::Secondary, None, "Cancel", busy.cancel_tip, true);
                 });
             }
         });
