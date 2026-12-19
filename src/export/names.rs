@@ -23,7 +23,7 @@ pub fn file_name(input: &str) -> String {
     }
 }
 
-fn is_reserved(name: &str) -> bool {
+pub(super) fn is_reserved(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     if matches!(n.as_str(), "con" | "prn" | "aux" | "nul") {
         return true;
