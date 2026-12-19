@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use pdf_writer::writers::{Catalog, DocumentInfo, ImageXObject, Page, Pages};
 use pdf_writer::{Chunk, Obj, Ref, Stream};
 
-/// Buffer size at which the written objects go to the file.
-const FLUSH_AT: usize = 32 << 20;
+/// Buffer size at which the written objects go to the file (1 GiB: 32 GB RAM, small exports touch the disk once).
+const FLUSH_AT: usize = 1 << 30;
 
 /// A writer that only counts bytes (size estimate).
 pub struct Count(pub u64);
