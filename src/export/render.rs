@@ -3,6 +3,7 @@
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use hayro_syntax::Pdf;
 use image::codecs::jpeg::JpegEncoder;
@@ -155,11 +156,20 @@ fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi) -> Result<RgbImage, St
     if pw == 0 || ph == 0 {
         return Err("The page came out empty.".to_owned());
     }
-    // opaque (white background): the colour bytes are the picture
-    let mut rgb = Vec::with_capacity(pw as usize * ph as usize * 3);
-    for px in pixmap.data_as_u8_slice().chunks_exact(4) {
-        rgb.extend_from_slice(&px[..3]);
+    // opaque (white background): the colour bytes are the picture. The pixmap's own buffer is packed to RGB in place
+    // (R1: a second 360 MB copy next to the 480 MB buffer of a 120 MP page is gone).
+    let n = pw as usize * ph as usize;
+    let mut rgb = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+    if rgb.len() < n * 4 {
+        return Err("The page came out damaged.".to_owned());
     }
+    for i in 0..n {
+        let (r, g, b) = (rgb[i * 4], rgb[i * 4 + 1], rgb[i * 4 + 2]);
+        rgb[i * 3] = r;
+        rgb[i * 3 + 1] = g;
+        rgb[i * 3 + 2] = b;
+    }
+    rgb.truncate(n * 3);
     let img = RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| "The page came out damaged.".to_owned())?;
     Ok(turn(img, own))
 }
