@@ -228,7 +228,7 @@ fn make(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
 fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     match &page.src {
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf_thumb(pdf, *index, bucket),
+            SourceKind::Pdf { pdf, .. } => pdf_thumb(pdf, *index, bucket, page.skew_deg()),
             SourceKind::Image { .. } => None,
         },
         PageSrc::Image { source } => match &source.kind {
@@ -239,8 +239,8 @@ fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
-/// The page on white, `bucket` pixels wide.
-fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+/// The page on white, `bucket` pixels wide, straightened by `skew` degrees (the corners it uncovers are white).
+fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32, skew: f32) -> Option<(u32, u32, Vec<u8>)> {
     let pages = pdf.pages();
     let page = pages.get(index)?;
     let (w, h) = page.render_dimensions();
@@ -261,7 +261,14 @@ fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32) -> Option<(u32, u32, Vec<u8>)
     if pw == 0 || ph == 0 {
         return None;
     }
-    Some((pw, ph, pixmap.data_as_u8_slice().to_vec()))
+    let data = pixmap.data_as_u8_slice().to_vec();
+    if skew == 0.0 {
+        return Some((pw, ph, data));
+    }
+    // opaque on white: turn the small copy
+    let img = image::RgbaImage::from_raw(pw, ph, data)?;
+    let img = crate::io::skew::rotate(DynamicImage::ImageRgba8(img), skew).into_rgba8();
+    Some((img.width(), img.height(), img.into_raw()))
 }
 
 /// Decoded pictures in flight (R13): a worker waits while the sum of the estimates is above `DECODE_CAP`.

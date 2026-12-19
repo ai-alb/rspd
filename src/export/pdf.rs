@@ -158,7 +158,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
                 let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id));
-                let place = copier::place(src_page, *own, o);
+                let place = copier::place(src_page, *own, o, page.skew_deg());
                 let annots = copier.links(&mut out, &mut alloc, src_page, &targets, dropped, place.as_ref());
                 copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref());
             }

@@ -6,6 +6,12 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
+use hayro_syntax::Pdf;
+use image::{DynamicImage, RgbaImage};
+
 use crate::io::skew::{self, Skew};
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -97,9 +103,13 @@ pub fn centi(angle: f32) -> i16 {
     (angle.clamp(-skew::MAX_MANUAL, skew::MAX_MANUAL) * 100.0).round() as i16
 }
 
-/// The skew of a picture page, measured on the picture as it is shown (EXIF turn applied) without any angle it has now.
-/// `None` for a page that is not a picture or cannot be read.
+/// The skew of a page, measured on the picture as it is shown (EXIF turn applied) without any angle it has now.
+/// `None` for a blank page or one that cannot be read.
 pub(crate) fn look(page: &Page) -> Option<Skew> {
+    if let PageSrc::Pdf { source, index } = &page.src {
+        let SourceKind::Pdf { pdf, .. } = &source.kind else { return None };
+        return Some(skew::detect(&render_look(pdf, *index)?));
+    }
     let PageSrc::Image { source } = &page.src else { return None };
     let SourceKind::Image { data, info } = &source.kind else { return None };
     let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * if info.kind == crate::io::imghead::ImgKind::Avif { 13 } else { 9 });
@@ -112,6 +122,31 @@ pub(crate) fn look(page: &Page) -> Option<Skew> {
         img = img.thumbnail(((f64::from(w) * k).round() as u32).max(1), ((f64::from(h) * k).round() as u32).max(1));
     }
     Some(skew::detect(&img))
+}
+
+/// A PDF page on white, about `LOOK_SIDE` pixels on the long side (never a larger scale than 1 pixel a point doubled).
+fn render_look(pdf: &Pdf, index: usize) -> Option<DynamicImage> {
+    let pages = pdf.pages();
+    let page = pages.get(index)?;
+    let (w, h) = page.render_dimensions();
+    // also false for NaN
+    if !(w >= 1.0 && h >= 1.0) {
+        return None;
+    }
+    let scale = (LOOK_SIDE as f32 / w.max(h)).min(4.0);
+    let cache = RenderCache::new();
+    let pixmap = render(
+        page,
+        &cache,
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+    );
+    let (pw, ph) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+    if pw == 0 || ph == 0 {
+        return None;
+    }
+    RgbaImage::from_raw(pw, ph, pixmap.data_as_u8_slice().to_vec()).map(DynamicImage::ImageRgba8)
 }
 
 #[cfg(test)]

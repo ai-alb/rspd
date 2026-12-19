@@ -97,7 +97,7 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
         }
     }
     // a PDF page that is one plain JPEG: the picture's own bytes
-    if st.format == Format::Originals && !turned {
+    if st.format == Format::Originals && !turned && page.skew == 0 {
         if let Some(bytes) = raw_jpeg(page) {
             return Ok(Made { bytes, rendered: false, pixels: 0 });
         }
@@ -105,7 +105,7 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
     let img = match &page.src {
         PageSrc::Blank { .. } => blank_image(page, own, st.dpi),
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, st.dpi)?,
+            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, st.dpi, page.skew_deg())?,
             SourceKind::Image { .. } => return Err("The page has no source.".to_owned()),
         },
         PageSrc::Image { source } => match &source.kind {
@@ -152,7 +152,8 @@ fn blank_image(page: &Page, own: u16, dpi: Dpi) -> RgbImage {
     RgbImage::from_pixel(pw, ph, Rgb([255, 255, 255]))
 }
 
-fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
+/// The page as a picture, turned by `own`, then straightened by `skew` degrees about its middle (white corners).
+fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32) -> Result<RgbImage, String> {
     let pages = pdf.pages();
     let page = pages.get(index).ok_or_else(|| "The page was not found in its file.".to_owned())?;
     let (w, h) = page.render_dimensions();
@@ -191,7 +192,11 @@ fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi) -> Result<RgbImage, St
     }
     rgb.truncate(n * 3);
     let img = RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| "The page came out damaged.".to_owned())?;
-    Ok(turn(img, own))
+    let img = turn(img, own);
+    if skew == 0.0 {
+        return Ok(img);
+    }
+    Ok(crate::io::skew::rotate(DynamicImage::ImageRgb8(img), skew).into_rgb8())
 }
 
 /// A picture on white (transparent parts become white, as the html canvas does).

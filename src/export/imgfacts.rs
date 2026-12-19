@@ -28,7 +28,9 @@ pub fn facts(page: &Page, own: u16) -> Facts {
                 match pages.get(*index) {
                     Some(p) => {
                         let (pic, native) = orig::picture_facts(p);
-                        What::Pdf { pic, native, raw: orig::raw_jpeg(p).map(|bytes| bytes.len() as u64) }
+                        // a straightened page is no longer the stored picture
+                        let raw = if page.skew == 0 { orig::raw_jpeg(p).map(|bytes| bytes.len() as u64) } else { None };
+                        What::Pdf { pic, native, raw }
                     }
                     None => What::Pdf { pic: None, native: None, raw: None },
                 }

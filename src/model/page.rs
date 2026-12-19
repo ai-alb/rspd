@@ -28,8 +28,9 @@ pub struct Page {
     pub h: f32,
     /// The part of a picture that is kept (a picture page only). A crop is a new page: a `Page` never changes.
     pub crop: Option<Crop>,
-    /// Turn that straightens a scanned picture, in hundredths of a degree, clockwise, 0 = none (a picture page only).
-    /// It is applied to the whole picture (same canvas size) before the crop, so a crop stays valid. A new angle is a new page.
+    /// Turn that straightens a scanned page, in hundredths of a degree, clockwise, 0 = none (not a blank page).
+    /// A picture is turned whole (same canvas size) before the crop, so a crop stays valid; a PDF page keeps its box and its
+    /// content is turned about the middle. A new angle is a new page.
     pub skew: i16,
     /// Card badge of a PDF page (biggest picture): `(text, tooltip)` = (`JPEG \u{b7} 1.2 MB`, `Original picture: JPEG \u{b7} 800 \u{d7} 600 px \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
     pub badge: OnceLock<Option<(String, String)>>,
@@ -87,10 +88,17 @@ impl Page {
         f32::from(self.skew) / 100.0
     }
 
-    /// A new page of the same picture and crop, straightened by `skew` hundredths of a degree (0 = not turned), new id and
-    /// own thumbnail key. `None` when this is not a picture page.
+    /// A picture or a PDF page can be straightened, a blank page cannot.
+    pub fn can_straighten(&self) -> bool {
+        !matches!(self.src, PageSrc::Blank { .. })
+    }
+
+    /// A new page of the same picture (or PDF page) and crop, straightened by `skew` hundredths of a degree (0 = not turned),
+    /// new id and own thumbnail key. `None` for a blank page.
     pub fn straightened(&self, id: u64, skew: i16) -> Option<Self> {
-        self.full_size()?;
+        if !self.can_straighten() {
+            return None;
+        }
         let mut page = Self::new(id, self.src.clone(), self.w, self.h);
         page.crop = self.crop;
         page.skew = skew;

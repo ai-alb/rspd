@@ -81,6 +81,8 @@ fn degrees(r: Rotation) -> i32 {
 pub struct Place {
     w: f32,
     h: f32,
+    /// The page is put on a page of another size (`Options.fit_pdf`); false = only turned about its middle (`UserUnit` stays).
+    resized: bool,
     m: [f64; 6],
     /// The crop box inside the media box: x, y, width, height.
     bx: [f64; 4],
@@ -92,9 +94,12 @@ impl Place {
     }
 }
 
-/// `None` when the pages keep their size (option off, a picture-fit size, or a page without a usable box).
-pub fn place(page: &Page<'_>, own: u16, o: &Options) -> Option<Place> {
-    if !resizes(o) {
+/// `None` when the pages keep their size and are not straightened (option off, a picture-fit size, or a page without a
+/// usable box). `skew` = straightening turn in degrees, clockwise, about the middle of the shown page (0 = none).
+pub fn place(page: &Page<'_>, own: u16, o: &Options, skew: f32) -> Option<Place> {
+    let resized = resizes(o);
+    let skew = if skew.is_finite() { skew } else { 0.0 };
+    if !resized && skew == 0.0 {
         return None;
     }
     let b = page.intersected_crop_box();
@@ -104,7 +109,7 @@ pub fn place(page: &Page<'_>, own: u16, o: &Options) -> Option<Place> {
     }
     let t = (degrees(page.rotation()) + i32::from(own)).rem_euclid(360);
     let (vw, vh) = if t == 90 || t == 270 { (bh, bw) } else { (bw, bh) };
-    let (pw, ph, margin) = page_dims(vw as f32, vh as f32, o);
+    let (pw, ph, margin) = if resized { page_dims(vw as f32, vh as f32, o) } else { (vw as f32, vh as f32, 0.0) };
     let (pw, ph, margin) = (f64::from(pw), f64::from(ph), f64::from(margin));
     // the scale does not depend on `UserUnit`: it only scales the page size, which cancels out
     let k = ((pw - 2.0 * margin) / vw).min((ph - 2.0 * margin) / vh);
@@ -117,8 +122,19 @@ pub fn place(page: &Page<'_>, own: u16, o: &Options) -> Option<Place> {
         270 => [0.0, 1.0, -1.0, 0.0, bh + y0, -x0],
         _ => [1.0, 0.0, 0.0, 1.0, -x0, -y0],
     };
-    let m = [a * k, b2 * k, c * k, d * k, e * k + (pw - vw * k) / 2.0, f * k + (ph - vh * k) / 2.0];
-    Some(Place { w: pw as f32, h: ph as f32, m, bx: [x0, y0, bw, bh] })
+    let mut m = [a * k, b2 * k, c * k, d * k, e * k + (pw - vw * k) / 2.0, f * k + (ph - vh * k) / 2.0];
+    if skew != 0.0 {
+        m = turn_about(m, f64::from(skew), pw / 2.0, ph / 2.0);
+    }
+    Some(Place { w: pw as f32, h: ph as f32, resized, m, bx: [x0, y0, bw, bh] })
+}
+
+/// The matrix `m` followed by a clockwise turn of `deg` degrees about (`cx`, `cy`) (PDF y points up, so clockwise is
+/// `[cos, -sin, sin, cos]`).
+fn turn_about(m: [f64; 6], deg: f64, cx: f64, cy: f64) -> [f64; 6] {
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let (ex, fy) = (m[4] - cx, m[5] - cy);
+    [cs * m[0] + sn * m[1], -sn * m[0] + cs * m[1], cs * m[2] + sn * m[3], -sn * m[2] + cs * m[3], cs * ex + sn * fy + cx, -sn * ex + cs * fy + cy]
 }
 
 impl<'a> Copier<'a> {
@@ -288,8 +304,8 @@ impl<'a> Copier<'a> {
                 }
             }
         }
-        // `UserUnit` only scales the page size: not copied when the page is put on another size
-        let keys: &[&[u8]] = if place.is_some() { &[b"Group"] } else { &[b"Group", b"UserUnit"] };
+        // `UserUnit` only scales the page size: not copied when the page is put on another size (kept when it is only turned)
+        let keys: &[&[u8]] = if place.is_some_and(|pl| pl.resized) { &[b"Group"] } else { &[b"Group", b"UserUnit"] };
         for key in keys {
             if let Some(value) = raw.get_raw::<Object<'_>>(key) {
                 self.value(value, w.insert(Name(key)), alloc, 0);
@@ -450,5 +466,35 @@ fn number(n: &Number, obj: Obj<'_>) {
     } else {
         // NaN or beyond f32: pdf-writer would write `inf` / `NaN` as text (R42)
         obj.primitive(0_i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_about;
+
+    fn at(m: [f64; 6], x: f64, y: f64) -> (f64, f64) {
+        (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+    }
+
+    #[test]
+    fn turn_is_clockwise_about_the_middle() {
+        let id = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let m = turn_about(id, 90.0, 50.0, 50.0);
+        // the middle stays, the right middle goes to the bottom middle, the top middle to the right middle
+        let (x, y) = at(m, 50.0, 50.0);
+        assert!((x - 50.0).abs() < 1e-9 && (y - 50.0).abs() < 1e-9);
+        let (x, y) = at(m, 100.0, 50.0);
+        assert!((x - 50.0).abs() < 1e-9 && y.abs() < 1e-9);
+        let (x, y) = at(m, 50.0, 100.0);
+        assert!((x - 100.0).abs() < 1e-9 && (y - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn turn_follows_an_earlier_matrix() {
+        // shifted by (10, 0) first, then turned 180 about (50, 50): (0, 0) -> (10, 0) -> (90, 100)
+        let m = turn_about([1.0, 0.0, 0.0, 1.0, 10.0, 0.0], 180.0, 50.0, 50.0);
+        let (x, y) = at(m, 0.0, 0.0);
+        assert!((x - 90.0).abs() < 1e-9 && (y - 100.0).abs() < 1e-9);
     }
 }

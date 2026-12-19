@@ -21,11 +21,11 @@ impl App {
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| (item.sel || !any) && item.page.full_size().is_some())
+            .filter(|(_, item)| (item.sel || !any) && item.page.can_straighten())
             .map(|(i, item)| (i, item.page.clone()))
             .collect();
         if pages.is_empty() {
-            self.say("There is no picture to straighten. Only pictures (not PDF pages) can be straightened.", true);
+            self.say("There is no page to straighten.", true);
             return;
         }
         let again = ctx.clone();

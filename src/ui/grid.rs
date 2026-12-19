@@ -425,6 +425,12 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
                 _ => None,
             },
             // read from the page, not cloned: the tip is only copied when it is shown (R44)
+            PageSrc::Pdf { .. } if page.skew != 0 => {
+                // straightened: the picture inside is kept as it is, the page content is turned (lossless)
+                let (t, tip) = page.badge.get().and_then(|b| b.as_ref()).map_or(("", ""), |(t, tip)| (t.as_str(), tip.as_str()));
+                let text = if t.is_empty() { "straightened".to_owned() } else { format!("{t} \u{b7} straightened") };
+                Some((Cow::Owned(text), Cow::Owned(format!("{}Turned {:.2}\u{b0} to straighten: the page content is turned, nothing is resampled in the PDF", if tip.is_empty() { String::new() } else { format!("{tip}. ") }, page.skew_deg().abs()))))
+            }
             PageSrc::Pdf { .. } => page.badge.get().and_then(|b| b.as_ref()).map(|(t, tip)| (Cow::Borrowed(t.as_str()), Cow::Borrowed(tip.as_str()))),
             PageSrc::Blank { .. } => None,
         };
