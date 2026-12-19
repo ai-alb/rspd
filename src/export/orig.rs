@@ -249,16 +249,31 @@ pub fn picture_facts(page: &Page<'_>) -> (Option<Pic>, Option<f64>) {
     (best.map(|b| Pic { one: count == 1, ..b }), (native > 0.0).then_some(native))
 }
 
-/// Gray or RGB, also as an ICC profile with 1 or 3 components; CMYK stays out (html `csOk`).
-fn colour_ok(d: &Dict<'_>) -> bool {
+/// Components of a colour space that may be saved as it is: 1 for gray, 3 for RGB, also as an ICC profile with 1 or 3
+/// components; CMYK stays out (html `csOk`). `None` = render the page instead.
+fn colour_comps(d: &Dict<'_>) -> Option<u8> {
     if let Some(n) = d.get::<Name<'_>>(b"ColorSpace") {
-        return &*n == &b"DeviceRGB"[..] || &*n == &b"DeviceGray"[..];
+        return if &*n == &b"DeviceRGB"[..] {
+            Some(3)
+        } else if &*n == &b"DeviceGray"[..] {
+            Some(1)
+        } else {
+            None
+        };
     }
-    let Some(a) = d.get::<hayro_syntax::object::Array<'_>>(b"ColorSpace") else { return false };
+    let a = d.get::<hayro_syntax::object::Array<'_>>(b"ColorSpace")?;
     let mut it = a.flex_iter();
-    let is_icc = it.next::<Name<'_>>().is_some_and(|n| &*n == &b"ICCBased"[..]);
-    let comps = it.next::<Stream<'_>>().and_then(|s| s.dict().get::<f64>(b"N"));
-    is_icc && matches!(comps, Some(n) if (n - 1.0).abs() < 0.5 || (n - 3.0).abs() < 0.5)
+    if !it.next::<Name<'_>>().is_some_and(|n| &*n == &b"ICCBased"[..]) {
+        return None;
+    }
+    let n = it.next::<Stream<'_>>().and_then(|s| s.dict().get::<f64>(b"N"))?;
+    if (n - 1.0).abs() < 0.5 {
+        Some(1)
+    } else if (n - 3.0).abs() < 0.5 {
+        Some(3)
+    } else {
+        None
+    }
 }
 
 /// No `/Decode` array, or one that changes nothing (`[0 1 0 1 ...]`): an inverting one would show other colours.
@@ -292,7 +307,13 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     let img = found?;
     let d = img.dict();
     let filters = img.filters();
-    if filters.len() != 1 || filters[0] != Filter::DctDecode || !colour_ok(d) || !decode_plain(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
+    if filters.len() != 1 || filters[0] != Filter::DctDecode || !decode_plain(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
+        return None;
+    }
+    // the JPEG must hold what the colour space says: 8 bit, 1 or 3 components (R61)
+    let want = colour_comps(d)?;
+    let sof = jpeg_sof(&img.raw_data())?;
+    if sof.precision != 8 || sof.comps != want {
         return None;
     }
     // no vector drawing may be on the page (R4); the picture must cover the page (R52), stand upright, and no text
@@ -327,6 +348,5 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     if drawn != bytes.len() as u64 {
         return None;
     }
-    jpeg_sof(&bytes)?;
     Some(bytes)
 }
