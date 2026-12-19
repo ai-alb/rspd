@@ -39,7 +39,7 @@ impl App {
             self.stop_img_est();
         }
         let info = if pictures { self.image_info(ctx) } else { Info::default() };
-        let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, &info);
+        let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info);
         if out.measure {
             self.start_measure(ctx);
         }

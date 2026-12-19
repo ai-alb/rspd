@@ -106,8 +106,9 @@ pub fn summary(p: &Prefs, name: &str) -> String {
 }
 
 /// The popover, opening above `at` (the `Export settings` button). Edits `prefs` in place.
-/// Esc, a click outside it and outside the button, and Done close it.
-pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, info: &Info) -> Out {
+/// Esc, a click outside it and outside the bottom bar (`bar`), and Done close it. A click in the bar (another
+/// format, the file name) keeps it open; the `Export settings` button itself toggles it.
+pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: Rect, info: &Info) -> Out {
     // Esc and clicks belong to an open list (sharpness, size) first
     let list_open = egui::Popup::is_any_open(ctx);
     let screen = ctx.content_rect();
@@ -175,7 +176,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, info: 
         });
     let rect = shown.response.rect;
     if !list_open {
-        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p) && !at.contains(p)));
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p) && !at.contains(p) && !bar.contains(p)));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             out.close = true;
         }

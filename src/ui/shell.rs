@@ -53,6 +53,8 @@ pub struct DockArgs<'a> {
     pub open: bool,
     /// Gets the box of the `Export settings` button (the popover opens above it).
     pub settings_at: &'a mut Rect,
+    /// Gets the box of the whole bar: a click in it does not close the settings popover.
+    pub dock_at: &'a mut Rect,
     /// Muted chip after the button: what the settings are now. Left out when the bar is too narrow.
     pub summary: &'a str,
 }
@@ -69,13 +71,14 @@ const AS: [(&str, &str); 5] = [
 /// The bottom bar (html `.dock`, CSS 167-201): one row with `Export as` switch, file name, `Export settings`, then the
 /// size pills, `Split & export...` and the primary button on the right. The status line is above, only when it has text.
 pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
-    let DockArgs { status, show, can_export, all, sel, images, format, name, open, settings_at, summary } = args;
+    let DockArgs { status, show, can_export, all, sel, images, format, name, open, settings_at, dock_at, summary } = args;
     if !show {
+        *dock_at = Rect::NOTHING;
         return Dock::Nothing;
     }
     let mut pressed = Dock::Nothing;
     let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 12));
-    egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
+    let bar = egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
         let width = ui.available_width();
         // the status line takes room only while it has something to say
         if !status.text.is_empty() {
@@ -152,6 +155,7 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
             });
         });
     });
+    *dock_at = bar.response.rect;
     pressed
 }
 

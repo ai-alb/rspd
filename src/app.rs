@@ -73,6 +73,8 @@ pub struct App {
     xopts: bool,
     /// Where the dock drew the `Export settings` button (the popover opens above it).
     settings_at: egui::Rect,
+    /// The whole bottom bar (clicks in it keep the settings popover open).
+    dock_at: egui::Rect,
     /// The file name box of the bottom bar.
     fname: String,
     /// Page facts and Measure of the Export settings popover (picture modes).
@@ -124,6 +126,7 @@ impl App {
             split: None,
             xopts: false,
             settings_at: egui::Rect::NOTHING,
+            dock_at: egui::Rect::NOTHING,
             fname: "combined".to_owned(),
             img_est: None,
             leave: leave::Leave::default(),
@@ -592,6 +595,7 @@ impl eframe::App for App {
             name: &mut self.fname,
             open: self.xopts,
             settings_at: &mut self.settings_at,
+            dock_at: &mut self.dock_at,
             summary: &summary,
         };
         match shell::dock(ui, args) {
