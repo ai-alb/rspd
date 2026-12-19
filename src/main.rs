@@ -38,6 +38,15 @@ fn main() -> eframe::Result {
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([800.0, 500.0])
         .with_drag_and_drop(true);
+    // the window and taskbar icon (the file icon of the exe comes from build.rs)
+    let vb = match image::load_from_memory(include_bytes!("../assets/icon.png")) {
+        Ok(img) => {
+            let img = img.into_rgba8();
+            let (width, height) = img.dimensions();
+            vb.with_icon(egui::IconData { rgba: img.into_raw(), width, height })
+        }
+        Err(_) => vb,
+    };
     let mut wgpu_cfg = eframe::egui_wgpu::WgpuConfiguration::default();
     // DX12 only: the other wgpu backends are not compiled in (Cargo.toml)
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_cfg.wgpu_setup {
