@@ -20,6 +20,8 @@ pub struct Copier<'a> {
     map: HashMap<(u32, i32), Ref>,
     /// Source objects seen but not written yet.
     queue: Vec<(ObjRef, Ref)>,
+    /// Streams copied empty although the file says they hold data: hayro gives no bytes when decrypting fails (R10).
+    unreadable: usize,
 }
 
 /// Hands out object numbers of the output file.
@@ -48,7 +50,7 @@ fn degrees(r: Rotation) -> i32 {
 
 impl<'a> Copier<'a> {
     pub fn new(pdf: &'a Pdf) -> Self {
-        Self { pdf, map: HashMap::new(), queue: Vec::new() }
+        Self { pdf, map: HashMap::new(), queue: Vec::new(), unreadable: 0 }
     }
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
@@ -94,6 +96,11 @@ impl<'a> Copier<'a> {
                 }
             }
         }
+    }
+
+    /// Streams that came out empty although the source says they hold data (decryption failed).
+    pub fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     /// Writes every object the pages written so far point to (and the objects those point to).
@@ -168,6 +175,10 @@ impl<'a> Copier<'a> {
 
     fn stream(&mut self, out: &mut Out, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {
         let data = s.raw_data();
+        // an empty stream with a declared length above 32 bytes (an AES stream with no content is 32) did not decrypt
+        if data.is_empty() && s.dict().get::<u32>(b"Length").is_some_and(|n| n > 32) {
+            self.unreadable += 1;
+        }
         // the dict is written first, so the references inside it are known before the stream body goes out
         let mut w = out.stream(id, &data);
         for (key, value) in s.dict().entries() {

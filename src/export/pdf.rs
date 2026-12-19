@@ -140,6 +140,10 @@ pub fn build(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
     for copier in copiers.values_mut() {
         copier.finish(&mut out, &mut alloc);
     }
+    // R10: a stream that did not decrypt would leave blank or broken pages with no word: nothing is saved instead
+    if copiers.values().any(|c| c.unreadable() > 0) {
+        return Err("A page of a protected PDF could not be read (its contents did not decrypt). Nothing was saved.".to_owned());
+    }
     out.catalog(catalog).pages(tree);
     out.pages(tree).kids(kids.iter().copied()).count(kids.len() as i32);
     let mut doc = out.document_info(info);
