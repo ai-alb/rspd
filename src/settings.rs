@@ -119,7 +119,8 @@ pub fn to_text(p: &Prefs) -> String {
 /// Reads the file text. A line that is not `name = value`, an unknown name or a value out of range is skipped.
 pub fn from_text(text: &str) -> Prefs {
     let mut p = Prefs::default();
-    for line in text.lines() {
+    // a Notepad file starts with a BOM (R26)
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let Some((name, value)) = line.split_once('=') else { continue };
         let (name, value) = (name.trim(), value.trim());
         match name {

@@ -127,14 +127,17 @@ pub fn image_name(pattern: &str, base: &str, i: usize, n: usize, src: &str, page
 /// Returns how many names changed.
 pub fn unique(names: &mut [String]) -> usize {
     let mut seen = std::collections::HashSet::new();
+    // last suffix given to a repeated name: the next repeat goes on from there (R25: no O(N^2) probing)
+    let mut last: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     let mut changed = 0;
     for name in names.iter_mut() {
         if seen.contains(&name.to_lowercase()) {
+            let key = name.to_lowercase();
             let (stem, ext) = match name.rfind('.') {
                 Some(at) if at > 0 => (name[..at].to_owned(), name[at..].to_owned()),
                 _ => (name.clone(), String::new()),
             };
-            let mut c = 1;
+            let mut c = last.get(&key).copied().unwrap_or(1);
             loop {
                 c += 1;
                 let next = format!("{stem}-{c}{ext}");
@@ -143,6 +146,7 @@ pub fn unique(names: &mut [String]) -> usize {
                     break;
                 }
             }
+            last.insert(key, c);
             changed += 1;
         }
         seen.insert(name.to_lowercase());

@@ -26,16 +26,15 @@ pub fn from_bytes(data: Vec<u8>, name: String, path: PathBuf, time: Option<Syste
     }
     let bytes = data.len() as u64;
     let is_pdf_name = Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    let kind = if is_pdf_name {
-        open_pdf(data, &name, ask)?
-    } else {
-        match imghead::probe(&data) {
-            Probe::Image(info) => SourceKind::Image { data, info },
-            Probe::Pdf => open_pdf(data, &name, ask)?,
-            Probe::Avif => return Err("AVIF is not supported yet.".into()),
-            Probe::Damaged => return Err("the image could not be decoded.".into()),
-            Probe::Unknown => return Err("unsupported file type (use PDF, JPG, PNG, WebP, GIF or BMP).".into()),
-        }
+    // the first bytes decide (R28: a picture saved as `x.pdf` is a picture); a `.pdf` name still takes every other
+    // file, so a damaged PDF gets the PDF line
+    let kind = match imghead::probe(&data) {
+        Probe::Image(info) => SourceKind::Image { data, info },
+        Probe::Pdf => open_pdf(data, &name, ask)?,
+        _ if is_pdf_name => open_pdf(data, &name, ask)?,
+        Probe::Avif => return Err("AVIF is not supported yet.".into()),
+        Probe::Damaged => return Err("the image could not be decoded.".into()),
+        Probe::Unknown => return Err("unsupported file type (use PDF, JPG, PNG, WebP, GIF or BMP).".into()),
     };
     Ok(Source { id, name, path, bytes, time, kind })
 }

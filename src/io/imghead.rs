@@ -114,7 +114,8 @@ fn jpeg(d: &[u8]) -> Option<ImgInfo> {
         }
         let body = at + 2;
         if code == 0xE1 && d.get(body..body + 6) == Some(b"Exif\0\0") {
-            if let Some(o) = exif_orientation(d.get(body + 6..at + len)?) {
+            // a segment too short for its own Exif header just has no orientation (R30)
+            if let Some(o) = d.get(body + 6..at + len).and_then(exif_orientation) {
                 orient = o;
             }
         }
