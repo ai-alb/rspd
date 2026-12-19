@@ -60,7 +60,7 @@ pub struct Saved {
 /// Starts the export on its own thread.
 pub fn start(plan: Plan, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
     let total = plan.items.len();
-    Job::spawn(total, total, "Creating images", repaint, move |done, cancel, repaint| run(&plan, done, cancel, repaint))
+    Job::spawn(total, "Creating images", repaint, move |done, cancel, repaint| run(&plan, done, cancel, repaint))
 }
 
 fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {

@@ -53,8 +53,6 @@ pub struct Job {
     done: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     pub total: usize,
-    /// How many files are made.
-    pub files: usize,
     /// Heading of the busy box.
     pub title: &'static str,
 }
@@ -65,11 +63,11 @@ impl Job {
         let total = parts.iter().map(|p| p.list.len()).sum();
         let files = parts.len();
         let title = if files > 1 { "Creating PDFs" } else { "Creating PDF" };
-        Job::spawn(total, files, title, repaint, move |done, cancel, repaint| run(&parts, &target, done, cancel, repaint))
+        Job::spawn(total, title, repaint, move |done, cancel, repaint| run(&parts, &target, done, cancel, repaint))
     }
 
     /// Runs `work` on its own thread. It gets the page counter, the cancel flag and the repaint call.
-    pub fn spawn<F>(total: usize, files: usize, title: &'static str, repaint: Arc<dyn Fn() + Send + Sync>, work: F) -> Job
+    pub fn spawn<F>(total: usize, title: &'static str, repaint: Arc<dyn Fn() + Send + Sync>, work: F) -> Job
     where
         F: FnOnce(&AtomicUsize, &AtomicBool, &(dyn Fn() + Send + Sync)) -> Outcome + Send + 'static,
     {
@@ -82,7 +80,7 @@ impl Job {
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total, files, title }
+        Job { rx, done, cancel, total, title }
     }
 
     /// Pages finished so far.
