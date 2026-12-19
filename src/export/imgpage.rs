@@ -2,6 +2,7 @@
 //! Nothing is re-encoded when it can be avoided (user: "no quality loss"):
 //! - JPEG (8 bit, baseline or progressive) goes in as the file is; an EXIF turn becomes a page turn (idea I6),
 //! - PNG without alpha, interlace or colour key goes in as its own compressed data (PNG predictor, idea I5),
+//! - a JPEG that cannot go in as it is (mirrored turn, 12 / 16 bit) is turned upright and encoded as JPEG again,
 //! - everything else is decoded and stored lossless (Flate), alpha as a soft mask.
 
 use std::io::Cursor;
@@ -80,6 +81,10 @@ pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode
             }
         }
         _ => {}
+    }
+    // a JPEG that cannot go in as it is (mirrored EXIF turn, 12 or 16 bit): a JPEG again, not a huge Flate picture (R5, html does the same)
+    if info.kind == ImgKind::Jpeg {
+        return recompressed(out, alloc, data, quality);
     }
     decoded(out, alloc, data)
 }
