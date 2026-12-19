@@ -1,5 +1,5 @@
-//! The size line of the Export images window (html `estimateImgs` + `measure`, 1140-1266). The facts of the pages are
-//! read once on a thread when the window opens; the sums are cheap and run every frame. `Measure` makes a few sample
+//! The size line of the Export settings popover (html `estimateImgs` + `measure`, 1140-1266). The facts of the pages are
+//! read once on a thread when the popover opens; the sums are cheap and run every frame. `Measure` makes a few sample
 //! pages with the real export code and uses their bytes per pixel. Child of `app.rs`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -15,6 +15,7 @@ use crate::export::imgest::{self, Calib, Class, Facts};
 use crate::export::imgfacts;
 use crate::export::imgs::{Dpi, Format};
 use crate::export::render::{self, Settings};
+use crate::model::edit;
 use crate::model::page::Page;
 use crate::ui::grid::fmt_size;
 use crate::ui::images::Info;
@@ -26,11 +27,11 @@ struct Run {
     total: usize,
 }
 
-/// State that lives while the window is open.
+/// State that lives while the popover shows picture settings.
 pub struct ImgEst {
     facts: Option<Vec<Facts>>,
     rx: Option<Receiver<Vec<Facts>>>,
-    /// Stops both threads when the window closes.
+    /// Stops both threads when the popover closes.
     stop: Arc<AtomicBool>,
     calib: Option<Calib>,
     run: Option<Run>,
@@ -51,7 +52,7 @@ fn plural(n: usize) -> &'static str {
 }
 
 impl App {
-    /// The window was opened: reads the facts of every page on a thread.
+    /// The popover shows picture settings: reads the facts of every page on a thread.
     pub(super) fn start_img_est(&mut self, ctx: &egui::Context) {
         let items: Vec<(Arc<Page>, u16)> = self.items.iter().map(|item| (item.page.clone(), item.rot)).collect();
         let stop = Arc::new(AtomicBool::new(false));
@@ -67,18 +68,27 @@ impl App {
         self.img_est = Some(ImgEst { facts: None, rx: Some(rx), stop, calib: None, run: None });
     }
 
-    /// The window closed: both threads stop.
+    /// The popover closed or went back to PDF: both threads stop.
     pub(super) fn stop_img_est(&mut self) {
         self.img_est = None;
     }
 
-    /// The options of the window as the export would use them: format, sharpness, quality 1 to 100, selected only.
+    /// The settings as the export would use them: format, sharpness, quality 1 to 100, selected only. None while the
+    /// popover is closed or shows the PDF settings.
     fn img_options(&self) -> Option<(Format, Dpi, u8, bool)> {
-        let ask = self.images.as_ref()?;
-        Some((ask.format, ask.dpi, ask.quality.round().clamp(1.0, 100.0) as u8, ask.selected_only && ask.selected > 0))
+        if !self.xopts || !self.prefs.bar_images {
+            return None;
+        }
+        let p = &self.prefs;
+        Some((p.format, p.dpi, p.quality.round().clamp(1.0, 100.0) as u8, edit::selected(&self.items) > 0))
     }
 
-    /// Once a frame while the window is open: takes finished work, gives the window what it shows.
+    /// The facts were read for another number of pages (files were added meanwhile): they must be read again.
+    pub(super) fn img_est_stale(&self) -> bool {
+        self.img_est.as_ref().and_then(|est| est.facts.as_ref()).is_some_and(|facts| facts.len() != self.items.len())
+    }
+
+    /// Once a frame while the popover shows picture settings: takes finished work, gives it what it shows.
     pub(super) fn image_info(&mut self, ctx: &egui::Context) -> Info {
         let Some((format, dpi, quality, only)) = self.img_options() else { return Info::default() };
         let mut finished = None;

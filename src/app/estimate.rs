@@ -129,9 +129,9 @@ impl App {
     }
 
     /// The size pills of the dock: all pages, selected pages. Empty while there is no figure yet, and in a picture mode
-    /// (the Export settings window has the picture estimate).
+    /// (the Export settings popover has the picture estimate).
     pub(super) fn estimate_parts(&self) -> (String, String) {
-        if self.export_images {
+        if self.prefs.bar_images {
             return (String::new(), String::new());
         }
         let Some(all) = self.est.all else { return (String::new(), String::new()) };

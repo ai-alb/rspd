@@ -14,7 +14,6 @@ use crate::model::history::History;
 use crate::model::page::{pages_of, Item};
 use crate::model::source::Source;
 use crate::ui::shell::{self, Dock, PasswordAnswer, PasswordAsk, Pick, Status};
-use crate::ui::images::ImagesAsk;
 use crate::ui::split::SplitAsk;
 use crate::settings::{self, Prefs};
 use crate::thumbs::Thumbs;
@@ -28,10 +27,10 @@ mod badges;
 mod blank;
 mod estimate;
 mod export;
+mod expopts;
 mod images;
 mod leave;
 mod imgest;
-mod pdfopts;
 mod preview;
 
 pub struct App {
@@ -70,15 +69,13 @@ pub struct App {
     export: Option<export::Export>,
     /// The Split window is open.
     split: Option<SplitAsk>,
-    /// The Export images window is open.
-    images: Option<ImagesAsk>,
-    /// The PDF options window is open.
-    pdfopts: bool,
-    /// The bottom bar exports pictures (the format is `prefs.format`) instead of one PDF.
-    export_images: bool,
+    /// The Export settings popover is open.
+    xopts: bool,
+    /// Where the dock drew the `Export settings` button (the popover opens above it).
+    settings_at: egui::Rect,
     /// The file name box of the bottom bar.
     fname: String,
-    /// Page facts and Measure of the Export images window.
+    /// Page facts and Measure of the Export settings popover (picture modes).
     img_est: Option<imgest::ImgEst>,
     /// Closing the window with pages loaded asks first.
     leave: leave::Leave,
@@ -123,9 +120,8 @@ impl App {
             mouse: Mouse::default(),
             export: None,
             split: None,
-            images: None,
-            pdfopts: false,
-            export_images: false,
+            xopts: false,
+            settings_at: egui::Rect::NOTHING,
             fname: "combined".to_owned(),
             img_est: None,
             leave: leave::Leave::default(),
@@ -161,7 +157,7 @@ impl App {
     fn can_add(&mut self, again: &str) -> bool {
         if self.preview.is_some() {
             self.say(format!("Close the preview, then {again} again."), true);
-        } else if self.export.is_some() || self.split.is_some() || self.images.is_some() || self.pdfopts || self.scan.is_some() {
+        } else if self.export.is_some() || self.split.is_some() || self.scan.is_some() {
             self.say(format!("Wait until the PDF is saved, then {again} again."), true);
         } else if self.adder.busy() {
             self.say(format!("Wait until the files being added are done, then {again} again."), true);
@@ -269,7 +265,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || self.pdfopts || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.xopts || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -563,7 +559,7 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !ctx.egui_wants_keyboard_input() && !self.help_ui.listening() && self.password.is_none() && self.split.is_none() && self.images.is_none() && !self.pdfopts && self.scan.is_none() && self.preview.is_none() && ui.input(|i| keys::hit(i, self.keys.get(Act::Help)) || i.key_pressed(egui::Key::F1)) {
+        if !ctx.egui_wants_keyboard_input() && !self.help_ui.listening() && self.password.is_none() && self.split.is_none() && !self.xopts && self.scan.is_none() && self.preview.is_none() && ui.input(|i| keys::hit(i, self.keys.get(Act::Help)) || i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         let bar = Bar {
@@ -581,13 +577,25 @@ impl eframe::App for App {
         let (all, sel) = self.estimate_parts();
         let show = !self.items.is_empty() || !self.status.text.is_empty();
         let can_export = self.can_export();
-        let args = shell::DockArgs { status: &self.status, show, can_export, all, sel, images: &mut self.export_images, format: &mut self.prefs.format, name: &mut self.fname };
+        let summary = crate::ui::expopts::summary(&self.prefs, &self.fname);
+        let args = shell::DockArgs {
+            status: &self.status,
+            show,
+            can_export,
+            all,
+            sel,
+            images: &mut self.prefs.bar_images,
+            format: &mut self.prefs.format,
+            name: &mut self.fname,
+            open: self.xopts,
+            settings_at: &mut self.settings_at,
+            summary: &summary,
+        };
         match shell::dock(ui, args) {
             Dock::Create => self.start_export(&ctx),
             Dock::Split => self.open_split(),
             Dock::Images => self.start_images_bar(&ctx),
-            Dock::Settings if self.export_images => self.open_images(&ctx),
-            Dock::Settings => self.open_pdfopts(),
+            Dock::Settings => self.toggle_xopts(),
             Dock::Nothing => {}
         }
 
@@ -639,8 +647,7 @@ impl eframe::App for App {
             self.help_ui.clear();
         }
         self.show_split(&ctx);
-        self.show_images(&ctx);
-        self.show_pdfopts(&ctx);
+        self.show_xopts(&ctx);
         self.show_preview(&ctx);
         self.export_overlay(&ctx);
         self.scan_overlay(&ctx);

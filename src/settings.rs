@@ -16,13 +16,13 @@ const PATTERN_MAX: usize = 200;
 pub struct Prefs {
     /// Thumbnail card width.
     pub zoom: f32,
-    /// Export images window: format, sharpness, quality 50 to 100, name pattern, ZIP instead of a folder.
+    /// Export settings, pictures: format, sharpness, quality 50 to 100, name pattern, ZIP instead of a folder.
     pub format: Format,
     pub dpi: Dpi,
     pub quality: f32,
     pub pattern: String,
     pub zip: bool,
-    /// PDF options window: picture page size, orientation, margin (0, 18 or 36 pt), picture data, JPEG quality 50 to 100.
+    /// Export settings, PDF: picture page size, orientation, margin (0, 18 or 36 pt), picture data, JPEG quality 50 to 100.
     pub pdf_size: Size,
     pub pdf_orient: Orient,
     pub pdf_margin: u32,
@@ -30,11 +30,13 @@ pub struct Prefs {
     pub pdf_quality: f32,
     /// Html "Show original file type and size on pages".
     pub show_orig: bool,
+    /// The bottom bar exports pictures (format above) instead of one PDF.
+    pub bar_images: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, show_orig: true }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, show_orig: true, bar_images: false }
     }
 }
 
@@ -112,6 +114,9 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.show_orig != d.show_orig {
         out.push_str(&format!("show_original = {}\n", p.show_orig));
+    }
+    if p.bar_images != d.bar_images {
+        out.push_str(&format!("bar_images = {}\n", p.bar_images));
     }
     out
 }
@@ -195,6 +200,11 @@ pub fn from_text(text: &str) -> Prefs {
             "show_original" => match value {
                 "true" => p.show_orig = true,
                 "false" => p.show_orig = false,
+                _ => {}
+            },
+            "bar_images" => match value {
+                "true" => p.bar_images = true,
+                "false" => p.bar_images = false,
                 _ => {}
             },
             "pdf_quality" => {

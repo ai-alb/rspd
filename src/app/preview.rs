@@ -24,7 +24,7 @@ pub struct PvSave {
 impl App {
     /// The eye button of card `i`.
     pub(super) fn open_preview(&mut self, i: usize) {
-        if i < self.items.len() && self.export.is_none() && self.split.is_none() && self.images.is_none() && self.scan.is_none() {
+        if i < self.items.len() && self.export.is_none() && self.split.is_none() && self.scan.is_none() {
             self.preview = Some(i);
         }
     }
@@ -56,7 +56,7 @@ impl App {
         }
     }
 
-    /// The page as an image: format and sharpness as remembered by the Export images window (html: the format
+    /// The page as an image: format and sharpness as remembered by the Export settings popover (html: the format
     /// box; PDF and Originals give PNG), name from the pattern, Save window starting in the source folder.
     fn save_preview(&mut self, ctx: &egui::Context, i: usize) {
         if self.pv_save.is_some() {

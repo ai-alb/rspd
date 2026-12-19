@@ -31,7 +31,7 @@ pub enum Dock {
     Split,
     /// The primary button in a picture mode.
     Images,
-    /// `Export settings`.
+    /// `Export settings`: opens or closes the popover.
     Settings,
 }
 
@@ -49,6 +49,12 @@ pub struct DockArgs<'a> {
     pub format: &'a mut Format,
     /// The file name box.
     pub name: &'a mut String,
+    /// The settings popover is open: the button gets a blue edge.
+    pub open: bool,
+    /// Gets the box of the `Export settings` button (the popover opens above it).
+    pub settings_at: &'a mut Rect,
+    /// Muted chip after the button: what the settings are now. Left out when the bar is too narrow.
+    pub summary: &'a str,
 }
 
 /// Choices of the `Export as` switch, in order: PDF, then the picture formats.
@@ -63,7 +69,7 @@ const AS: [(&str, &str); 5] = [
 /// The bottom bar (html `.dock`, CSS 167-201): status line and size pills on top; below, `Export as` switch,
 /// file name, `Export settings`, then `Split & export...` and the primary button on the right.
 pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
-    let DockArgs { status, show, can_export, all, sel, images, format, name } = args;
+    let DockArgs { status, show, can_export, all, sel, images, format, name, open, settings_at, summary } = args;
     if !show {
         return Dock::Nothing;
     }
@@ -131,8 +137,21 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
                 ui.add(edit).on_hover_text("Name of the file (a PDF), of the ZIP, or the {name} of the picture names. Characters Windows does not allow are removed");
                 ui.label(RichText::new(ext).font(theme::regular(13.0)).color(theme::MUTED));
                 ui.add_space(4.0);
-                if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Sliders), "Export settings", "Page size and margin, picture quality, sharpness and file names", can_export) {
+                let size = vec2(look::width(ui, true, "Export settings"), look::HEIGHT);
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                *settings_at = rect;
+                if look::button(ui, rect, Role::Secondary, Some(glyph::Glyph::Sliders), "Export settings", "Page size and margin, picture quality, sharpness and file names", can_export) {
                     pressed = Dock::Settings;
+                }
+                if open {
+                    ui.painter().rect(rect, 8.0, Color32::TRANSPARENT, Stroke::new(1.5, theme::ACCENT_TEXT), egui::StrokeKind::Inside);
+                }
+                ui.add_space(6.0);
+                if !summary.is_empty() {
+                    let wide = ui.painter().layout_no_wrap(summary.to_owned(), theme::regular(12.5), theme::MUTED).size().x;
+                    if ui.available_width() > wide + 8.0 {
+                        ui.label(RichText::new(summary).font(theme::regular(12.5)).color(theme::MUTED));
+                    }
                 }
             });
         });

@@ -1,4 +1,4 @@
-//! Export images: the window, the folder or ZIP pick, the message at the end (html `runImages` / `exportImages`,
+//! Export images: the folder or ZIP pick, the message at the end (html `runImages` / `exportImages`,
 //! 1459-1575). Child of `app.rs`; the work itself is `export::imgjob`.
 
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ use crate::export::render::{self, Settings};
 use crate::export::{imgs, names};
 use crate::model::edit;
 use crate::model::page::Page;
-use crate::ui::images::{ImagesAnswer, ImagesAsk};
+use crate::ui::images::ImagesAsk;
 
 /// What will be made once the folder or file is chosen.
 pub struct ImgPlan {
@@ -54,60 +54,15 @@ fn plural(n: usize) -> &'static str {
 }
 
 impl App {
-    /// The dock's Export images button: opens the window.
-    pub(super) fn open_images(&mut self, ctx: &egui::Context) {
-        if self.can_export() {
-            let mut ask = ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs);
-            ask.name = self.fname.clone();
-            self.images = Some(ask);
-            self.start_img_est(ctx);
-        }
-    }
-
-    /// The dock's primary button in a picture mode: exports with the remembered options, no window (the selected
-    /// pages when some are selected, else all). `Export settings` opens the window to change them.
+    /// The dock's primary button in a picture mode: exports with the remembered settings (the selected pages when
+    /// some are selected, else all). `Export settings` opens the popover to change them.
     pub(super) fn start_images_bar(&mut self, ctx: &egui::Context) {
         if !self.can_export() {
             return;
         }
-        let mut ask = ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs);
+        let mut ask = ImagesAsk::new(edit::selected(&self.items), &self.prefs);
         ask.name = self.fname.clone();
         self.start_images(ctx, &ask);
-    }
-
-    /// Once a frame: the window, if open. Export closes it and opens the folder or Save window.
-    pub(super) fn show_images(&mut self, ctx: &egui::Context) {
-        if self.images.is_none() {
-            return;
-        }
-        let info = self.image_info(ctx);
-        let Some(ask) = &mut self.images else { return };
-        match crate::ui::images::show(ctx, ask, &info) {
-            ImagesAnswer::Waiting => {}
-            ImagesAnswer::Measure => self.start_measure(ctx),
-            ImagesAnswer::Cancel => {
-                self.stop_img_est();
-                if let Some(ask) = self.images.take() {
-                    self.remember_images(&ask);
-                }
-            }
-            ImagesAnswer::Go => {
-                self.stop_img_est();
-                if let Some(ask) = self.images.take() {
-                    self.remember_images(&ask);
-                    self.start_images(ctx, &ask);
-                }
-            }
-        }
-    }
-
-    /// The window's options become the remembered ones (written by `sync_prefs`).
-    fn remember_images(&mut self, ask: &ImagesAsk) {
-        self.prefs.format = ask.format;
-        self.prefs.dpi = ask.dpi;
-        self.prefs.quality = ask.quality.round().clamp(50.0, 100.0);
-        self.prefs.pattern = ask.pattern.trim().to_owned();
-        self.prefs.zip = ask.zip;
     }
 
     fn start_images(&mut self, ctx: &egui::Context, ask: &ImagesAsk) {
