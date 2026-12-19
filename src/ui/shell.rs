@@ -34,11 +34,18 @@ pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool) {
 }
 
 /// The drop row: a click picks files, a click on the link a folder. Html `#drop` in its slim form
-/// (`body.has-pages`, CSS 126-129): icon, text and link in one row, 10 px between icon and text.
+/// (`body.has-pages`, CSS 126-129): icon, text and link in one row, 10 px between icon and text, 14 px before
+/// the link; the whole group is centred.
 pub fn drop_zone(ui: &mut egui::Ui, adding: bool) -> Pick {
+    const MAIN: &str = "Drop PDFs or images here, or click to choose";
+    const LINK: &str = "or add a folder\u{2026}";
     let width = ui.available_width();
     let (card, response) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
-    let link = Rect::from_center_size(pos2(card.right() - 100.0, card.center().y), vec2(150.0, 24.0));
+    let main_w = ui.painter().layout_no_wrap(MAIN.to_owned(), theme::regular(14.7), theme::TEXT).size().x;
+    let link_w = ui.painter().layout_no_wrap(LINK.to_owned(), theme::regular(13.0), theme::TEXT).size().x;
+    let left = card.center().x - (20.0 + 10.0 + main_w + 14.0 + link_w) / 2.0;
+    let link_left = left + 30.0 + main_w + 14.0;
+    let link = Rect::from_min_size(pos2(link_left, card.center().y - 12.0), vec2(link_w, 24.0)).expand2(vec2(6.0, 0.0));
     let link_response = ui.interact(link, ui.scope_id().with("folder link"), Sense::click());
     let hot = response.hovered() && !link_response.hovered();
     let painter = ui.painter();
@@ -46,13 +53,10 @@ pub fn drop_zone(ui: &mut egui::Ui, adding: bool) -> Pick {
     painter.rect_filled(card, 12.0, fill);
     let edge = if hot { theme::ACCENT_TEXT } else { theme::LINE2 };
     painter.extend(Shape::dashed_line(&rounded_outline(card.shrink(1.0), 11.0), Stroke::new(2.0, edge), 6.0, 4.0));
-    // icon, 10 px, text: the pair is centred as one
-    let text = painter.layout_no_wrap("Drop PDFs or images here, or click to choose".to_owned(), theme::regular(14.7), theme::TEXT);
-    let left = card.center().x - (20.0 + 10.0 + text.size().x) / 2.0;
     glyph::draw(painter, Rect::from_center_size(pos2(left + 10.0, card.center().y), vec2(20.0, 20.0)), glyph::Glyph::Upload, theme::ACCENT_TEXT);
-    painter.galley(pos2(left + 30.0, card.center().y - text.size().y / 2.0), text, theme::TEXT);
+    painter.text(pos2(left + 30.0, card.center().y), Align2::LEFT_CENTER, MAIN, theme::regular(14.7), theme::TEXT);
     let link_colour = if link_response.hovered() { Color32::WHITE } else { theme::ACCENT_TEXT };
-    painter.text(link.center(), Align2::CENTER_CENTER, "or add a folder\u{2026}", theme::regular(13.0), link_colour);
+    painter.text(pos2(link_left, card.center().y), Align2::LEFT_CENTER, LINK, theme::regular(13.0), link_colour);
     let link_response = link_response.on_hover_text("Add the files directly inside a folder");
     let response = response.on_hover_text("Choose PDFs and images (you can also drop them anywhere on the window)");
     if adding {

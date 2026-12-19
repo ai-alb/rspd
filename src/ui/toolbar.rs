@@ -1,4 +1,4 @@
-//! The bar under the header once there are pages. Html `.bar` (CSS 110-114, 253-260, markup 336-366):
+//! The bar at the top, always shown (dimmed controls until there are pages). Html `.bar` (CSS 110-114, 253-260, markup 336-366):
 //! left page count, Select menu, undo / redo, blank page, sort menu, thumbnail size; right the buttons for
 //! the selected pages (only while something is selected).
 
@@ -61,19 +61,20 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             let s = if pages == 1 { "" } else { "s" };
             ui.label(RichText::new(format!("{pages} page{s}")).font(theme::semibold(14.4)).color(theme::TEXT));
             separator(ui);
-            select_menu(ui, pages, selected, range, &mut a);
+            // no pages yet: the controls that need pages stay in view, dimmed (html hid the whole bar)
+            ui.add_enabled_ui(pages > 0, |ui| select_menu(ui, pages, selected, range, &mut a));
             separator(ui);
             a.undo = look::icon_flow(ui, Glyph::Undo, "Undo (Ctrl+Z)", can_undo);
             a.redo = look::icon_flow(ui, Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
             separator(ui);
-            a.blank = look::flow(ui, Role::Secondary, Some(Glyph::FileP), "Blank page", "Insert a blank page after the last selected page (or at the end)", true);
-            sort_menu(ui, &mut a);
+            a.blank = look::flow(ui, Role::Secondary, Some(Glyph::FileP), "Blank page", "Insert a blank page after the last selected page (or at the end)", pages > 0);
+            ui.add_enabled_ui(pages > 0, |ui| sort_menu(ui, &mut a));
             let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
             let slider = egui::Slider::new(zoom, grid::ZOOM_MIN..=grid::ZOOM_MAX).show_value(false);
             ui.add_sized(vec2(110.0, 20.0), slider).on_hover_text("Thumbnail size (Ctrl + mouse wheel)");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear);
+                a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear && pages > 0);
                 if selected > 0 {
                     separator(ui);
                     let label = format!("Delete selected ({selected})");

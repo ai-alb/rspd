@@ -2,6 +2,7 @@
 //! Html `#grid` and `.th` (CSS 131-153): 14 px gap, 8 px padding, 12 px corners, thumb box 3:4.
 
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, PointerButton, Rect, Response, Sense, Stroke, StrokeKind};
@@ -107,22 +108,43 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     let block = from_drag.is_some_and(|from| edit::drags_block(items, from));
     let idle = mouse.drag.is_none() && mouse.marquee.is_none();
     let mut started = None;
+    // while a card is dragged the cards show the order a drop on the target would give (display position -> index)
+    let preview: Option<Vec<usize>> = mouse.drag.as_ref().and_then(|d| d.over.map(|to| edit::preview_order(items, d.from, to)));
+    let dt = ui.input(|i| i.stable_dt).min(0.05);
+    let mut sliding = false;
     let first = (((clip.top() - area.top() - TOP) / step).floor().max(0.0)) as usize;
     let last = ((((clip.bottom() - area.top() - TOP) / step).ceil().max(0.0)) as usize).min(rows);
     for row in first..last {
         for col in 0..m.cols {
-            let index = row * m.cols + col;
-            let Some(item) = items.get(index) else {
+            let place = row * m.cols + col;
+            let Some(&index) = preview.as_ref().map_or(Some(&place), |order| order.get(place)).filter(|&&i| i < items.len()) else {
                 break;
             };
-            let min = pos2(area.left() + col as f32 * (m.card_w + GAP), area.top() + TOP + row as f32 * step);
+            let item = &items[index];
+            let target = card_rect(area.min, &m, place);
+            let rect = match mouse.drag.as_mut() {
+                Some(d) => {
+                    let goal = target.min - area.min;
+                    let now = d.pos.entry(item.page.id).or_insert(goal);
+                    *now += (goal - *now) * (1.0 - (-drag::SLIDE * dt).exp());
+                    if (goal - *now).length() > 0.5 {
+                        sliding = true;
+                    } else {
+                        *now = goal;
+                    }
+                    Rect::from_min_size(area.min + *now, target.size())
+                }
+                None => target,
+            };
             let thumb = thumbs.get(item.page.id);
-            let rect = Rect::from_min_size(min, vec2(m.card_w, m.card_h));
             let ring = nav.ring && nav.focus == Some(index);
             let faded = from_drag.is_some_and(|from| index == from || (block && item.sel));
-            let cell = Cell { m: &m, index, last: items.len() - 1, show_orig, ring, faded, idle };
+            let cell = Cell { m: &m, index, number: place, last: items.len() - 1, show_orig, ring, faded, idle };
             card(ui, rect, &cell, item, thumb, &mut action, &mut started);
         }
+    }
+    if sliding {
+        ui.ctx().request_repaint();
     }
     if let Some(i) = nav.reveal.filter(|&i| i < items.len()) {
         ui.scroll_to_rect(card_rect(area.min, &m, i).expand(GAP), None);
@@ -132,6 +154,11 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
         if action.is_none() {
             action = Some(pointer_action);
         }
+    }
+
+    if let (Some(d), Some(p)) = (&mouse.drag, ui.input(|i| i.pointer.latest_pos())) {
+        let count = if block { edit::selected(items) } else { 1 };
+        ghost(ui, items, d, p, &m, count, thumbs);
     }
 
     // pages to render: the rows in view and AHEAD px around them, the middle of the view first
@@ -183,7 +210,10 @@ fn pointer(ui: &egui::Ui, items: &[Item], mouse: &mut Mouse, bg: &Response, star
     let (at, down, keys) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.modifiers));
     let additive = keys.ctrl || keys.command || keys.shift;
     if let Some(from) = started {
-        mouse.drag = Some(Drag { from, over: None });
+        let grab = ui
+            .input(|i| i.pointer.press_origin())
+            .map_or(vec2(m.card_w / 2.0, m.card_h / 2.0), |o| o - card_rect(area.min, m, from).min);
+        mouse.drag = Some(Drag { from, over: None, grab, pos: HashMap::new() });
         mouse.marquee = None;
     } else if mouse.drag.is_none() && mouse.marquee.is_none() && bg.drag_started_by(PointerButton::Primary) {
         if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
@@ -208,9 +238,6 @@ fn pointer(ui: &egui::Ui, items: &[Item], mouse: &mut Mouse, bg: &Response, star
             mouse.drag = None;
             return over.filter(|&to| edit::drop_side(items, from, to).is_some()).map(|to| Action::Drop { from, to });
         }
-        if let Some((to, side)) = over.and_then(|to| edit::drop_side(items, from, to).map(|side| (to, side))) {
-            drag::drop_bar(ui.painter(), card_rect(area.min, m, to), side);
-        }
         return None;
     }
 
@@ -229,10 +256,52 @@ fn pointer(ui: &egui::Ui, items: &[Item], mouse: &mut Mouse, bg: &Response, star
     (bg.clicked() && !additive).then_some(Action::ClearSelection)
 }
 
+/// The dragged card under the pointer (a stack with a count badge for a block): picture, blue edge, a little see-through.
+fn ghost(ui: &egui::Ui, items: &[Item], d: &Drag, pointer: egui::Pos2, m: &Metrics, count: usize, thumbs: &mut Thumbs) {
+    let Some(item) = items.get(d.from) else {
+        return;
+    };
+    let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("drag ghost"));
+    let mut painter = ui.ctx().layer_painter(layer);
+    painter.multiply_opacity(0.88);
+    let rect = Rect::from_min_size(pointer - d.grab, vec2(m.card_w, m.card_h));
+    // the cards behind, for a block
+    for back in (1..count.min(3)).rev() {
+        let r = rect.translate(vec2(6.0, 6.0) * back as f32);
+        painter.rect(r, 12.0, theme::SURF2, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
+    }
+    for (grow, opacity) in [(9.0, 0.05), (6.0, 0.09), (3.0, 0.14)] {
+        painter.rect_filled(rect.expand(grow).translate(vec2(0.0, 6.0)), 12.0 + grow, theme::fade(Color32::BLACK, opacity));
+    }
+    painter.rect(rect, 12.0, theme::mix(theme::ACCENT, theme::SURF, 0.16), Stroke::new(2.0, theme::ACCENT_TEXT), StrokeKind::Inside);
+    let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
+    painter.rect_filled(thumb, 8.0, theme::BG);
+    if let Some(img) = thumbs.get(item.page.id) {
+        draw_thumb(&painter, thumb, img, item.rot);
+    } else if matches!(item.page.src, PageSrc::Blank { .. }) {
+        painter.text(thumb.center(), Align2::CENTER_CENTER, "Blank", theme::regular(22.4), theme::MUTED);
+    }
+    painter.text(
+        pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP + NAME_H / 2.0),
+        Align2::LEFT_CENTER,
+        item.page.name(),
+        theme::regular(12.48),
+        theme::TEXT,
+    );
+    if count > 1 {
+        let c = pos2(rect.right() - 14.0 - 13.0, rect.top() + 14.0 + 13.0);
+        painter.circle_filled(c, 13.0, theme::ACCENT);
+        painter.text(c, Align2::CENTER_CENTER, count.to_string(), theme::semibold(12.5), Color32::WHITE);
+    }
+}
+
 /// Where a card is in the list.
 struct Cell<'a> {
     m: &'a Metrics,
+    /// Place in the list (the actions work on this).
     index: usize,
+    /// Place shown in the number badge: where the card is drawn now (differs from `index` in a drag preview).
+    number: usize,
     last: usize,
     show_orig: bool,
     ring: bool,
@@ -293,7 +362,7 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     }
 
     // number badge, html `.num`: 22 px high pill, 14 px from the card corner
-    let label = (index + 1).to_string();
+    let label = (cell.number + 1).to_string();
     let number = painter.layout_no_wrap(label, theme::semibold(11.5), theme::TEXT);
     let pill = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2((number.size().x + 14.0).max(24.0), 22.0));
     let (pill_fill, pill_line, pill_text) = if item.sel {

@@ -332,6 +332,30 @@ pub fn drop_side(items: &[Item], from: usize, over: usize) -> Option<Side> {
     }
 }
 
+/// The order the cards would have after dropping `from` on `over`, as indices into `items`
+/// (position in the result -> index now). Same rules as `move_to` / `move_block`, so the live preview
+/// while dragging is exactly what the drop does. No change when the drop would do nothing.
+pub fn preview_order(items: &[Item], from: usize, over: usize) -> Vec<usize> {
+    let n = items.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    if from >= n || over >= n || drop_side(items, from, over).is_none() {
+        return order;
+    }
+    if drags_block(items, from) {
+        let before = items[..over].iter().filter(|item| item.sel).count();
+        let at = over - before + usize::from(from < over);
+        let (group, mut rest): (Vec<usize>, Vec<usize>) = order.into_iter().partition(|&i| items[i].sel);
+        let tail = rest.split_off(at.min(rest.len()));
+        rest.extend(group);
+        rest.extend(tail);
+        rest
+    } else {
+        let moved = order.remove(from);
+        order.insert(over, moved);
+        order
+    }
+}
+
 /// Marquee result (html `upd`): a card is selected when the box meets it, or it was selected when the marquee
 /// began and the keys made it additive (`base`).
 pub fn marquee_apply(items: &mut [Item], base: &[bool], hit: &[usize]) {

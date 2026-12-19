@@ -119,31 +119,35 @@ pub fn menu_flow(ui: &mut egui::Ui, icon: Option<glyph::Glyph>, text: &str, tip:
     let chevron = 12.04;
     let size = vec2(width(ui, icon.is_some(), text) + chevron + GAP, HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let response = ui.interact(rect, ui.make_persistent_id(("menu", text)), Sense::click());
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    // disabled (no pages yet): 40 % opacity, no hover, no pointer, does not open
+    let enabled = ui.is_enabled();
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("menu", text)), sense);
+    let open = enabled && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     let fill = if open {
         theme::SURF3
-    } else if response.hovered() {
+    } else if enabled && response.hovered() {
         theme::SURF2
     } else {
         Color32::TRANSPARENT
     };
+    let dim = |c: Color32| if enabled { c } else { theme::fade(c, 0.4) };
     let painter = ui.painter();
-    painter.rect(rect, 8.0, fill, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    painter.rect(rect, 8.0, fill, Stroke::new(1.0, dim(theme::LINE2)), StrokeKind::Inside);
     let lead = if icon.is_some() { ICON + GAP } else { 0.0 };
     let shown = painter.text(
         pos2(rect.center().x + (lead - chevron - GAP) / 2.0, rect.center().y),
         Align2::CENTER_CENTER,
         text,
         theme::regular(12.04),
-        theme::TEXT,
+        dim(theme::TEXT),
     );
     if let Some(icon) = icon {
-        glyph::draw(painter, Rect::from_center_size(pos2(shown.left() - GAP - ICON / 2.0, rect.center().y), vec2(ICON, ICON)), icon, theme::TEXT);
+        glyph::draw(painter, Rect::from_center_size(pos2(shown.left() - GAP - ICON / 2.0, rect.center().y), vec2(ICON, ICON)), icon, dim(theme::TEXT));
     }
     let down = Rect::from_center_size(pos2(shown.right() + GAP + chevron / 2.0, rect.center().y), vec2(chevron, chevron));
-    glyph::draw(painter, down, glyph::Glyph::Down, theme::fade(theme::TEXT, 0.65));
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    glyph::draw(painter, down, glyph::Glyph::Down, dim(theme::fade(theme::TEXT, 0.65)));
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
     if tip.is_empty() {
         response
     } else {

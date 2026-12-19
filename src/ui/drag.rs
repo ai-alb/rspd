@@ -1,13 +1,16 @@
 //! Mouse state for moving pages and for the marquee, and how both are drawn.
-//! Html: drop bar CSS 134-140, marquee CSS 220-221, marquee code 691-721, autoscroll 712-713.
+//! Html: marquee CSS 220-221, marquee code 691-721, autoscroll 712-713.
+
+use std::collections::HashMap;
 
 use eframe::egui::{self, vec2, Painter, Rect, Stroke, StrokeKind, Vec2};
 
 use super::theme;
-use crate::model::edit::Side;
 
 /// Pointer this close to the top or bottom of the view scrolls the grid (html 50 px).
 const EDGE: f32 = 50.0;
+/// How fast cards slide to their place: the gap closes by 1 - e^-SLIDE per second (about 0.12 s to settle).
+pub const SLIDE: f32 = 24.0;
 /// Scroll speed in points per second (html 18 px every 30 ms).
 const SPEED: f32 = 600.0;
 
@@ -15,6 +18,10 @@ const SPEED: f32 = 600.0;
 pub struct Drag {
     pub from: usize,
     pub over: Option<usize>,
+    /// Where the pointer took hold of the card, from the card's top left: the ghost keeps this offset.
+    pub grab: Vec2,
+    /// Where each card is drawn now (by page id, from the top left of the grid): they slide to their place.
+    pub pos: HashMap<u64, Vec2>,
 }
 
 /// A marquee in progress (html `sx`, `sy`, `base`, `additive`).
@@ -51,25 +58,10 @@ pub fn autoscroll(ui: &egui::Ui, pointer_y: f32, view: Rect) {
     }
 }
 
-/// The bar in the gap where the dragged pages will land (html `li.dropL::before`, `li.dropR::after`):
-/// 5 px wide, 3 px taller than the card on both ends, 9 px outside the card edge, ring in the page colour, glow.
-pub fn drop_bar(painter: &Painter, card: Rect, side: Side) {
-    let x = match side {
-        Side::Before => card.left() - 9.0,
-        Side::After => card.right() + 4.0,
-    };
-    let bar = Rect::from_min_max(egui::pos2(x, card.top() - 3.0), egui::pos2(x + 5.0, card.bottom() + 3.0));
-    for (grow, opacity) in [(10.0, 0.05), (8.0, 0.08), (6.0, 0.12), (4.0, 0.18)] {
-        painter.rect_filled(bar.expand(grow), 3.0 + grow, theme::fade(theme::ACCENT_TEXT, opacity));
-    }
-    painter.rect_filled(bar.expand(2.0), 5.0, theme::BG);
-    painter.rect_filled(bar, 3.0, theme::ACCENT_TEXT);
-}
-
 /// The marquee box (html `#marquee`): 1 px border, accent at 20 %, 3 px corners.
 pub fn marquee_box(painter: &Painter, rect: Rect) {
     painter.rect(rect, 3.0, theme::fade(theme::ACCENT, 0.2), Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
 }
 
-/// Dimming of the cards that are being dragged (html `li.drag`: opacity .4).
+/// Dimming of the cards that are being dragged (html `li.drag`: opacity .4): they stay as the place holder.
 pub const DRAG_OPACITY: f32 = 0.4;

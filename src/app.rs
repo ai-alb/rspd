@@ -416,19 +416,17 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !self.items.is_empty() {
-            let bar = Bar {
-                pages: self.items.len(),
-                selected: edit::selected(&self.items),
-                can_undo: self.history.can_undo(),
-                can_redo: self.history.can_redo(),
-                can_clear: !self.adder.busy(),
-                zoom: &mut self.zoom,
-                range: &mut self.range,
-            };
-            let pressed = toolbar::show(ui, bar);
-            self.bar_action(pressed);
-        }
+        let bar = Bar {
+            pages: self.items.len(),
+            selected: edit::selected(&self.items),
+            can_undo: self.history.can_undo(),
+            can_redo: self.history.can_redo(),
+            can_clear: !self.adder.busy(),
+            zoom: &mut self.zoom,
+            range: &mut self.range,
+        };
+        let pressed = toolbar::show(ui, bar);
+        self.bar_action(pressed);
         shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty());
 
         let mut pick = Pick::Nothing;
