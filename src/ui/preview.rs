@@ -3,10 +3,12 @@
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+use super::cropper::{self, CropEdit};
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
 use super::look::{self, Role};
 use super::theme;
+use crate::model::crop::Crop;
 use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
 
@@ -16,11 +18,13 @@ pub struct PvView {
     pub zoom: f32,
     /// Where the page centre is, relative to its centre at zoom 1.
     pub pan: Vec2,
+    /// The crop tool is open on this page (I12).
+    pub crop: Option<CropEdit>,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO }
+        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None }
     }
 }
 
@@ -38,6 +42,8 @@ pub enum Answer {
     /// Another page: -1 earlier, 1 later (the app keeps the number inside the list).
     Step(i64),
     Save,
+    /// Crop applied: the part of the picture to keep, `None` = the whole picture (no crop).
+    Crop(Option<Crop>),
 }
 
 const CAPTION_H: f32 = 20.0;
@@ -53,6 +59,7 @@ enum Act {
     ZoomOut,
     ZoomIn,
     Fit,
+    Crop,
 }
 
 /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
@@ -82,6 +89,20 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, view: &mut PvView) -> Answer {
+    // the crop tool takes the whole window while it is open
+    if let Some(edit) = view.crop.as_mut() {
+        return match cropper::show(ctx, thumbs, item, edit) {
+            cropper::Outcome::Stay => Answer::Waiting,
+            cropper::Outcome::Cancel => {
+                view.crop = None;
+                Answer::Waiting
+            }
+            cropper::Outcome::Apply(crop) => {
+                view.crop = None;
+                Answer::Crop(crop)
+            }
+        };
+    }
     let screen = ctx.content_rect();
     let page = &item.page;
     let caption = match page.pdf_page_no() {
@@ -135,6 +156,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let mut answer = Answer::Waiting;
     let mut button_zoom = 1.0_f32;
     let mut fit_again = false;
+    let mut open_crop = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -166,13 +188,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         // html order: Save image, Prev, Next, then the zoom buttons (new), Close
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
-        let row: [(&str, Option<Glyph>, &str, bool, Act); 7] = [
+        let is_picture = matches!(page.src, PageSrc::Image { .. });
+        let row: [(&str, Option<Glyph>, &str, bool, Act); 8] = [
             ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
             ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
             ("Next", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
             ("-", None, "Zoom out (- key, or the mouse wheel over the page)", zoomed, Act::ZoomOut),
             (percent.as_str(), None, "Fit the page to the window (0 key)", zoomed, Act::Fit),
             ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
+            ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
@@ -189,6 +213,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
                     Act::ZoomOut => button_zoom = 1.0 / STEP,
                     Act::ZoomIn => button_zoom = STEP,
                     Act::Fit => fit_again = true,
+                    Act::Crop => open_crop = true,
                 }
             }
             x += w + 8.0;
@@ -203,7 +228,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         }
     });
     // buttons and drag change the view for the next frame
-    if fit_again {
+    if open_crop {
+        *view = PvView::default();
+        view.crop = CropEdit::start(page);
+        ctx.request_repaint();
+    } else if fit_again {
         *view = PvView::default();
         ctx.request_repaint();
     } else if (button_zoom - 1.0).abs() > f32::EPSILON {

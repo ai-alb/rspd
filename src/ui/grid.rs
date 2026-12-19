@@ -411,7 +411,11 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
             PageSrc::Image { source } => match &source.kind {
                 SourceKind::Image { info, .. } => {
                     let tip = format!("Original picture: {} \u{b7} {} \u{d7} {} px \u{b7} {}", info.kind.label(), info.w, info.h, fmt_size(source.bytes));
-                    Some((format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes)), tip))
+                    match page.crop {
+                        // a crop: the badge says so, the file size is the whole picture's
+                        Some(c) => Some((format!("{} \u{b7} cropped", info.kind.label()), format!("{tip}. Cropped to {} \u{d7} {} px: the rest is cut away when you export", c.w, c.h))),
+                        None => Some((format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes)), tip)),
+                    }
                 }
                 _ => None,
             },

@@ -13,6 +13,8 @@ use super::App;
 use crate::export::imgs::{self, Format};
 use crate::export::names;
 use crate::export::render::{self, Settings};
+use crate::model::crop::Crop;
+use crate::model::edit;
 use crate::ui::preview::{self, Answer, PvView};
 
 /// A Save image in progress: the answer (`None` = the Save window was closed) and the page number for the message.
@@ -56,6 +58,24 @@ impl App {
                 }
             }
             Answer::Save => self.save_preview(ctx, i),
+            Answer::Crop(crop) => self.apply_crop(i, crop),
+        }
+    }
+
+    /// The crop tool was applied on card `i` (I12): the card gets a new page with the pixels outside the crop cut away.
+    /// One undo step. `None` takes the crop off (the whole picture again).
+    fn apply_crop(&mut self, i: usize, crop: Option<Crop>) {
+        let Some(item) = self.items.get(i) else { return };
+        if item.page.crop == crop || item.page.full_size().is_none() {
+            return;
+        }
+        self.history.record(&self.items);
+        if edit::set_crop(&mut self.items, i, crop, &mut self.next_page_id) {
+            let text = match crop {
+                Some(c) => format!("Cropped page {} to {} \u{d7} {} px.", i + 1, c.w, c.h),
+                None => format!("Page {} shows the whole picture again.", i + 1),
+            };
+            self.say(text, false);
         }
     }
 
