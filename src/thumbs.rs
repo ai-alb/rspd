@@ -251,8 +251,37 @@ fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32) -> Option<(u32, u32, Vec<u8>)
     Some((pw, ph, pixmap.data_as_u8_slice().to_vec()))
 }
 
+/// Decoded pictures in flight (R13): a worker waits while the sum of the estimates is above `DECODE_CAP`.
+/// A picture bigger than the cap runs alone.
+static DECODING: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+const DECODE_CAP: u64 = 1 << 30;
+
+struct DecodeSlot(u64);
+
+impl DecodeSlot {
+    fn take(bytes: u64) -> Self {
+        let (used, wake) = &DECODING;
+        let mut used = used.lock().unwrap_or_else(|e| e.into_inner());
+        while *used > 0 && *used + bytes > DECODE_CAP {
+            used = wake.wait(used).unwrap_or_else(|e| e.into_inner());
+        }
+        *used += bytes;
+        Self(bytes)
+    }
+}
+
+impl Drop for DecodeSlot {
+    fn drop(&mut self) {
+        let (used, wake) = &DECODING;
+        *used.lock().unwrap_or_else(|e| e.into_inner()) -= self.0;
+        wake.notify_all();
+    }
+}
+
 /// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied.
 fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+    // full decode + shrink copy: about 5 bytes a pixel
+    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * 5);
     let mut img = image::load_from_memory(data).ok()?;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
