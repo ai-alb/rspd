@@ -227,9 +227,9 @@ fn close_button(ui: &mut egui::Ui) -> bool {
         ui.painter().rect_filled(rect, 8.0, theme::SURF3);
     }
     glyph::draw(ui.painter(), rect.shrink(7.0), Glyph::X, if hover { theme::TEXT } else { theme::MUTED });
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.on_hover_text("Close (Esc)");
-    response.clicked()
+    let clicked = response.clicked();
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Close (Esc)");
+    clicked
 }
 
 /// The edit list: one row per action with its key cap and a Reset link when the key is not the shipped one.
