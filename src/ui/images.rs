@@ -137,6 +137,9 @@ pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk, info: &Info) -> ImagesAnsw
                     muted(ui, &format!("{kind} quality {}", ask.quality.round()));
                     look::slider(ui, &mut ask.quality, 50.0, 100.0, 180.0, "Quality of rendered pages (a picture that is saved untouched keeps its own)");
                 });
+                if ask.format == Format::Originals {
+                    muted(ui, "Not greyed out: pages that are not a plain picture are rendered as JPEG with this quality.");
+                }
             }
 
             heading(ui, "Sharpness");

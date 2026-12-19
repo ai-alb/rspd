@@ -1,6 +1,6 @@
 //! Closing the window while pages are loaded asks first (html `beforeunload`, 1433). Child of `app.rs`.
 
-use eframe::egui::{self, vec2, Align, Align2, Color32, Layout, Margin, RichText, Stroke};
+use eframe::egui::{self, vec2, Align, Align2, Layout, RichText};
 
 use super::App;
 use crate::ui::look::{self, Role};
@@ -28,13 +28,7 @@ impl App {
             return;
         }
         busy::block(ctx);
-        let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
-        let frame = egui::Frame::new()
-            .fill(theme::SURF2)
-            .stroke(Stroke::new(1.0, theme::LINE2))
-            .corner_radius(12)
-            .inner_margin(Margin::symmetric(22, 18))
-            .shadow(shadow);
+        let frame = look::dialog_frame();
         let mut answer = None;
         // a close in the middle of a write leaves a cut file under its final name
         let running = matches!(self.export, Some(super::export::Export::Running(_)));
@@ -47,7 +41,8 @@ impl App {
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .frame(frame)
             .show(ctx, |ui| {
-                ui.set_width(380.0);
+                ui.set_width(400.0);
+                ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(RichText::new("Close the window?").font(theme::semibold(16.0)).color(theme::TEXT));
                 ui.add_space(6.0);
                 ui.label(RichText::new("The page list and its order are lost. Your PDFs and images are not changed.").font(theme::regular(13.0)).color(theme::MUTED));
@@ -55,12 +50,12 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(RichText::new("An export is running. If you close now, the file being written stays incomplete.").font(theme::regular(13.0)).color(theme::TEXT));
                 }
-                ui.add_space(14.0);
+                ui.add_space(16.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if look::flow(ui, Role::Danger, None, "Close", "Close the window and lose the page list", true) {
+                    if look::dialog_button(ui, Role::Danger, "Close", "Close the window and lose the page list") {
                         answer = Some(Leave::Confirmed);
                     }
-                    if look::flow(ui, Role::Secondary, None, "Stay", "Keep working (Esc)", true) {
+                    if look::dialog_button(ui, Role::Secondary, "Stay", "Keep working (Esc)") {
                         answer = Some(Leave::No);
                     }
                 });

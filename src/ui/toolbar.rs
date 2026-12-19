@@ -81,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             look::slider(ui, zoom, grid::ZOOM_MIN, grid::ZOOM_MAX, 110.0, "Thumbnail size (Ctrl + mouse wheel)");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 // html header: Clear all, then Help at the right end
-                a.help = look::flow(ui, Role::Secondary, Some(Glyph::Help), "Help", "How it works and the shortcuts (? or F1)", true);
+                a.help = look::flow(ui, Role::Warn, Some(Glyph::Help), "Help", "How it works and the shortcuts (? or F1)", true);
                 a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear && pages > 0);
                 if selected > 0 {
                     separator(ui);

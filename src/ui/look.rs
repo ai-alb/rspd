@@ -11,6 +11,8 @@ pub enum Role {
     Primary,
     Secondary,
     Danger,
+    /// Yellow outline (html `#helpMenu>summary{--k:var(--warn)}`).
+    Warn,
 }
 
 #[derive(Clone, Copy)]
@@ -27,7 +29,7 @@ const GAP: f32 = 6.0;
 
 /// Fill, line and text colour of a role in a state.
 fn colours(role: Role, state: State) -> (Color32, Color32, Color32) {
-    use theme::{mix, ACCENT, ERR, LINE2, SURF2, SURF3, TEXT};
+    use theme::{mix, ACCENT, ERR, LINE2, SURF2, SURF3, TEXT, WARN};
     let s = state as usize;
     match role {
         Role::Primary => {
@@ -40,6 +42,7 @@ fn colours(role: Role, state: State) -> (Color32, Color32, Color32) {
             TEXT,
         ),
         Role::Danger => (mix(ERR, SURF2, [0.0, 0.14, 0.24][s]), mix(ERR, LINE2, [0.45, 0.7, 0.8][s]), ERR),
+        Role::Warn => (mix(WARN, SURF2, [0.0, 0.12, 0.22][s]), mix(WARN, LINE2, [0.42, 0.62, 0.75][s]), WARN),
     }
 }
 
@@ -90,6 +93,19 @@ pub fn button(ui: &mut egui::Ui, rect: Rect, role: Role, icon: Option<glyph::Gly
     let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
     let response = if tip.is_empty() { response } else { response.on_hover_text(tip) };
     response.clicked() && enabled
+}
+
+/// A dialog button (html `.dlg button`): at least 90 px wide, 38 px high.
+pub fn dialog_button(ui: &mut egui::Ui, role: Role, text: &str, tip: &str) -> bool {
+    let size = vec2((width(ui, false, text) + 8.0).max(90.0), 38.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    button(ui, rect, role, None, text, tip, true)
+}
+
+/// The frame of a dialog (html `dialog.dlg`): 14 px corners, 20 px padding, deep shadow. Inner width 400 gives the html's 440.
+pub fn dialog_frame() -> egui::Frame {
+    let shadow = egui::Shadow { offset: [0, 20], blur: 50, spread: 0, color: Color32::from_black_alpha(140) };
+    egui::Frame::new().fill(theme::SURF2).stroke(Stroke::new(1.0, theme::LINE2)).corner_radius(14).inner_margin(egui::Margin::same(20)).shadow(shadow)
 }
 
 /// An icon-only button placed by the layout (html `.sm.icon`): 36 px square, muted, text colour on hover.
