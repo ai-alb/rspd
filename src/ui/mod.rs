@@ -2,6 +2,7 @@ pub mod busy;
 pub mod cropper;
 pub mod splitter;
 pub mod stage;
+pub mod straightener;
 pub mod drag;
 pub mod expopts;
 pub mod glyph;

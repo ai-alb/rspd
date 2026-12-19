@@ -5,6 +5,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order
 
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
+use super::straightener::{self, StraightenEdit};
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
 use super::look::{self, Role};
@@ -23,11 +24,13 @@ pub struct PvView {
     pub crop: Option<CropEdit>,
     /// The split tool is open on this page (I12).
     pub split: Option<SplitEdit>,
+    /// The straighten tool is open on this page.
+    pub straighten: Option<StraightenEdit>,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None }
     }
 }
 
@@ -49,6 +52,8 @@ pub enum Answer {
     Crop(Option<Crop>),
     /// Split applied: the two parts of the picture, the earlier page first.
     Split(Crop, Crop),
+    /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
+    Straighten(i16),
 }
 
 const CAPTION_H: f32 = 20.0;
@@ -66,6 +71,7 @@ enum Act {
     Fit,
     Crop,
     Split,
+    Straighten,
 }
 
 /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
@@ -120,6 +126,20 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             splitter::Outcome::Apply(first, second) => {
                 view.split = None;
                 Answer::Split(first, second)
+            }
+        };
+    }
+    // and the straighten tool
+    if let Some(edit) = view.straighten.as_mut() {
+        return match straightener::show(ctx, thumbs, item, edit) {
+            straightener::Outcome::Stay => Answer::Waiting,
+            straightener::Outcome::Cancel => {
+                view.straighten = None;
+                Answer::Waiting
+            }
+            straightener::Outcome::Apply(angle) => {
+                view.straighten = None;
+                Answer::Straighten(angle)
             }
         };
     }
@@ -178,6 +198,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let mut fit_again = false;
     let mut open_crop = false;
     let mut open_split = false;
+    let mut open_straighten = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -210,7 +231,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
         let is_picture = matches!(page.src, PageSrc::Image { .. });
-        let row: [(&str, Option<Glyph>, &str, bool, Act); 9] = [
+        let row: [(&str, Option<Glyph>, &str, bool, Act); 10] = [
             ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
             ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
             ("Next", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
@@ -219,6 +240,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
             ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
             ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
+            ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", is_picture && !saving, Act::Straighten),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
@@ -237,6 +259,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
                     Act::Fit => fit_again = true,
                     Act::Crop => open_crop = true,
                     Act::Split => open_split = true,
+                    Act::Straighten => open_straighten = true,
                 }
             }
             x += w + 8.0;
@@ -258,6 +281,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     } else if open_split {
         *view = PvView::default();
         view.split = SplitEdit::start(page);
+        ctx.request_repaint();
+    } else if open_straighten {
+        *view = PvView::default();
+        view.straighten = StraightenEdit::start(page);
         ctx.request_repaint();
     } else if fit_again {
         *view = PvView::default();

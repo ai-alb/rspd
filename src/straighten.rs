@@ -99,7 +99,7 @@ pub fn centi(angle: f32) -> i16 {
 
 /// The skew of a picture page, measured on the picture as it is shown (EXIF turn applied) without any angle it has now.
 /// `None` for a page that is not a picture or cannot be read.
-fn look(page: &Page) -> Option<Skew> {
+pub(crate) fn look(page: &Page) -> Option<Skew> {
     let PageSrc::Image { source } = &page.src else { return None };
     let SourceKind::Image { data, info } = &source.kind else { return None };
     let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * if info.kind == crate::io::imghead::ImgKind::Avif { 13 } else { 9 });

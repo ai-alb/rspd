@@ -17,11 +17,20 @@ pub const BUTTON_H: f32 = 30.0;
 pub const GAP: f32 = 12.0;
 /// Bit set in the thumbnail key of the whole picture, so it never meets the key of the cropped page.
 const FULL_KEY: u64 = 1 << 63;
+/// Further bit for the picture without its straightening angle (the straighten tool turns it itself).
+const PLAIN_KEY: u64 = 1 << 62;
 
 /// A page of the whole stored picture, with its own thumbnail key. Built once when a tool opens (R40), not per frame.
 /// `None` for a page that is not a picture.
 pub fn full_page(page: &Page) -> Option<Arc<Page>> {
     page.cropped(page.key ^ FULL_KEY, None).map(Arc::new)
+}
+
+/// As `full_page`, but without the straightening angle the page has: the picture as stored.
+pub fn plain_page(page: &Page) -> Option<Arc<Page>> {
+    let mut plain = page.cropped(page.key ^ FULL_KEY ^ PLAIN_KEY, None)?;
+    plain.skew = 0;
+    Some(Arc::new(plain))
 }
 
 /// Where a picture of `w` x `h` px sits in the window, as large as fits in 92 % x 78 % of it with the caption and the

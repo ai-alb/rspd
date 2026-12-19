@@ -63,6 +63,7 @@ impl App {
             Answer::Save => self.save_preview(ctx, i),
             Answer::Crop(crop) => self.apply_crop(i, crop),
             Answer::Split(first, second) => self.apply_split(i, first, second),
+            Answer::Straighten(skew) => self.apply_straighten(i, skew),
         }
     }
 
@@ -79,6 +80,20 @@ impl App {
                 Some(c) => format!("Cropped page {} to {} \u{d7} {} px.", i + 1, c.w, c.h),
                 None => format!("Page {} shows the whole picture again.", i + 1),
             };
+            self.say(text, false);
+        }
+    }
+
+    /// The straighten tool was applied on card `i`: the card gets a new page turned by `skew` hundredths of a degree
+    /// (0 = not turned). One undo step.
+    fn apply_straighten(&mut self, i: usize, skew: i16) {
+        let Some(item) = self.items.get(i) else { return };
+        if item.page.skew == skew || item.page.full_size().is_none() {
+            return;
+        }
+        self.history.record(&self.items);
+        if edit::set_skew(&mut self.items, i, skew, &mut self.next_page_id) {
+            let text = if skew == 0 { format!("Page {} is not straightened any more.", i + 1) } else { format!("Straightened page {} by {:.2}\u{b0}.", i + 1, f32::from(skew.abs()) / 100.0) };
             self.say(text, false);
         }
     }
