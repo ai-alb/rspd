@@ -23,6 +23,7 @@ use crate::ui::help;
 use crate::ui::theme;
 use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
 
+mod badges;
 mod blank;
 mod estimate;
 mod export;
@@ -58,8 +59,6 @@ pub struct App {
     password: Option<(PasswordAsk, Sender<Option<String>>)>,
     /// The help window is open.
     help: bool,
-    /// Html "Show original file type and size on pages" (a setting later).
-    show_orig: bool,
     /// Card drag and marquee in progress.
     mouse: Mouse,
     /// Create PDF in progress (Save window or worker); the window is locked meanwhile.
@@ -108,7 +107,6 @@ impl App {
             status: Status::default(),
             password: None,
             help: false,
-            show_orig: true,
             mouse: Mouse::default(),
             export: None,
             split: None,
@@ -488,6 +486,7 @@ impl eframe::App for App {
         self.poll_scan();
         self.poll_pv_save();
         self.update_estimate(&ctx);
+        self.update_badges(&ctx);
         for event in self.adder.poll() {
             self.handle(event);
         }
@@ -539,7 +538,7 @@ impl eframe::App for App {
                 ui.add_space(16.0);
                 pick = shell::drop_zone(ui, self.adder.busy());
                 ui.add_space(16.0);
-                let out = grid::show(ui, &self.items, self.show_orig, &mut self.thumbs, self.zoom, nav, &mut self.mouse);
+                let out = grid::show(ui, &self.items, self.prefs.show_orig, &mut self.thumbs, self.zoom, nav, &mut self.mouse);
                 act = out.action;
                 cols = out.cols;
             });

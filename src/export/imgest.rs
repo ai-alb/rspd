@@ -20,6 +20,8 @@ pub struct Pic {
     pub dct: bool,
     /// The page draws exactly one picture.
     pub one: bool,
+    /// Name of the coding for the card badge (html `CODEC`).
+    pub codec: &'static str,
 }
 
 /// What a page is.
@@ -255,7 +257,7 @@ mod tests {
     }
 
     fn scan() -> Pic {
-        Pic { w: 2480.0, h: 3508.0, bytes: 600_000, jpeg: true, dct: true, one: true }
+        Pic { w: 2480.0, h: 3508.0, bytes: 600_000, jpeg: true, dct: true, one: true, codec: "JPEG" }
     }
 
     #[test]

@@ -379,19 +379,21 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         check_mark(&painter, pos2(rect.right() - 14.0 - 11.0, rect.top() + 14.0 + 11.0));
     }
 
-    // original file type and size, bottom left of the thumb (pictures only for now)
+    // original file type and size, bottom left of the thumb: a picture's own file, or the biggest picture of a PDF page
     if show_orig {
-        if let PageSrc::Image { source } = &page.src {
-            if let SourceKind::Image { info, .. } = &source.kind {
-                let text = format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes));
-                let g = painter.layout_no_wrap(text, theme::semibold(10.88), Color32::from_rgb(0xdb, 0xe3, 0xf0));
-                let badge = Rect::from_min_size(
-                    pos2(thumb.left() + 6.0, thumb.bottom() - 6.0 - 22.0),
-                    vec2(g.size().x + 14.0, 22.0),
-                );
-                painter.rect_filled(badge, 11.0, Color32::from_rgba_unmultiplied(15, 17, 21, 209));
-                painter.galley(badge.center() - g.size() / 2.0, g, theme::TEXT);
-            }
+        let text = match &page.src {
+            PageSrc::Image { source } => match &source.kind {
+                SourceKind::Image { info, .. } => Some(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))),
+                _ => None,
+            },
+            PageSrc::Pdf { .. } => page.badge.get().and_then(|b| b.clone()),
+            PageSrc::Blank { .. } => None,
+        };
+        if let Some(text) = text {
+            let g = painter.layout_no_wrap(text, theme::semibold(10.88), Color32::from_rgb(0xdb, 0xe3, 0xf0));
+            let badge = Rect::from_min_size(pos2(thumb.left() + 6.0, thumb.bottom() - 6.0 - 22.0), vec2(g.size().x + 14.0, 22.0));
+            painter.rect_filled(badge, 11.0, Color32::from_rgba_unmultiplied(15, 17, 21, 209));
+            painter.galley(badge.center() - g.size() / 2.0, g, theme::TEXT);
         }
     }
 

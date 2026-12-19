@@ -57,6 +57,14 @@ fn pic_of(stream: &Stream<'_>) -> Pic {
         jpeg: dct || filters.last() == Some(&Filter::JpxDecode),
         dct,
         one: false,
+        codec: match filters.last() {
+            Some(Filter::DctDecode) => "JPEG",
+            Some(Filter::JpxDecode) => "JPEG 2000",
+            Some(Filter::FlateDecode | Filter::LzwDecode | Filter::RunLengthDecode) => "Lossless",
+            Some(Filter::CcittFaxDecode) => "CCITT",
+            Some(Filter::Jbig2Decode) => "JBIG2",
+            _ => "Picture",
+        },
     }
 }
 

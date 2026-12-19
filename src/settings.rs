@@ -28,11 +28,13 @@ pub struct Prefs {
     pub pdf_margin: u32,
     pub pdf_mode: Mode,
     pub pdf_quality: f32,
+    /// Html "Show original file type and size on pages".
+    pub show_orig: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0 }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, show_orig: true }
     }
 }
 
@@ -107,6 +109,9 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.pdf_quality != d.pdf_quality {
         out.push_str(&format!("pdf_quality = {}\n", p.pdf_quality.round() as u32));
+    }
+    if p.show_orig != d.show_orig {
+        out.push_str(&format!("show_original = {}\n", p.show_orig));
     }
     out
 }
@@ -184,6 +189,11 @@ pub fn from_text(text: &str) -> Prefs {
             "pdf_mode" => match value {
                 "jpeg" => p.pdf_mode = Mode::Jpeg,
                 "original" => p.pdf_mode = Mode::Original,
+                _ => {}
+            },
+            "show_original" => match value {
+                "true" => p.show_orig = true,
+                "false" => p.show_orig = false,
                 _ => {}
             },
             "pdf_quality" => {

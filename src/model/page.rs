@@ -1,6 +1,7 @@
 //! One page in the grid. A `Page` never changes; the turn and the selection live in `Item`.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use super::source::{Source, SourceKind};
@@ -21,9 +22,21 @@ pub struct Page {
     /// Size as shown before the own turn: points for a PDF page, pixels for a picture.
     pub w: f32,
     pub h: f32,
+    /// Card badge of a PDF page (biggest picture: `JPEG \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
+    pub badge: OnceLock<Option<String>>,
+    badge_asked: AtomicBool,
 }
 
 impl Page {
+    pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
+        Self { id, src, w, h, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+    }
+
+    /// True once, for the caller that has to read the badge.
+    pub fn ask_badge(&self) -> bool {
+        self.badge_asked.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    }
+
     /// The file the page comes from, `None` for a blank page.
     pub fn source(&self) -> Option<&Arc<Source>> {
         match &self.src {
@@ -72,7 +85,7 @@ pub fn pages_of(source: &Arc<Source>, next_id: &mut u64) -> Vec<Item> {
     let mut make = |src: PageSrc, w: f32, h: f32| {
         let id = *next_id;
         *next_id += 1;
-        Item { page: Arc::new(Page { id, src, w, h }), rot: 0, sel: false }
+        Item { page: Arc::new(Page::new(id, src, w, h)), rot: 0, sel: false }
     };
     match &source.kind {
         SourceKind::Pdf { pages, .. } => {

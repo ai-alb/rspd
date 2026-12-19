@@ -97,6 +97,9 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> bool {
                 });
             });
 
+            heading(ui, "Cards");
+            ui.checkbox(&mut prefs.show_orig, "Show original file type and size on pages").on_hover_text("A badge on each card: the picture's file type and size");
+
             ui.add_space(10.0);
             ui.label(RichText::new("Bookmarks, form fields and links in source PDFs are not carried over.").font(theme::regular(13.0)).color(theme::WARN));
 
