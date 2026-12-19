@@ -40,7 +40,7 @@ pub enum Made {
 
 /// How a job ended.
 pub enum Outcome {
-    Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made },
+    Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made, dropped: usize },
     /// An image export ended (done, or cancelled with some files already saved).
     Images(super::imgjob::Saved),
     Cancelled,
@@ -136,7 +136,7 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// R8: the PDF is written to `<name>.rspdf-tmp` next to `path` while its pages are made and takes its name when whole:
 /// no copy of the finished file, no half file under the real name. Cancel and error remove the temp file.
-fn build_to_file(path: &Path, list: &[(Arc<Page>, u16)], options: &Options, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
+fn build_to_file(path: &Path, list: &[(Arc<Page>, u16)], options: &Options, dropped: &mut usize, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
     if path.exists() {
         return Err(save_error(path, &std::io::Error::from(ErrorKind::AlreadyExists)));
     }
@@ -146,7 +146,7 @@ fn build_to_file(path: &Path, list: &[(Arc<Page>, u16)], options: &Options, prog
     // one left by an export that died
     let _ = std::fs::remove_file(&tmp);
     let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| save_error(path, &e))?;
-    let made = pdf::build(list, options, &mut file, progress).and_then(|size| file.sync_all().map(|()| size).map_err(|e| save_error(path, &e)));
+    let made = pdf::build(list, options, &mut file, dropped, progress).and_then(|size| file.sync_all().map(|()| size).map_err(|e| save_error(path, &e)));
     drop(file);
     let done = made.and_then(|size| publish(&tmp, path).map(|()| size));
     if done.is_err() {
@@ -191,6 +191,7 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
         },
     }
     let (mut base, mut bytes) = (0, 0);
+    let mut dropped = 0_usize;
     for (i, part) in parts.iter().enumerate() {
         let stem = part.name.rfind('.').map_or(part.name.as_str(), |at| &part.name[..at]);
         let options = Options { title: names::file_name(stem), ..base_options.clone() };
@@ -201,15 +202,15 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
         };
         if let Target::Pdf(path) = target {
             let pages = base + part.list.len();
-            return match build_to_file(path, &part.list, &options, &mut progress) {
-                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf },
+            return match build_to_file(path, &part.list, &options, &mut dropped, &mut progress) {
+                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf, dropped },
                 Err(e) if e == pdf::CANCELLED => Outcome::Cancelled,
                 Err(e) => Outcome::Failed(e),
             };
         }
         // a part of a ZIP is one PDF in memory at a time (the ZIP is written entry by entry)
         let mut data: Vec<u8> = Vec::new();
-        match pdf::build(&part.list, &options, &mut data, &mut progress) {
+        match pdf::build(&part.list, &options, &mut data, &mut dropped, &mut progress) {
             Ok(_) => {}
             Err(e) if e == pdf::CANCELLED => {
                 abandon(&mut zipw, target, folder.as_deref(), &parts[..i]);
@@ -252,13 +253,13 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
     }
     match (target, zipw.take()) {
         (Target::Zip(path), Some(w)) => match w.finish() {
-            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip },
+            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip, dropped },
             Err(e) => {
                 let _ = std::fs::remove_file(path);
                 Outcome::Failed(save_error(path, &e))
             }
         },
-        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder },
+        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder, dropped },
         (Target::Pdf(_), _) => Outcome::Failed("There is nothing to save.".into()),
     }
 }

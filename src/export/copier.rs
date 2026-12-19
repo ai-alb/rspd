@@ -1,23 +1,43 @@
 //! Copies pages of a source PDF into the PDF being written (html `copyPages`).
 //! One `Copier` per source file: objects are copied once and shared by every page that uses them, so a page
 //! used twice (or two pages with the same font) costs no extra bytes. Only what the page draws is copied:
-//! content, resources, `Group`, `UserUnit`. Links, forms, bookmarks and tags are not carried (html does the same).
+//! content, resources, `Group`, `UserUnit`, and the `Link` annotations (I2, see `links`). Forms, notes and tags are not
+//! carried (html does the same).
 
 use std::collections::HashMap;
 
-use hayro_syntax::object::{Array, Dict, MaybeRef, Number, Object, ObjectIdentifier, ObjRef, Stream};
+use hayro_syntax::object::{Array, Dict, MaybeRef, Name as SrcName, Number, Object, ObjectIdentifier, ObjRef, Stream, String as SrcString};
 use hayro_syntax::page::{Page, Rotation};
 use hayro_syntax::Pdf;
 use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
 
+use super::links::{dest_of, write_dest, Dest, Names, Targets};
+use super::outline;
 use super::sink::Sink;
 
 /// Deepest direct nesting copied (the parser itself stops at 512); deeper is written as null.
 /// 256 levels use well under 1 MB of the 2 MB worker stack.
 const MAX_DEPTH: usize = 256;
 
+/// Annotations of one page looked at (a hostile page can list millions).
+const MAX_ANNOTS: usize = 10_000;
+
+/// Keys of a link annotation that are copied as they are.
+const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
+
+/// What a link does, after the safety filter.
+enum Go<'b> {
+    Page(Dest),
+    Uri(Vec<u8>),
+    /// `GoToR`: kept as it is (a place in another file).
+    Remote(Dict<'b>),
+}
+
 pub struct Copier<'a> {
     pdf: &'a Pdf,
+    /// Id of the source in the app (key of `Targets`).
+    source_id: u64,
+    names: Names<'a>,
     /// Source object -> object number in the output.
     map: HashMap<(u32, i32), Ref>,
     /// Source objects seen but not written yet.
@@ -51,13 +71,107 @@ fn degrees(r: Rotation) -> i32 {
 }
 
 impl<'a> Copier<'a> {
-    pub fn new(pdf: &'a Pdf) -> Self {
-        Self { pdf, map: HashMap::new(), queue: Vec::new(), unreadable: 0 }
+    pub fn new(pdf: &'a Pdf, source_id: u64) -> Self {
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0 }
+    }
+
+    pub fn pdf(&self) -> &'a Pdf {
+        self.pdf
+    }
+
+    /// Adds the bookmarks of this source that survive to `into`.
+    pub fn outline(&mut self, targets: &Targets, into: &mut outline::Out) {
+        outline::collect(self.pdf, &mut self.names, self.source_id, targets, into);
+    }
+
+    /// What a link annotation does: `None` when it does nothing or is not allowed (Launch, JavaScript, SubmitForm,
+    /// ...). The second value tells that the link was refused, not just empty.
+    fn go_of<'b>(&mut self, annot: &Dict<'b>) -> Option<Result<Go<'b>, ()>> {
+        if let Some(o) = annot.get::<Object<'_>>(b"Dest") {
+            return Some(dest_of(o, &mut self.names).map(Go::Page).ok_or(()));
+        }
+        let a = annot.get::<Dict<'b>>(b"A")?;
+        let Some(s) = a.get::<SrcName<'_>>(b"S") else { return Some(Err(())) };
+        Some(match &*s {
+            b"URI" => a.get::<SrcString<'_>>(b"URI").map(|u| Go::Uri(u.as_bytes().to_vec())).ok_or(()),
+            b"GoTo" => a.get::<Object<'_>>(b"D").and_then(|o| dest_of(o, &mut self.names)).map(Go::Page).ok_or(()),
+            b"GoToR" => Ok(Go::Remote(a)),
+            _ => Err(()),
+        })
+    }
+
+    /// Writes the `Link` annotations of `page` (I2) and returns their object numbers; the page lists them.
+    /// Must run BEFORE `page` (the page writer holds `out`). A link is left out when its action is not allowed or its
+    /// page is not in the output; each one left out adds 1 to `dropped`.
+    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize) -> Vec<Ref> {
+        let mut refs = Vec::new();
+        let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return refs };
+        for annot in annots.iter::<Dict<'_>>().take(MAX_ANNOTS) {
+            if !annot.get::<SrcName<'_>>(b"Subtype").is_some_and(|s| &*s == b"Link") {
+                continue;
+            }
+            let go = match self.go_of(&annot) {
+                None => continue,
+                Some(Ok(go)) => go,
+                Some(Err(())) => {
+                    *dropped += 1;
+                    continue;
+                }
+            };
+            let to_page = match &go {
+                Go::Page(d) => match targets.get(self.source_id, d.page) {
+                    Some(r) => Some(r),
+                    None => {
+                        *dropped += 1;
+                        continue;
+                    }
+                },
+                _ => None,
+            };
+            let id = alloc.next();
+            let mut a = out.indirect(id).dict();
+            a.pair(Name(b"Type"), Name(b"Annot"));
+            a.pair(Name(b"Subtype"), Name(b"Link"));
+            for key in LINK_KEYS {
+                if let Some(v) = annot.get_raw::<Object<'_>>(key) {
+                    self.value(v, a.insert(Name(key)), alloc, 0);
+                }
+            }
+            match (&go, to_page) {
+                // a link with a `Dest` key stays one; a `GoTo` action stays an action
+                (Go::Page(d), Some(r)) => {
+                    if annot.contains_key(b"Dest") {
+                        write_dest(a.insert(Name(b"Dest")), r, &d.args);
+                    } else {
+                        let mut act = a.insert(Name(b"A")).dict();
+                        act.pair(Name(b"S"), Name(b"GoTo"));
+                        write_dest(act.insert(Name(b"D")), r, &d.args);
+                    }
+                }
+                (Go::Uri(u), _) => {
+                    let mut act = a.insert(Name(b"A")).dict();
+                    act.pair(Name(b"S"), Name(b"URI"));
+                    act.pair(Name(b"URI"), Str(u));
+                }
+                (Go::Remote(src), _) => {
+                    let mut act = a.insert(Name(b"A")).dict();
+                    for key in [&b"S"[..], b"F", b"D", b"NewWindow"] {
+                        if let Some(v) = src.get_raw::<Object<'_>>(key) {
+                            self.value(v, act.insert(Name(key)), alloc, 0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            drop(a);
+            refs.push(id);
+        }
+        refs
     }
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16) {
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref]) {
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
@@ -70,6 +184,9 @@ impl<'a> Copier<'a> {
         let turn = (degrees(page.rotation()) + i32::from(own)).rem_euclid(360);
         if turn != 0 {
             w.rotate(turn);
+        }
+        if !annots.is_empty() {
+            w.annotations(annots.iter().copied());
         }
         for key in [&b"Contents"[..], b"Group", b"UserUnit"] {
             if let Some(value) = raw.get_raw::<Object<'_>>(key) {

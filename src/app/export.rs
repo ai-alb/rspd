@@ -172,13 +172,17 @@ impl App {
 
     fn export_done(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Saved { path, pages, files, bytes, made } => {
+            Outcome::Saved { path, pages, files, bytes, made, dropped } => {
                 let s = if pages == 1 { "" } else { "s" };
                 let mut note = if self.items.iter().any(|item| item.page.pdf_page_no().is_some()) {
-                    " Bookmarks, form fields and links of the source PDFs are not carried over.".to_owned()
+                    " Form fields of the source PDFs are not carried over.".to_owned()
                 } else {
                     String::new()
                 };
+                // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
+                if dropped > 0 {
+                    note.push_str(&format!(" {dropped} link{} left out (page not in the file, or not allowed).", if dropped == 1 { "" } else { "s" }));
+                }
                 // R29: a password PDF was opened with its password; its pages are saved without it
                 if self.items.iter().any(|item| item.page.source().is_some_and(|s| matches!(s.kind, SourceKind::Pdf { locked: true, .. }))) {
                     note.push_str(" Output is not encrypted.");

@@ -222,7 +222,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
     ui.checkbox(&mut prefs.show_orig, "Show original file type and size on pages").on_hover_text("A badge on each card: the picture's file type and size");
 
     ui.add_space(10.0);
-    ui.label(RichText::new("Bookmarks, form fields and links in source PDFs are not carried over.").font(theme::regular(13.0)).color(theme::WARN));
+    ui.label(RichText::new("Links and bookmarks of source PDFs are kept when their page is in the file. Form fields are not carried over.").font(theme::regular(13.0)).color(theme::WARN));
 }
 
 /// Picture modes. True when Measure was pressed.
