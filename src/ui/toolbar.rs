@@ -15,6 +15,8 @@ pub struct Bar<'a> {
     pub selected: usize,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// `Clear all` works (not while files are being added).
+    pub can_clear: bool,
     pub zoom: &'a mut f32,
     pub range: &'a mut RangeBox,
 }
@@ -42,6 +44,7 @@ pub struct BarAction {
     pub rot_right: bool,
     pub duplicate: bool,
     pub delete: bool,
+    pub clear: bool,
 }
 
 fn separator(ui: &mut egui::Ui) {
@@ -52,7 +55,7 @@ fn separator(ui: &mut egui::Ui) {
 pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
     let frame = egui::Frame::new().fill(theme::SURF).inner_margin(Margin::symmetric(20, 10));
     let mut a = BarAction::default();
-    let Bar { pages, selected, can_undo, can_redo, zoom, range } = bar;
+    let Bar { pages, selected, can_undo, can_redo, can_clear, zoom, range } = bar;
     egui::Panel::top("count bar").frame(frame).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let s = if pages == 1 { "" } else { "s" };
@@ -69,15 +72,17 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
             let slider = egui::Slider::new(zoom, grid::ZOOM_MIN..=grid::ZOOM_MAX).show_value(false);
             ui.add_sized(vec2(110.0, 20.0), slider).on_hover_text("Thumbnail size (Ctrl + mouse wheel)");
-            if selected > 0 {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear);
+                if selected > 0 {
+                    separator(ui);
                     let label = format!("Delete selected ({selected})");
                     a.delete = look::flow(ui, Role::Danger, Some(Glyph::Trash), &label, "Remove the selected pages (Delete)", true);
                     a.duplicate = look::icon_flow(ui, Glyph::Copy, "Duplicate selected pages (D)", true);
                     a.rot_right = look::icon_flow(ui, Glyph::RotR, "Rotate selected pages clockwise (R)", true);
                     a.rot_left = look::icon_flow(ui, Glyph::RotL, "Rotate selected pages counter-clockwise (Shift+R)", true);
-                });
-            }
+                }
+            });
         });
     });
     a

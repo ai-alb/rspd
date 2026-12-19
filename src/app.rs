@@ -282,6 +282,15 @@ impl App {
 
     /// What was pressed in the bar.
     fn bar_action(&mut self, a: BarAction) {
+        if a.clear {
+            self.history.record(&self.items);
+            self.items.clear();
+            self.anchor = None;
+            self.mouse = Mouse::default();
+            self.thumbs.clear();
+            self.say("Cleared all pages.", false);
+            return;
+        }
         if a.undo {
             self.undo();
         }
@@ -407,20 +416,13 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if shell::header(ui, !self.items.is_empty() && !self.adder.busy()) {
-            self.history.record(&self.items);
-            self.items.clear();
-            self.anchor = None;
-            self.mouse = Mouse::default();
-            self.thumbs.clear();
-            self.say("Cleared all pages.", false);
-        }
         if !self.items.is_empty() {
             let bar = Bar {
                 pages: self.items.len(),
                 selected: edit::selected(&self.items),
                 can_undo: self.history.can_undo(),
                 can_redo: self.history.can_redo(),
+                can_clear: !self.adder.busy(),
                 zoom: &mut self.zoom,
                 range: &mut self.range,
             };
@@ -436,8 +438,8 @@ impl eframe::App for App {
         let frame = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(20, 0));
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(if self.items.is_empty() { 0.0 } else { 16.0 });
-                pick = shell::drop_zone(ui, !self.items.is_empty(), self.adder.busy());
+                ui.add_space(16.0);
+                pick = shell::drop_zone(ui, self.adder.busy());
                 ui.add_space(16.0);
                 let out = grid::show(ui, &self.items, self.show_orig, &mut self.thumbs, self.zoom, nav, &mut self.mouse);
                 act = out.action;

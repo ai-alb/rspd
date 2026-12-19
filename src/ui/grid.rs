@@ -102,7 +102,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     // empty space between and below the cards: a drag there is a marquee, a click clears the selection
     // (html `mousedown` on `main`). The cards are added after it, so they get the pointer first.
     let ground = Rect::from_min_max(area.min, pos2(area.right(), area.bottom().max(clip.bottom())));
-    let bg = ui.interact(ground, ui.id().with("grid ground"), Sense::click_and_drag());
+    let bg = ui.interact(ground, Id::unique("grid ground"), Sense::click_and_drag());
     let from_drag = mouse.drag.as_ref().map(|d| d.from);
     let block = from_drag.is_some_and(|from| edit::drags_block(items, from));
     let idle = mouse.drag.is_none() && mouse.marquee.is_none();

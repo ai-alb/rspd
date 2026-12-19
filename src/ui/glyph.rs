@@ -4,7 +4,6 @@ use eframe::egui::{pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
 #[derive(Clone, Copy)]
 pub enum Glyph {
-    Layers,
     Upload,
     Trash,
     Grid,
@@ -28,11 +27,6 @@ pub fn draw(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32) {
     let stroke = Stroke::new(2.0 * unit, color);
     let at = |(x, y): (f32, f32)| -> Pos2 { pos2(rect.left() + x * unit, rect.top() + y * unit) };
     let lines: &[&[(f32, f32)]] = match glyph {
-        Glyph::Layers => &[
-            &[(12.0, 2.0), (2.0, 7.0), (12.0, 12.0), (22.0, 7.0), (12.0, 2.0)],
-            &[(2.0, 17.0), (12.0, 22.0), (22.0, 17.0)],
-            &[(2.0, 12.0), (12.0, 17.0), (22.0, 12.0)],
-        ],
         Glyph::Upload => &[
             &[(21.0, 15.0), (21.0, 19.0), (19.0, 21.0), (5.0, 21.0), (3.0, 19.0), (3.0, 15.0)],
             &[(17.0, 8.0), (12.0, 3.0), (7.0, 8.0)],

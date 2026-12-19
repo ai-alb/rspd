@@ -1,4 +1,4 @@
-//! The window around the grid: header, drop zone, status line, password dialog.
+//! The window around the grid: drop row, status line, password dialog.
 //! Html markup 307-438, CSS 38-70, 110-129, 167-173.
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Margin, Rect, RichText, Sense, Shape, Stroke};
@@ -21,28 +21,6 @@ pub enum Pick {
     Folder,
 }
 
-/// Header with the brand and `Clear all`. True when `Clear all` was clicked.
-pub fn header(ui: &mut egui::Ui, can_clear: bool) -> bool {
-    let frame = egui::Frame::new().fill(theme::SURF).inner_margin(Margin::symmetric(20, 12));
-    let mut clear = false;
-    egui::Panel::top("header").frame(frame).show(ui, |ui| {
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let (icon, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-            glyph::draw(ui.painter(), icon.shrink(2.0), glyph::Glyph::Layers, theme::ACCENT_TEXT);
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("PDF Page Sorter & Image to PDF").font(theme::semibold(17.6)).color(theme::TEXT));
-                ui.label(RichText::new("Works offline. Nothing is uploaded.").font(theme::regular(11.5)).color(theme::MUTED));
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                clear = look::flow(ui, Role::Danger, Some(glyph::Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear);
-            });
-        });
-    });
-    clear
-}
-
 /// The status line at the bottom, shown once there is something to say or there are pages.
 pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool) {
     if !show {
@@ -55,58 +33,24 @@ pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool) {
     });
 }
 
-/// The hero text (empty list only) and the drop zone. A click on the card picks files, a click on the link a folder.
-pub fn drop_zone(ui: &mut egui::Ui, has_pages: bool, adding: bool) -> Pick {
+/// The drop row: a click picks files, a click on the link a folder. Html `#drop` in its slim form
+/// (`body.has-pages`, CSS 126-129): icon, text and link in one row, 10 px between icon and text.
+pub fn drop_zone(ui: &mut egui::Ui, adding: bool) -> Pick {
     let width = ui.available_width();
-    if !has_pages {
-        let (hero, _) = ui.allocate_exact_size(vec2(width, 126.0), Sense::hover());
-        let p = ui.painter();
-        p.text(pos2(hero.center().x, hero.top() + 58.0), Align2::CENTER_CENTER, "Sort, rotate and merge pages", theme::semibold(30.4), theme::TEXT);
-        p.text(
-            pos2(hero.center().x, hero.top() + 94.0),
-            Align2::CENTER_CENTER,
-            "Add PDFs and images, arrange the pages the way you want, then save one PDF or a set of images.",
-            theme::regular(14.4),
-            theme::MUTED,
-        );
-    }
-    let height = if has_pages { 48.0 } else { 190.0 };
-    let (card, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let link = if has_pages {
-        Rect::from_center_size(pos2(card.right() - 100.0, card.center().y), vec2(150.0, 24.0))
-    } else {
-        Rect::from_center_size(pos2(card.center().x, card.top() + 160.0), vec2(150.0, 24.0))
-    };
+    let (card, response) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    let link = Rect::from_center_size(pos2(card.right() - 100.0, card.center().y), vec2(150.0, 24.0));
     let link_response = ui.interact(link, ui.scope_id().with("folder link"), Sense::click());
     let hot = response.hovered() && !link_response.hovered();
-    let radius = if has_pages { 12.0 } else { 16.0 };
     let painter = ui.painter();
     let fill = if hot { theme::mix(theme::ACCENT, theme::SURF, 0.10) } else { theme::SURF };
-    painter.rect_filled(card, radius, fill);
+    painter.rect_filled(card, 12.0, fill);
     let edge = if hot { theme::ACCENT_TEXT } else { theme::LINE2 };
-    painter.extend(Shape::dashed_line(&rounded_outline(card.shrink(1.0), radius - 1.0), Stroke::new(2.0, edge), 6.0, 4.0));
-    if has_pages {
-        let icon = Rect::from_center_size(pos2(card.center().x - 150.0, card.center().y), vec2(20.0, 20.0));
-        glyph::draw(painter, icon, glyph::Glyph::Upload, theme::ACCENT_TEXT);
-        painter.text(
-            pos2(card.center().x, card.center().y),
-            Align2::CENTER_CENTER,
-            "Drop PDFs or images here, or click to choose",
-            theme::regular(14.7),
-            theme::TEXT,
-        );
-    } else {
-        let x = card.center().x;
-        glyph::draw(painter, Rect::from_center_size(pos2(x, card.top() + 58.0), vec2(44.0, 44.0)), glyph::Glyph::Upload, theme::ACCENT_TEXT);
-        painter.text(pos2(x, card.top() + 100.0), Align2::CENTER_CENTER, "Drop PDFs or images here, or click to choose", theme::semibold(17.6), theme::TEXT);
-        painter.text(
-            pos2(x, card.top() + 128.0),
-            Align2::CENTER_CENTER,
-            "PDF \u{b7} JPEG \u{b7} PNG \u{b7} WebP \u{b7} GIF \u{b7} BMP \u{2014} you can mix them",
-            theme::regular(14.0),
-            theme::MUTED,
-        );
-    }
+    painter.extend(Shape::dashed_line(&rounded_outline(card.shrink(1.0), 11.0), Stroke::new(2.0, edge), 6.0, 4.0));
+    // icon, 10 px, text: the pair is centred as one
+    let text = painter.layout_no_wrap("Drop PDFs or images here, or click to choose".to_owned(), theme::regular(14.7), theme::TEXT);
+    let left = card.center().x - (20.0 + 10.0 + text.size().x) / 2.0;
+    glyph::draw(painter, Rect::from_center_size(pos2(left + 10.0, card.center().y), vec2(20.0, 20.0)), glyph::Glyph::Upload, theme::ACCENT_TEXT);
+    painter.galley(pos2(left + 30.0, card.center().y - text.size().y / 2.0), text, theme::TEXT);
     let link_colour = if link_response.hovered() { Color32::WHITE } else { theme::ACCENT_TEXT };
     painter.text(link.center(), Align2::CENTER_CENTER, "or add a folder\u{2026}", theme::regular(13.0), link_colour);
     let link_response = link_response.on_hover_text("Add the files directly inside a folder");
