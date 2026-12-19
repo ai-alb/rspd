@@ -36,8 +36,8 @@ pub fn facts(page: &Page, own: u16) -> Facts {
             SourceKind::Image { .. } => What::Blank,
         },
     };
-    // a cropped picture is never saved as the file it is, like a turned one
-    Facts { what, w, h, turned: own % 360 != 0 || page.crop.is_some() }
+    // a cropped picture is never saved as the file it is; a turned one only by the lossless turn (R58)
+    Facts { what, w, h, turned: own % 360 != 0, crop: page.crop.is_some() }
 }
 
 /// Facts of every page, `None` when `stop` says so.
