@@ -29,6 +29,8 @@ avif-parse = { version = "=2.1.0", default-features = false }
 
 # PDF writer (export) and zlib for picture data; both small, no default features
 pdf-writer = { version = "=0.16.0", default-features = false }
+# one-shot zlib compress (libdeflate, C built by cc like libwebp): 2 - 3x faster than miniz_oxide at the same size (research.md s55)
+libdeflater = { version = "=1.27.1", default-features = false }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 [build-dependencies]
