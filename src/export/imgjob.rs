@@ -1,13 +1,14 @@
 //! The image export worker: makes one file per page and saves them into a folder or one ZIP (html `exportImages`,
 //! 1459-1575). Like `job.rs` it knows nothing of the window.
 
+use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::job::{create_new, write_folder, write_new, Job, Outcome};
+use super::job::{create_new, make_folder, save_error, write_new, Job, Outcome};
 use super::render::{self, Settings};
 use super::zip;
 use crate::model::page::Page;
@@ -63,53 +64,113 @@ pub fn start(plan: Plan, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
     Job::spawn(total, "Creating images", repaint, move |done, cancel, repaint| run(&plan, done, cancel, repaint))
 }
 
+/// Throws the half-written ZIP away.
+fn discard(zipw: &mut Option<zip::Writer>, path: &Path) {
+    if zipw.take().is_some() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The ZIP is full (65535 files or 4 GB): its entries move into a new folder named like the ZIP and the ZIP goes.
+/// Returns the folder and the number of files moved.
+fn spill(mut w: zip::Writer, path: &Path) -> Result<(PathBuf, usize), String> {
+    let dir = make_folder(path)?;
+    let entries = w.entries().to_vec();
+    for e in &entries {
+        let data = w.read_back(e).map_err(|err| format!("Could not read \"{}\" back: {err}", path.display()))?;
+        write_new(&dir.join(&e.name), &data)?;
+    }
+    drop(w);
+    let _ = std::fs::remove_file(path);
+    Ok((dir, entries.len()))
+}
+
 fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
     let n = plan.items.len();
-    let mut zipped: Vec<(String, Vec<u8>)> = Vec::new();
     let (first, last) = (plan.names.first().cloned().unwrap_or_default(), plan.names.last().cloned().unwrap_or_default());
     let (mut bytes, mut rendered, mut renamed, mut saved) = (0, 0, 0, 0);
+    // a ZIP is written entry by entry (review R2); `folder` is the folder of a folder export, or of a ZIP that did not fit
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut folder: Option<PathBuf> = None;
+    let mut zipw: Option<zip::Writer> = None;
+    let zip_path: Option<&Path> = match &plan.dest {
+        Dest::Zip(path) => Some(path.as_path()),
+        Dest::Folder(_) => None,
+    };
+    match &plan.dest {
+        Dest::Folder(dir) => folder = Some(dir.clone()),
+        Dest::Zip(path) if n > 65_535 => match make_folder(path) {
+            Ok(dir) => folder = Some(dir),
+            Err(e) => return Outcome::Failed(e),
+        },
+        Dest::Zip(path) => match OpenOptions::new().read(true).write(true).create_new(true).open(path) {
+            Ok(file) => zipw = Some(zip::Writer::new(file, secs)),
+            Err(e) => return Outcome::Failed(save_error(path, &e)),
+        },
+    }
     for (i, ((page, own), name)) in plan.items.iter().zip(&plan.names).enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return match &plan.dest {
-                Dest::Folder(dir) => Outcome::Images(Saved { path: dir.clone(), files: saved, bytes, place: Place::Folder, rendered, renamed, cancelled: true, first, last }),
-                Dest::Zip(_) => Outcome::Cancelled,
+            if let Some(path) = zip_path {
+                discard(&mut zipw, path);
+            }
+            return match &folder {
+                Some(dir) => Outcome::Images(Saved { path: dir.clone(), files: saved, bytes, place: if zip_path.is_some() { Place::ZipFolder } else { Place::Folder }, rendered, renamed, cancelled: true, first, last }),
+                None => Outcome::Cancelled,
             };
         }
         let made = match render::make(page, *own, &plan.settings) {
             Ok(made) => made,
-            Err(e) => return Outcome::Failed(format!("Page {} of {n}: {e}", i + 1)),
+            Err(e) => {
+                if let Some(path) = zip_path {
+                    discard(&mut zipw, path);
+                }
+                return Outcome::Failed(format!("Page {} of {n}: {e}", i + 1));
+            }
         };
         bytes += made.bytes.len();
         rendered += usize::from(made.rendered);
-        match &plan.dest {
-            Dest::Folder(dir) => match save_in(dir, name, &made.bytes) {
-                Ok(again) => {
-                    renamed += usize::from(again);
-                    saved += 1;
+        let mut in_zip = false;
+        if let (Some(w), Some(path)) = (zipw.as_mut(), zip_path) {
+            match w.add(name, &made.bytes) {
+                Ok(added) => in_zip = added,
+                Err(e) => {
+                    discard(&mut zipw, path);
+                    return Outcome::Failed(save_error(path, &e));
+                }
+            }
+        }
+        if let (false, Some(w), Some(path)) = (in_zip, zipw.take_if(|_| !in_zip), zip_path) {
+            // no room in a plain ZIP: everything so far, and the rest, goes into a folder
+            match spill(w, path) {
+                Ok((dir, moved)) => {
+                    saved = moved;
+                    folder = Some(dir);
                 }
                 Err(e) => return Outcome::Failed(e),
-            },
-            Dest::Zip(_) => zipped.push((name.clone(), made.bytes)),
+            }
         }
+        if !in_zip {
+            let Some(dir) = &folder else { return Outcome::Failed("No folder to save into.".to_owned()) };
+            match save_in(dir, name, &made.bytes) {
+                Ok(again) => renamed += usize::from(again),
+                Err(e) => return Outcome::Failed(e),
+            }
+        }
+        saved += 1;
         done.store(i + 1, Ordering::Relaxed);
         repaint();
     }
     let result = |path: PathBuf, place: Place| Outcome::Images(Saved { path, files: n, bytes, place, rendered, renamed, cancelled: false, first: first.clone(), last: last.clone() });
-    match &plan.dest {
-        Dest::Folder(dir) => result(dir.clone(), Place::Folder),
-        Dest::Zip(path) => {
-            let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            match zip::write(&zipped, secs) {
-                Some(data) => match write_new(path, &data) {
-                    Ok(()) => result(path.clone(), Place::Zip),
-                    Err(e) => Outcome::Failed(e),
-                },
-                None => match write_folder(path, &zipped) {
-                    Ok(dir) => result(dir, Place::ZipFolder),
-                    Err(e) => Outcome::Failed(e),
-                },
+    match (&plan.dest, zipw.take()) {
+        (Dest::Folder(dir), _) => result(dir.clone(), Place::Folder),
+        (Dest::Zip(path), Some(w)) => match w.finish() {
+            Ok(()) => result(path.clone(), Place::Zip),
+            Err(e) => {
+                let _ = std::fs::remove_file(path);
+                Outcome::Failed(save_error(path, &e))
             }
-        }
+        },
+        (Dest::Zip(path), None) => result(folder.unwrap_or_else(|| path.with_extension("")), Place::ZipFolder),
     }
 }
 

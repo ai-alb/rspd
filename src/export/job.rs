@@ -119,16 +119,19 @@ pub(super) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `create_new` with a message for the person (user: no overwrite).
-pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// The message for the person when a file could not be saved (user: no overwrite).
+pub(super) fn save_error(path: &Path, e: &std::io::Error) -> String {
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-    create_new(path, bytes).map_err(|e| {
-        if e.kind() == ErrorKind::AlreadyExists {
-            format!("\"{name}\" already exists. Nothing was saved. Choose another name.")
-        } else {
-            format!("Could not save \"{}\": {e}", path.display())
-        }
-    })
+    if e.kind() == ErrorKind::AlreadyExists {
+        format!("\"{name}\" already exists. Nothing was saved. Choose another name.")
+    } else {
+        format!("Could not save \"{}\": {e}", path.display())
+    }
+}
+
+/// `create_new` with a message for the person.
+pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    create_new(path, bytes).map_err(|e| save_error(path, &e))
 }
 
 /// Builds every part, then saves them as the target says.
@@ -177,10 +180,16 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
     }
 }
 
-/// Too many or too big for a plain ZIP: the files go into a new folder named like the ZIP.
-pub(super) fn write_folder(zip_path: &Path, files: &[(String, Vec<u8>)]) -> Result<PathBuf, String> {
+/// The new folder named like the ZIP, for files that are too many or too big for a plain ZIP.
+pub(super) fn make_folder(zip_path: &Path) -> Result<PathBuf, String> {
     let dir = zip_path.with_extension("");
     std::fs::create_dir(&dir).map_err(|e| format!("Too big for one ZIP, and the folder \"{}\" could not be made: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Too many or too big for a plain ZIP: the files go into a new folder named like the ZIP.
+pub(super) fn write_folder(zip_path: &Path, files: &[(String, Vec<u8>)]) -> Result<PathBuf, String> {
+    let dir = make_folder(zip_path)?;
     for (name, data) in files {
         write_new(&dir.join(name), data)?;
     }
