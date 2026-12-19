@@ -22,6 +22,7 @@ use crate::ui::help;
 use crate::ui::theme;
 use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
 
+mod blank;
 mod export;
 mod images;
 
@@ -61,6 +62,8 @@ pub struct App {
     split: Option<SplitAsk>,
     /// The Export images window is open.
     images: Option<ImagesAsk>,
+    /// The blank page finder is running.
+    scan: Option<crate::blank::Scan>,
 }
 
 impl App {
@@ -88,6 +91,7 @@ impl App {
             export: None,
             split: None,
             images: None,
+            scan: None,
         }
     }
 
@@ -160,7 +164,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || self.scan.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -338,6 +342,10 @@ impl App {
         if a.range {
             self.select_range();
         }
+        if a.scan_blank {
+            self.start_scan(ctx);
+            return;
+        }
         if a.blank {
             self.history.record(&self.items);
             edit::add_blank(&mut self.items, &mut self.next_page_id);
@@ -432,12 +440,13 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame();
         self.poll_export(&ctx);
+        self.poll_scan();
         for event in self.adder.poll() {
             self.handle(event);
         }
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() {
-            if self.export.is_some() || self.split.is_some() || self.images.is_some() {
+            if self.export.is_some() || self.split.is_some() || self.images.is_some() || self.scan.is_some() {
                 self.say("Wait until the PDF is saved, then drop again.", true);
             } else if self.adder.busy() {
                 self.say("Wait until the files being added are done, then drop again.", true);
@@ -448,7 +457,7 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && self.split.is_none() && self.images.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
+        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && self.split.is_none() && self.images.is_none() && self.scan.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         let bar = Bar {
@@ -512,6 +521,7 @@ impl eframe::App for App {
         self.show_split(&ctx);
         self.show_images(&ctx);
         self.export_overlay(&ctx);
+        self.scan_overlay(&ctx);
         if hovering {
             shell::drop_overlay(&ctx);
         }

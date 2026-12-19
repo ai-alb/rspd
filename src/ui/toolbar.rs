@@ -41,6 +41,8 @@ pub struct BarAction {
     pub even: bool,
     pub range: bool,
     pub blank: bool,
+    /// `Select blank pages` in the Select menu.
+    pub scan_blank: bool,
     pub sort: Option<Sort>,
     pub rot_left: bool,
     pub rot_right: bool,
@@ -67,7 +69,7 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             ui.label(RichText::new(format!("{pages} page{s}")).font(theme::semibold(14.4)).color(theme::TEXT));
             separator(ui);
             // no pages yet: the controls that need pages stay in view, dimmed (html hid the whole bar)
-            ui.add_enabled_ui(pages > 0, |ui| select_menu(ui, pages, selected, range, &mut a));
+            ui.add_enabled_ui(pages > 0, |ui| select_menu(ui, pages, selected, range, can_export, &mut a));
             separator(ui);
             a.undo = look::icon_flow(ui, Glyph::Undo, "Undo (Ctrl+Z)", can_undo);
             a.redo = look::icon_flow(ui, Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
@@ -97,8 +99,8 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
     a
 }
 
-/// Html `#selAll`, `#selOdd`, `#selEven`, the page box. `Select blank pages` comes with the blank finder (v0.8).
-fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut RangeBox, a: &mut BarAction) {
+/// Html `#selAll`, `#selOdd`, `#selEven`, `#selBlank`, the page box.
+fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut RangeBox, can_scan: bool, a: &mut BarAction) {
     let response = look::menu_flow(ui, Some(Glyph::Check), "Select", "");
     egui::Popup::menu(&response).close_behavior(PopupCloseBehavior::CloseOnClickOutside).frame(look::pop_frame()).width(250.0).show(|ui| {
         ui.set_min_width(250.0);
@@ -113,6 +115,10 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
         }
         if look::menu_item(ui, Some(Glyph::Cols), "Even pages", "Select pages 2, 4, 6, \u{2026}", true) {
             a.even = true;
+            ui.close();
+        }
+        if look::menu_item(ui, Some(Glyph::FileP), "Select blank pages", "Finds PDF pages that look empty and selects them (nothing is deleted)", can_scan) {
+            a.scan_blank = true;
             ui.close();
         }
         ui.add_space(4.0);
