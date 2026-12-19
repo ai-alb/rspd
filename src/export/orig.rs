@@ -34,6 +34,8 @@ enum Seen {
     Image { m: Mat, pic: Pic },
     /// Text that is not invisible (render mode other than 3).
     Text,
+    /// A path is filled or stroked, or a shading is painted: vector drawing.
+    Paint,
 }
 
 fn is_name(d: &Dict<'_>, key: &[u8], want: &[u8]) -> bool {
@@ -92,6 +94,16 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen:
                     seen(Seen::Text);
                 }
             }
+            TypedInstruction::StrokePath(_)
+            | TypedInstruction::CloseAndStrokePath(_)
+            | TypedInstruction::FillPathNonZero(_)
+            | TypedInstruction::FillPathNonZeroCompatibility(_)
+            | TypedInstruction::FillPathEvenOdd(_)
+            | TypedInstruction::FillAndStrokeNonZero(_)
+            | TypedInstruction::FillAndStrokeEvenOdd(_)
+            | TypedInstruction::CloseFillAndStrokeNonZero(_)
+            | TypedInstruction::CloseFillAndStrokeEvenOdd(_)
+            | TypedInstruction::Shading(_) => seen(Seen::Paint),
             TypedInstruction::InlineImage(i) => seen(Seen::Image { m, pic: pic_of(i.0) }),
             TypedInstruction::XObject(x) => {
                 let Some(stream) = xobjs.get::<Stream<'_>>(x.0) else { continue };
@@ -186,22 +198,22 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     if filters.len() != 1 || filters[0] != Filter::DctDecode || !colour_ok(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
         return None;
     }
-    // a page with fonts (a text layer, e.g. OCR): the picture must cover the page and no text may be visible
-    if !res.fonts.is_empty() {
-        let (pw, ph) = page.render_dimensions();
-        let (pw, ph) = (f64::from(pw), f64::from(ph));
-        let (mut cover, mut text) = (false, false);
-        walk(page.typed_operations(), &res.x_objects, IDENTITY, 0, &mut |s| match s {
-            Seen::Text => text = true,
-            Seen::Image { m, .. } => {
-                if m[0].hypot(m[1]) >= pw * 0.9 && m[2].hypot(m[3]) >= ph * 0.9 {
-                    cover = true;
-                }
+    // no vector drawing may be on the page (R4); a page with fonts (a text layer, e.g. OCR): the picture must
+    // cover the page and no text may be visible
+    let (pw, ph) = page.render_dimensions();
+    let (pw, ph) = (f64::from(pw), f64::from(ph));
+    let (mut cover, mut text, mut paint) = (false, false, false);
+    walk(page.typed_operations(), &res.x_objects, IDENTITY, 0, &mut |s| match s {
+        Seen::Text => text = true,
+        Seen::Paint => paint = true,
+        Seen::Image { m, .. } => {
+            if m[0].hypot(m[1]) >= pw * 0.9 && m[2].hypot(m[3]) >= ph * 0.9 {
+                cover = true;
             }
-        });
-        if !cover || text {
-            return None;
         }
+    });
+    if paint || (!res.fonts.is_empty() && (!cover || text)) {
+        return None;
     }
     let bytes = img.raw_data().into_owned();
     jpeg_sof(&bytes)?;

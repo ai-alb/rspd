@@ -64,6 +64,7 @@ fn rows(km: &KeyMap) -> Vec<(Vec<String>, String)> {
         (vec![own("Ctrl"), own("+"), own("V")], own("paste copied files or a picture")),
         (ctrl(Act::Export), own("create the PDF")),
         (vec![own("Ctrl"), own("+"), own("Wheel")], own("thumbnails bigger or smaller")),
+        (vec![own("Eye")], own("preview a page (arrows, Esc)")),
         (vec![own("Esc")], own("cancel a drag, clear the selection")),
         (vec![k(Act::Help)], own("this help")),
         (vec![own("F1")], own("this help")),
