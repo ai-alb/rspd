@@ -10,12 +10,14 @@ use crate::io::add::{Adder, Event};
 use crate::model::page::{pages_of, Item};
 use crate::model::source::Source;
 use crate::ui::shell::{self, PasswordAnswer, PasswordAsk, Pick, Status};
+use crate::thumbs::Thumbs;
 use crate::ui::{grid, theme};
 
 pub struct App {
     items: Vec<Item>,
     next_page_id: u64,
     adder: Adder,
+    thumbs: Thumbs,
     /// Files read by the add that is running; their pages go into the list when it is done.
     incoming: Vec<Arc<Source>>,
     status: Status,
@@ -32,6 +34,7 @@ impl App {
             items: Vec::new(),
             next_page_id: 1,
             adder: Adder::new(),
+            thumbs: Thumbs::new(&cc.egui_ctx),
             incoming: Vec::new(),
             status: Status::default(),
             password: None,
@@ -79,6 +82,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.thumbs.begin_frame();
         for event in self.adder.poll() {
             self.handle(event);
         }
@@ -94,6 +98,7 @@ impl eframe::App for App {
 
         if shell::header(ui, !self.items.is_empty() && !self.adder.busy()) {
             self.items.clear();
+            self.thumbs.clear();
             self.say("Cleared all pages.", false);
         }
         if !self.items.is_empty() {
@@ -108,7 +113,7 @@ impl eframe::App for App {
                 ui.add_space(if self.items.is_empty() { 0.0 } else { 16.0 });
                 pick = shell::drop_zone(ui, !self.items.is_empty(), self.adder.busy());
                 ui.add_space(16.0);
-                grid::show(ui, &self.items, self.show_orig);
+                grid::show(ui, &self.items, self.show_orig, &mut self.thumbs);
             });
         });
         match pick {

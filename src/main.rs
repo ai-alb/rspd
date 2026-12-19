@@ -3,6 +3,7 @@
 mod app;
 mod io;
 mod model;
+mod thumbs;
 mod ui;
 
 use eframe::egui;

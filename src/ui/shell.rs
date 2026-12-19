@@ -86,7 +86,7 @@ pub fn drop_zone(ui: &mut egui::Ui, has_pages: bool, adding: bool) -> Pick {
     } else {
         Rect::from_center_size(pos2(card.center().x, card.top() + 160.0), vec2(150.0, 24.0))
     };
-    let link_response = ui.interact(link, ui.id().with("folder link"), Sense::click());
+    let link_response = ui.interact(link, ui.scope_id().with("folder link"), Sense::click());
     let hot = response.hovered() && !link_response.hovered();
     let radius = if has_pages { 12.0 } else { 16.0 };
     let painter = ui.painter();
@@ -133,7 +133,7 @@ pub fn drop_zone(ui: &mut egui::Ui, has_pages: bool, adding: bool) -> Pick {
 
 /// Dim the window and say where to drop (html `#drop.over`).
 pub fn drop_overlay(ctx: &egui::Context) {
-    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop overlay"));
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop overlay"));
     let painter = ctx.layer_painter(layer);
     let r = ctx.content_rect().shrink(10.0);
     painter.rect_filled(r, 16.0, Color32::from_rgba_unmultiplied(18, 30, 56, 191));
@@ -165,7 +165,7 @@ pub fn password(ctx: &egui::Context, ask: &mut PasswordAsk) -> PasswordAnswer {
         .inner_margin(Margin::symmetric(22, 18))
         .shadow(shadow);
     egui::Window::new("Password")
-        .id(egui::Id::new("password window"))
+        .id(egui::Id::unique("password window"))
         .title_bar(false)
         .resizable(false)
         .collapsible(false)

@@ -39,7 +39,6 @@ impl Page {
 pub struct Item {
     pub page: Arc<Page>,
     /// Own turn in degrees: 0, 90, 180 or 270.
-    #[allow(dead_code)] // drawn and changed from v0.3 / v0.4
     pub rot: u16,
     pub sel: bool,
 }

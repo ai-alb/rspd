@@ -31,7 +31,6 @@ pub struct ImgInfo {
     pub w: u32,
     pub h: u32,
     /// EXIF orientation 1 to 8, 1 when none.
-    #[allow(dead_code)] // drawn and exported from v0.3 / v0.6
     pub orient: u8,
 }
 

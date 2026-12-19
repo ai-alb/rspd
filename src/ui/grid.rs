@@ -2,11 +2,14 @@
 //! Html `#grid` and `.th` (CSS 131-153): 14 px gap, 8 px padding, 12 px corners, thumb box 3:4.
 
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
+use std::sync::Arc;
+
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind};
 
 use super::theme;
-use crate::model::page::{Item, PageSrc};
+use crate::model::page::{Item, Page, PageSrc};
 use crate::model::source::SourceKind;
+use crate::thumbs::{bucket, Thumb, Thumbs};
 
 const GAP: f32 = 14.0;
 const PAD: f32 = 8.0;
@@ -18,6 +21,8 @@ const TOP: f32 = 4.0;
 const BOTTOM: f32 = 24.0;
 /// Smallest card width (html `--cw` default 160, the zoom slider comes later).
 pub const MIN_CARD: f32 = 160.0;
+/// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
+const AHEAD: f32 = 1200.0;
 
 struct Metrics {
     cols: usize,
@@ -33,8 +38,9 @@ fn metrics(avail: f32) -> Metrics {
     Metrics { cols, card_w, thumb_h, card_h: PAD + thumb_h + INNER_GAP + NAME_H + PAD }
 }
 
-/// Draws the cards in view. `show_orig` = the badge with the original file type and size.
-pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool) {
+/// Draws the cards in view and asks `thumbs` for the pictures near the view.
+/// `show_orig` = the badge with the original file type and size.
+pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs) {
     if items.is_empty() {
         return;
     }
@@ -54,14 +60,26 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool) {
                 break;
             };
             let min = pos2(area.left() + col as f32 * (m.card_w + GAP), area.top() + TOP + row as f32 * step);
-            card(ui, Rect::from_min_size(min, vec2(m.card_w, m.card_h)), &m, index, item, show_orig);
+            let thumb = thumbs.get(item.page.id);
+            card(ui, Rect::from_min_size(min, vec2(m.card_w, m.card_h)), &m, index, item, show_orig, thumb);
         }
     }
+
+    // pages to render: the rows in view and AHEAD px around them, the middle of the view first
+    let near = (AHEAD / step).ceil() as usize;
+    let from = first.saturating_sub(near) * m.cols;
+    let to = ((last + near) * m.cols).min(items.len());
+    let need = bucket((m.card_w - 2.0 * PAD) * ui.ctx().pixels_per_point());
+    let mid = (first + last) as i64;
+    let mut order: Vec<(i64, usize)> = (from..to).map(|i| ((2 * (i / m.cols) as i64 - mid).abs(), i)).collect();
+    order.sort_by_key(|&(distance, _)| distance);
+    let wanted: Vec<(Arc<Page>, u32)> = order.into_iter().map(|(_, i)| (items[i].page.clone(), need)).collect();
+    thumbs.want(&wanted);
 }
 
-fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, show_orig: bool) {
+fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, show_orig: bool, thumb_img: Option<Thumb>) {
     let page = &item.page;
-    let id = Id::new(("card", page.id));
+    let id = Id::unique(("card", page.id));
     let hovered = ui.interact(rect, id, Sense::hover()).hovered();
     let painter = ui.painter().clone();
     let (fill, line) = if hovered { (theme::SURF2, theme::LINE2) } else { (theme::SURF, theme::LINE) };
@@ -69,8 +87,10 @@ fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, s
 
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     painter.rect_filled(thumb, 8.0, theme::BG);
-    // no thumbnail yet: a PDF card shows its page number, like the html before the render
-    if let Some(no) = page.pdf_page_no() {
+    if let Some(img) = thumb_img {
+        draw_thumb(&painter, thumb, img, item.rot);
+    } else if let Some(no) = page.pdf_page_no() {
+        // no thumbnail yet: a PDF card shows its page number, like the html before the render
         painter.text(thumb.center(), Align2::CENTER_CENTER, no.to_string(), theme::regular(22.4), theme::MUTED);
     }
 
@@ -126,6 +146,28 @@ fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, s
     let galley = painter.layout_job(job);
     painter.galley(pos2(name_box.left(), name_box.center().y - galley.size().y / 2.0), galley, theme::TEXT);
     ui.interact(name_box, id.with("name"), Sense::hover()).on_hover_text(tip);
+}
+
+/// The picture inside the thumb box, as large as fits, turned by `rot` degrees (0, 90, 180, 270 clockwise).
+/// The html turns the picture with CSS and clips it; here the turned picture is fitted, so it is never cut.
+fn draw_thumb(painter: &egui::Painter, area: Rect, img: Thumb, rot: u16) {
+    let (iw, ih) = (img.px[0] as f32, img.px[1] as f32);
+    let (sw, sh) = if rot % 180 == 90 { (ih, iw) } else { (iw, ih) };
+    let k = (area.width() / sw).min(area.height() / sh);
+    let r = Rect::from_center_size(area.center(), vec2(sw * k, sh * k));
+    let uv: [(f32, f32); 4] = match rot % 360 {
+        90 => [(0.0, 1.0), (0.0, 0.0), (1.0, 0.0), (1.0, 1.0)],
+        180 => [(1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (1.0, 0.0)],
+        270 => [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)],
+        _ => [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+    };
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+    let mut mesh = egui::Mesh::with_texture(img.tex);
+    for (pos, (u, v)) in corners.into_iter().zip(uv) {
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv: pos2(u, v), color: Color32::WHITE });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Html `fmtSize`: bytes, KB, or MB with 2, 1 or 0 decimals.

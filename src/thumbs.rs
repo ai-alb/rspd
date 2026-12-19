@@ -1,0 +1,267 @@
+//! Thumbnails. A pool of worker threads renders PDF pages (hayro) and decodes pictures (image crate) into
+//! RGBA; the UI thread turns each result into a GPU texture. The UI asks every frame for the pages it wants,
+//! nearest to the view first. The queue is replaced each frame, so work for cards that scrolled away is dropped.
+//! The own turn of a page is not rendered in: the grid draws the texture turned.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+use eframe::egui::{self, ColorImage, TextureHandle, TextureId, TextureOptions};
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
+use hayro_syntax::Pdf;
+
+use crate::io::imghead::ImgInfo;
+use crate::model::page::{Page, PageSrc};
+use crate::model::source::SourceKind;
+
+/// Thumbnail widths are rounded up to a multiple of this many pixels, so a small zoom change does not render again.
+const STEP: u32 = 64;
+/// No side of a rendered page is longer than this many pixels (a very tall page stays inside the u16 of the pixmap).
+const MAX_SIDE: f32 = 4096.0;
+/// Textures kept; the ones used longest ago go first.
+const KEEP: usize = 600;
+/// Results turned into textures per frame, so a burst of results does not freeze the window.
+const PER_FRAME: usize = 6;
+
+/// The width in pixels to ask for: `px` rounded up to a multiple of `STEP`.
+pub fn bucket(px: f32) -> u32 {
+    ((px.max(1.0) / STEP as f32).ceil() as u32).max(1) * STEP
+}
+
+struct Job {
+    page: Arc<Page>,
+    bucket: u32,
+}
+
+struct Done {
+    id: u64,
+    bucket: u32,
+    /// Width, height and RGBA bytes, `None` when the page could not be rendered.
+    image: Option<(u32, u32, Vec<u8>)>,
+}
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    /// Page ids a worker is busy with; removed when the UI takes the result.
+    inflight: HashSet<u64>,
+}
+
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+}
+
+fn lock(m: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+enum Entry {
+    Ready { tex: TextureHandle, bucket: u32, px: [u32; 2], used: u64 },
+    /// Rendering failed; not tried again at this width.
+    Failed { bucket: u32 },
+}
+
+/// A texture to draw and its size in pixels.
+#[derive(Clone, Copy)]
+pub struct Thumb {
+    pub tex: TextureId,
+    pub px: [u32; 2],
+}
+
+pub struct Thumbs {
+    shared: Arc<Shared>,
+    results: Receiver<Done>,
+    entries: HashMap<u64, Entry>,
+    frame: u64,
+    ctx: egui::Context,
+}
+
+impl Thumbs {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let shared = Arc::new(Shared { queue: Mutex::new(Queue::default()), wake: Condvar::new() });
+        let (tx, results) = channel();
+        // one core stays free for the window
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1)).clamp(1, 16);
+        for _ in 0..workers {
+            let (shared, tx, ctx) = (shared.clone(), tx.clone(), ctx.clone());
+            std::thread::spawn(move || worker(&shared, &tx, &ctx));
+        }
+        Self { shared, results, entries: HashMap::new(), frame: 0, ctx: ctx.clone() }
+    }
+
+    /// Start of a frame: takes finished results (a few per frame) and makes their textures.
+    pub fn begin_frame(&mut self) {
+        self.frame += 1;
+        for _ in 0..PER_FRAME {
+            let Ok(done) = self.results.try_recv() else {
+                return;
+            };
+            lock(&self.shared.queue).inflight.remove(&done.id);
+            let entry = match done.image {
+                Some((w, h, rgba)) if w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4 => {
+                    let image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                    let tex = self.ctx.load_texture("thumb", image, TextureOptions::LINEAR);
+                    Entry::Ready { tex, bucket: done.bucket, px: [w, h], used: self.frame }
+                }
+                _ => Entry::Failed { bucket: done.bucket },
+            };
+            self.entries.insert(done.id, entry);
+        }
+        // more results waiting: come back next frame
+        self.ctx.request_repaint();
+    }
+
+    /// The texture of a page when there is one; marks it as in use.
+    pub fn get(&mut self, id: u64) -> Option<Thumb> {
+        match self.entries.get_mut(&id) {
+            Some(Entry::Ready { tex, px, used, .. }) => {
+                *used = self.frame;
+                Some(Thumb { tex: tex.id(), px: *px })
+            }
+            _ => None,
+        }
+    }
+
+    /// The pages wanted now with the width each needs, nearest to the view first. Replaces the queue.
+    pub fn want(&mut self, wanted: &[(Arc<Page>, u32)]) {
+        let mut jobs = VecDeque::new();
+        {
+            let mut queue = lock(&self.shared.queue);
+            for (page, bucket) in wanted {
+                if queue.inflight.contains(&page.id) {
+                    continue;
+                }
+                let have = match self.entries.get(&page.id) {
+                    Some(Entry::Ready { bucket: b, .. } | Entry::Failed { bucket: b }) => *b >= *bucket,
+                    None => false,
+                };
+                if !have {
+                    jobs.push_back(Job { page: page.clone(), bucket: *bucket });
+                }
+            }
+            let any = !jobs.is_empty();
+            queue.jobs = jobs;
+            if any {
+                self.shared.wake.notify_all();
+            }
+        }
+        self.evict();
+    }
+
+    /// Forget all textures (the list was cleared).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        lock(&self.shared.queue).jobs.clear();
+    }
+
+    fn evict(&mut self) {
+        if self.entries.len() <= KEEP {
+            return;
+        }
+        let mut order: Vec<(u64, u64)> = self
+            .entries
+            .iter()
+            .filter_map(|(id, e)| match e {
+                Entry::Ready { used, .. } if *used < self.frame => Some((*used, *id)),
+                _ => None,
+            })
+            .collect();
+        order.sort_unstable();
+        let excess = self.entries.len() - KEEP;
+        for (_, id) in order.into_iter().take(excess) {
+            self.entries.remove(&id);
+        }
+    }
+}
+
+fn worker(shared: &Shared, tx: &Sender<Done>, ctx: &egui::Context) {
+    loop {
+        let job = {
+            let mut queue = lock(&shared.queue);
+            loop {
+                if let Some(job) = queue.jobs.pop_front() {
+                    queue.inflight.insert(job.page.id);
+                    break job;
+                }
+                queue = shared.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        let image = make(&job.page, job.bucket);
+        if tx.send(Done { id: job.page.id, bucket: job.bucket, image }).is_err() {
+            return;
+        }
+        ctx.request_repaint();
+    }
+}
+
+fn make(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+    match &page.src {
+        PageSrc::Pdf { source, index } => match &source.kind {
+            SourceKind::Pdf { pdf, .. } => pdf_thumb(pdf, *index, bucket),
+            SourceKind::Image { .. } => None,
+        },
+        PageSrc::Image { source } => match &source.kind {
+            SourceKind::Image { data, info } => image_thumb(data, info, bucket),
+            SourceKind::Pdf { .. } => None,
+        },
+    }
+}
+
+/// The page on white, `bucket` pixels wide.
+fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let pages = pdf.pages();
+    let page = pages.get(index)?;
+    let (w, h) = page.render_dimensions();
+    // also false for NaN
+    if !(w >= 1.0 && h >= 1.0) {
+        return None;
+    }
+    let scale = (bucket as f32 / w).min(MAX_SIDE / w.max(h));
+    let cache = RenderCache::new();
+    let pixmap = render(
+        page,
+        &cache,
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+    );
+    let (pw, ph) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+    if pw == 0 || ph == 0 {
+        return None;
+    }
+    Some((pw, ph, pixmap.data_as_u8_slice().to_vec()))
+}
+
+/// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied.
+fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let mut img = image::load_from_memory(data).ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // width as shown: the sides swap for the EXIF turns 5 to 8
+    let shown_w = if info.orient >= 5 { h } else { w };
+    if shown_w > bucket {
+        let k = f64::from(bucket) / f64::from(shown_w);
+        let tw = ((f64::from(w) * k).round() as u32).max(1);
+        let th = ((f64::from(h) * k).round() as u32).max(1);
+        img = img.thumbnail(tw, th);
+    }
+    img = match info.orient {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.fliph().rotate270(),
+        6 => img.rotate90(),
+        7 => img.fliph().rotate90(),
+        8 => img.rotate270(),
+        _ => img,
+    };
+    let rgba = img.to_rgba8();
+    let (rw, rh) = (rgba.width(), rgba.height());
+    Some((rw, rh, rgba.into_raw()))
+}
