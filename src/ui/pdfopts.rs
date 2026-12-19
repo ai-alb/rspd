@@ -33,6 +33,8 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 /// Shows the window over a dimmed, locked app and edits `prefs` in place. True when it is closed (Done or Esc).
 pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> bool {
     busy::block(ctx);
+    // Esc closes an open size list first (egui reads Esc but does not use it up)
+    let list_open = egui::Popup::is_any_open(ctx);
     let mut close = false;
     let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
     let frame = egui::Frame::new()
@@ -119,7 +121,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> bool {
                 }
             });
         });
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
     }
     close

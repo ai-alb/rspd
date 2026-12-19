@@ -97,6 +97,8 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 /// The window over a dimmed, locked app. Esc cancels.
 pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk, info: &Info) -> ImagesAnswer {
     busy::block(ctx);
+    // Esc closes an open sharpness list first (egui reads Esc but does not use it up)
+    let list_open = egui::Popup::is_any_open(ctx);
     let mut answer = ImagesAnswer::Waiting;
     let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
     let frame = egui::Frame::new()
@@ -196,7 +198,7 @@ pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk, info: &Info) -> ImagesAnsw
                 }
             });
         });
-    if matches!(answer, ImagesAnswer::Waiting) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if matches!(answer, ImagesAnswer::Waiting) && !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         answer = ImagesAnswer::Cancel;
     }
     answer

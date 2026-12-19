@@ -12,6 +12,8 @@ pub enum SourceKind {
     Pdf {
         pdf: Pdf,
         pages: Vec<(f32, f32)>,
+        /// A password was asked for when the file was added: an export is not encrypted.
+        locked: bool,
     },
     /// A picture: the file bytes stay in memory (decoded later, for thumbnails and export).
     Image {

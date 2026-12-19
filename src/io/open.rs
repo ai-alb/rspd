@@ -61,5 +61,6 @@ fn open_pdf(data: Vec<u8>, name: &str, ask: AskPassword) -> Result<SourceKind, S
     if pages.is_empty() {
         return Err("the PDF has no pages.".into());
     }
-    Ok(SourceKind::Pdf { pdf, pages })
+    // `wrong` is set once a password was asked for; the loop only ends with a password that worked
+    Ok(SourceKind::Pdf { pdf, pages, locked: wrong })
 }

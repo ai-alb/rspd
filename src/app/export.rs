@@ -13,6 +13,7 @@ use super::App;
 use crate::export::job::{Job, Made, Outcome, Part, Target};
 use crate::export::{names, split};
 use crate::model::page::Page;
+use crate::model::source::SourceKind;
 use crate::ui::busy::{self, Busy};
 use crate::ui::split::{SplitAnswer, SplitAsk};
 
@@ -170,11 +171,15 @@ impl App {
         match outcome {
             Outcome::Saved { path, pages, files, bytes, made } => {
                 let s = if pages == 1 { "" } else { "s" };
-                let note = if self.items.iter().any(|item| item.page.pdf_page_no().is_some()) {
-                    " Bookmarks, form fields and links of the source PDFs are not carried over."
+                let mut note = if self.items.iter().any(|item| item.page.pdf_page_no().is_some()) {
+                    " Bookmarks, form fields and links of the source PDFs are not carried over.".to_owned()
                 } else {
-                    ""
+                    String::new()
                 };
+                // R29: a password PDF was opened with its password; its pages are saved without it
+                if self.items.iter().any(|item| item.page.source().is_some_and(|s| matches!(s.kind, SourceKind::Pdf { locked: true, .. }))) {
+                    note.push_str(" Output is not encrypted.");
+                }
                 let text = match made {
                     Made::Pdf => format!("Saved {pages} page{s} ({}) to {}.{note}", size(bytes), path.display()),
                     Made::Zip => format!("Saved {} with {files} PDFs, {pages} page{s} ({}).{note}", path.display(), size(bytes)),
