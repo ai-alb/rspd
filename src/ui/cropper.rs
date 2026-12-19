@@ -3,27 +3,21 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 use super::glyph::Glyph;
-use super::grid::draw_thumb;
-use super::look::{self, Role};
+use super::look::Role;
+use super::stage::{self, Btn};
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::page::{Item, Page};
-use crate::thumbs::{bucket, Thumbs};
+use crate::thumbs::Thumbs;
 
-pub(super) const CAPTION_H: f32 = 20.0;
-pub(super) const BUTTON_H: f32 = 30.0;
-pub(super) const GAP: f32 = 12.0;
 /// How far from an edge the pointer still holds it.
 const TOL: f32 = 10.0;
 /// Smallest side of the rectangle in picture pixels.
 const MIN_SIDE: f32 = 8.0;
 const HANDLE: f32 = 9.0;
-/// Bit set in the thumbnail key of the whole picture, so it never meets the key of the cropped page.
-pub(super) const FULL_KEY: u64 = 1 << 63;
-
 /// What the pointer holds.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Grab {
@@ -48,8 +42,10 @@ impl Grab {
 }
 
 /// The rectangle being edited, in pixels of the whole picture as shown.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct CropEdit {
+    /// The whole picture as a page of its own, made once when the tool opens (R40).
+    full: Option<Arc<Page>>,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -71,7 +67,7 @@ impl CropEdit {
             Some(c) => (c.x as f32, c.y as f32, (c.x + c.w) as f32, (c.y + c.h) as f32),
             None => (fw * 0.1, fh * 0.1, fw * 0.9, fh * 0.9),
         };
-        Some(Self { x0, y0, x1, y1, grab: None })
+        Some(Self { full: Some(stage::full_page(page)?), x0, y0, x1, y1, grab: None })
     }
 
     fn whole(&mut self, fw: f32, fh: f32) {
@@ -120,19 +116,6 @@ pub enum Outcome {
     Apply(Option<Crop>),
 }
 
-/// Where a picture of `w` x `h` px sits in the window, as large as fits in 92 % x 78 % of it with the caption and the
-/// buttons below (the layout of the page preview). Returns the picture box and the y of the caption.
-pub(super) fn stage(ctx: &egui::Context, w: f32, h: f32) -> (Rect, f32) {
-    let screen = ctx.content_rect();
-    let avail = vec2(screen.width() * 0.92, screen.height() * 0.78);
-    let k = (avail.x / w.max(1.0)).min(avail.y / h.max(1.0));
-    let size = vec2((w * k).max(1.0), (h * k).max(1.0));
-    let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;
-    let top = (screen.center().y - block / 2.0).max(screen.top() + 4.0);
-    let fit = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
-    (fit, fit.bottom() + GAP)
-}
-
 /// What the pointer at `p` would hold on the rectangle `r` (screen points).
 fn hit(r: Rect, p: Pos2) -> Option<Grab> {
     if !r.expand(TOL).contains(p) {
@@ -157,36 +140,22 @@ fn hit(r: Rect, p: Pos2) -> Option<Grab> {
 /// Draws the tool over the whole window for `item` (a picture page) and handles it.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut CropEdit) -> Outcome {
     let page = &item.page;
-    let (Some((fw, fh)), Some(full)) = (page.full_size(), page.cropped(page.key ^ FULL_KEY, None)) else {
+    let (Some((fw, fh)), Some(full)) = (page.full_size(), edit.full.clone()) else {
         return Outcome::Cancel;
     };
-    let full = Arc::new(full);
     let (fwf, fhf) = (fw as f32, fh as f32);
     let screen = ctx.content_rect();
     // the picture as it is stored, not turned: the crop is in its pixels
-    let (fit, cap_y) = stage(ctx, fwf, fhf);
+    let (fit, cap_y) = stage::layout(ctx, fwf, fhf);
     let scale = fit.width() / fwf.max(1.0);
 
-    thumbs.keep_only(full.key);
-    thumbs.want(&[(full.clone(), bucket(fit.width() * ctx.pixels_per_point()))]);
-    let thumb = thumbs.get(full.key);
-    let failed = thumbs.failed(full.key);
+    let (thumb, failed) = stage::want_full(ctx, thumbs, &full, fit);
 
     let mut outcome = Outcome::Stay;
     egui::Area::new(Id::unique("crop area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
-        painter.rect(fit, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
-        match thumb {
-            Some(t) => draw_thumb(&painter, fit, t, 0),
-            None if failed => {
-                painter.text(fit.center(), Align2::CENTER_CENTER, "Could not render the picture.", theme::regular(14.0), Color32::from_rgb(0xb0, 0x30, 0x30));
-            }
-            None => {
-                painter.text(fit.center(), Align2::CENTER_CENTER, "Rendering\u{2026}", theme::regular(14.0), Color32::from_gray(120));
-            }
-        }
+        stage::backdrop(&painter, rect, fit, thumb, failed);
 
         // the rectangle: edges, corners and the inside are held by the pointer
         let zone = fit.expand(TOL);
@@ -210,11 +179,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
             ui.ctx().set_cursor_icon(grab.cursor());
         }
 
-        let dim = Color32::from_black_alpha(150);
-        painter.rect_filled(Rect::from_min_max(fit.min, pos2(fit.right(), r.top())), 0.0, dim);
-        painter.rect_filled(Rect::from_min_max(pos2(fit.left(), r.bottom()), fit.max), 0.0, dim);
-        painter.rect_filled(Rect::from_min_max(pos2(fit.left(), r.top()), pos2(r.left(), r.bottom())), 0.0, dim);
-        painter.rect_filled(Rect::from_min_max(pos2(r.right(), r.top()), pos2(fit.right(), r.bottom())), 0.0, dim);
+        stage::dim_outside(&painter, fit, r);
         painter.rect(r, 0.0, Color32::TRANSPARENT, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
         let (cx, cy) = (r.center().x, r.center().y);
         for p in [r.left_top(), pos2(cx, r.top()), r.right_top(), pos2(r.left(), cy), pos2(r.right(), cy), r.left_bottom(), pos2(cx, r.bottom()), r.right_bottom()] {
@@ -224,27 +189,18 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         let crop = edit.crop(fw, fh);
         let (cw, ch) = crop.map_or((fw, fh), |c| (c.w, c.h));
         let caption = format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.");
-        painter.text(pos2(screen.center().x, cap_y), Align2::CENTER_TOP, caption, theme::regular(14.0), Color32::WHITE);
+        stage::caption(&painter, screen, cap_y, caption);
 
-        let row: [(&str, Option<Glyph>, &str, Role, u8); 3] = [
-            ("Apply", Some(Glyph::Check), "Cut away everything outside the rectangle (Enter). The pixels outside are gone from the page.", Role::Primary, 0),
-            ("Whole picture", None, "Put the rectangle on the whole picture; Apply then removes the crop", Role::Secondary, 1),
-            ("Cancel", Some(Glyph::X), "Leave the crop tool, nothing changes (Esc)", Role::Secondary, 2),
+        let row = [
+            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Cut away everything outside the rectangle (Enter). The pixels outside are gone from the page.", role: Role::Primary, enabled: true },
+            Btn { label: "Whole picture", icon: None, tip: "Put the rectangle on the whole picture; Apply then removes the crop", role: Role::Secondary, enabled: true },
+            Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the crop tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
-        let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label)).collect();
-        let total_w = widths.iter().sum::<f32>() + 8.0 * (row.len() - 1) as f32;
-        let mut x = screen.center().x - total_w / 2.0;
-        let y = cap_y + CAPTION_H + GAP;
-        for ((label, icon, tip, role, which), w) in row.into_iter().zip(widths) {
-            let b = Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H));
-            if look::button(ui, b, role, icon, label, tip, true) {
-                match which {
-                    0 => outcome = Outcome::Apply(crop),
-                    1 => edit.whole(fwf, fhf),
-                    _ => outcome = Outcome::Cancel,
-                }
-            }
-            x += w + 8.0;
+        match stage::button_row(ui, screen, cap_y, &row) {
+            Some(0) => outcome = Outcome::Apply(crop),
+            Some(1) => edit.whole(fwf, fhf),
+            Some(_) => outcome = Outcome::Cancel,
+            None => {}
         }
     });
     if matches!(outcome, Outcome::Stay) {
@@ -276,7 +232,7 @@ mod tests {
 
     #[test]
     fn drag_stays_inside_and_keeps_size() {
-        let mut e = CropEdit { x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None };
+        let mut e = CropEdit { full: None, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None };
         e.drag(Grab::Move, vec2(1000.0, 1000.0), 100.0, 80.0);
         assert_eq!((e.x0, e.y0, e.x1, e.y1), (50.0, 50.0, 100.0, 80.0));
         e.drag(Grab::Edges { left: true, top: false, right: false, bottom: false }, vec2(1000.0, 0.0), 100.0, 80.0);

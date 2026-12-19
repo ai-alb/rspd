@@ -3,16 +3,15 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, Align2, Color32, CursorIcon, Id, Key, Order, Rect, Sense, Stroke, StrokeKind};
 
-use super::cropper::{stage, BUTTON_H, CAPTION_H, FULL_KEY, GAP};
 use super::glyph::Glyph;
-use super::grid::draw_thumb;
-use super::look::{self, Role};
+use super::look::Role;
+use super::stage::{self, Btn};
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::page::{Item, Page};
-use crate::thumbs::{bucket, Thumbs};
+use crate::thumbs::Thumbs;
 
 /// Smallest side of a half in picture pixels.
 const MIN_SIDE: f32 = 8.0;
@@ -20,8 +19,10 @@ const MIN_SIDE: f32 = 8.0;
 const TOL: f32 = 10.0;
 
 /// The line being edited. `at` = distance in picture pixels from the left (vertical line) or top of the kept part.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SplitEdit {
+    /// The whole picture as a page of its own, made once when the tool opens (R40).
+    full: Option<Arc<Page>>,
     vertical: bool,
     at: f32,
     /// The right (or lower) half becomes the earlier page.
@@ -48,7 +49,7 @@ impl SplitEdit {
     pub fn start(page: &Page) -> Option<Self> {
         let r = page.region()?;
         let vertical = r.w >= r.h;
-        Some(Self { vertical, at: axis_len(r, vertical) / 2.0, reverse: false, holding: false })
+        Some(Self { full: Some(stage::full_page(page)?), vertical, at: axis_len(r, vertical) / 2.0, reverse: false, holding: false })
     }
 
     fn flip(&mut self, r: Crop) {
@@ -75,19 +76,15 @@ pub enum Outcome {
 /// Draws the tool over the whole window for `item` (a picture page) and handles it.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut SplitEdit) -> Outcome {
     let page = &item.page;
-    let (Some((fw, fh)), Some(full), Some(region)) = (page.full_size(), page.cropped(page.key ^ FULL_KEY, None), page.region()) else {
+    let (Some((fw, fh)), Some(full), Some(region)) = (page.full_size(), edit.full.clone(), page.region()) else {
         return Outcome::Cancel;
     };
-    let full = Arc::new(full);
     let (fwf, fhf) = (fw as f32, fh as f32);
     let screen = ctx.content_rect();
-    let (fit, cap_y) = stage(ctx, fwf, fhf);
+    let (fit, cap_y) = stage::layout(ctx, fwf, fhf);
     let scale = (fit.width() / fwf.max(1.0)).max(1e-6);
 
-    thumbs.keep_only(full.key);
-    thumbs.want(&[(full.clone(), bucket(fit.width() * ctx.pixels_per_point()))]);
-    let thumb = thumbs.get(full.key);
-    let failed = thumbs.failed(full.key);
+    let (thumb, failed) = stage::want_full(ctx, thumbs, &full, fit);
 
     let to_screen = |x: f32, y: f32| pos2(fit.left() + x * scale, fit.top() + y * scale);
     let kept = Rect::from_min_max(to_screen(region.x as f32, region.y as f32), to_screen((region.x + region.w) as f32, (region.y + region.h) as f32));
@@ -97,17 +94,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
     egui::Area::new(Id::unique("split area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
-        painter.rect(fit, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
-        match thumb {
-            Some(t) => draw_thumb(&painter, fit, t, 0),
-            None if failed => {
-                painter.text(fit.center(), Align2::CENTER_CENTER, "Could not render the picture.", theme::regular(14.0), Color32::from_rgb(0xb0, 0x30, 0x30));
-            }
-            None => {
-                painter.text(fit.center(), Align2::CENTER_CENTER, "Rendering\u{2026}", theme::regular(14.0), Color32::from_gray(120));
-            }
-        }
+        stage::backdrop(&painter, rect, fit, thumb, failed);
 
         // the line follows the pointer while it is pressed inside the kept part
         let response = ui.interact(kept.expand(TOL), ui.make_persistent_id("split zone"), Sense::click_and_drag());
@@ -133,11 +120,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
         }
 
         // the dimmed part outside the crop, the two halves, the line
-        let dim = Color32::from_black_alpha(150);
-        painter.rect_filled(Rect::from_min_max(fit.min, pos2(fit.right(), kept.top())), 0.0, dim);
-        painter.rect_filled(Rect::from_min_max(pos2(fit.left(), kept.bottom()), fit.max), 0.0, dim);
-        painter.rect_filled(Rect::from_min_max(pos2(fit.left(), kept.top()), pos2(kept.left(), kept.bottom())), 0.0, dim);
-        painter.rect_filled(Rect::from_min_max(pos2(kept.right(), kept.top()), pos2(fit.right(), kept.bottom())), 0.0, dim);
+        stage::dim_outside(&painter, fit, kept);
         painter.rect(kept, 0.0, Color32::TRANSPARENT, Stroke::new(1.0, Color32::from_white_alpha(160)), StrokeKind::Inside);
         let line_at = edit.at * scale;
         let (first, second, line) = if edit.vertical {
@@ -169,38 +152,29 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
             Some((a, b)) => format!("Split: page 1 is {} \u{d7} {} px, page 2 is {} \u{d7} {} px. Press or drag to move the line.", a.w, a.h, b.w, b.h),
             None => "This picture is too small to split.".to_owned(),
         };
-        painter.text(pos2(screen.center().x, cap_y), Align2::CENTER_TOP, caption, theme::regular(14.0), Color32::WHITE);
+        stage::caption(&painter, screen, cap_y, caption);
 
         let (cut, first_label) = if edit.vertical {
             ("Cut: left | right", if edit.reverse { "First: right" } else { "First: left" })
         } else {
             ("Cut: top | bottom", if edit.reverse { "First: bottom" } else { "First: top" })
         };
-        let row: [(&str, Option<Glyph>, &str, Role, u8); 4] = [
-            (cut, None, "Switch between a vertical and a horizontal line", Role::Secondary, 0),
-            (first_label, None, "Which half becomes the earlier page (right to left books: the other one)", Role::Secondary, 1),
-            ("Apply", Some(Glyph::Check), "Cut the picture in two pages (Enter). The pixels outside each half are gone from that page.", Role::Primary, 2),
-            ("Cancel", Some(Glyph::X), "Leave the split tool, nothing changes (Esc)", Role::Secondary, 3),
+        let row = [
+            Btn { label: cut, icon: None, tip: "Switch between a vertical and a horizontal line", role: Role::Secondary, enabled: true },
+            Btn { label: first_label, icon: None, tip: "Which half becomes the earlier page (right to left books: the other one)", role: Role::Secondary, enabled: true },
+            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Cut the picture in two pages (Enter). The pixels outside each half are gone from that page.", role: Role::Primary, enabled: split.is_some() },
+            Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the split tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
-        let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label)).collect();
-        let total_w = widths.iter().sum::<f32>() + 8.0 * (row.len() - 1) as f32;
-        let mut x = screen.center().x - total_w / 2.0;
-        let y = cap_y + CAPTION_H + GAP;
-        for ((label, icon, tip, role, which), w) in row.into_iter().zip(widths) {
-            let b = Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H));
-            if look::button(ui, b, role, icon, label, tip, which != 2 || split.is_some()) {
-                match which {
-                    0 => flip = true,
-                    1 => edit.reverse = !edit.reverse,
-                    2 => {
-                        if let Some((a, b)) = split {
-                            outcome = Outcome::Apply(a, b);
-                        }
-                    }
-                    _ => outcome = Outcome::Cancel,
+        match stage::button_row(ui, screen, cap_y, &row) {
+            Some(0) => flip = true,
+            Some(1) => edit.reverse = !edit.reverse,
+            Some(2) => {
+                if let Some((a, b)) = split {
+                    outcome = Outcome::Apply(a, b);
                 }
             }
-            x += w + 8.0;
+            Some(_) => outcome = Outcome::Cancel,
+            None => {}
         }
     });
     if flip {
@@ -235,7 +209,7 @@ mod tests {
     #[test]
     fn line_stays_inside() {
         let r = Crop { x: 0, y: 0, w: 100, h: 6 };
-        let mut e = SplitEdit { vertical: true, at: 50.0, reverse: false, holding: false };
+        let mut e = SplitEdit { full: None, vertical: true, at: 50.0, reverse: false, holding: false };
         e.put(-5.0, r);
         assert_eq!(e.at, MIN_SIDE);
         e.put(500.0, r);

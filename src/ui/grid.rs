@@ -3,6 +3,7 @@
 //! Html `#grid` and `.th` (CSS 131-153): 14 px gap, 8 px padding, 12 px corners, thumb box 3:4.
 
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -364,29 +365,12 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     let name_box = Rect::from_min_size(pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP), vec2(m.card_w - 2.0 * PAD - 4.0, NAME_H));
     let name = page.name();
-    let (suffix, tip) = match &page.src {
-        PageSrc::Pdf { index, .. } => (
-            format!(" \u{b7} p.{}", index + 1),
-            format!(
-                "{} \u{b7} page {} \u{b7} {} \u{d7} {} pt ({} \u{d7} {} mm)",
-                name,
-                index + 1,
-                page.w.round(),
-                page.h.round(),
-                (page.w * 25.4 / 72.0).round(),
-                (page.h * 25.4 / 72.0).round()
-            ),
-        ),
-        PageSrc::Image { .. } => (
-            format!(" \u{b7} {}\u{d7}{}", page.w as u32, page.h as u32),
-            format!("{} \u{b7} {} \u{d7} {} px", name, page.w as u32, page.h as u32),
-        ),
-        PageSrc::Blank { .. } => (String::new(), name.to_owned()),
-    };
     painter.rect_filled(thumb, 8.0, theme::BG);
     if row {
         // the name and size stay one hover away, over the thumb (made before the badge, so the badge keeps its own tip)
-        ui.interact(thumb, id.with("thumb"), Sense::hover()).on_hover_text(tip.clone());
+        ui.interact(thumb, id.with("thumb"), Sense::hover()).on_hover_ui(|ui| {
+            ui.label(card_tip(page));
+        });
     }
     if let Some(img) = thumb_img {
         draw_thumb(&painter, thumb, img, item.rot);
@@ -423,21 +407,24 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
                     let tip = format!("Original picture: {} \u{b7} {} \u{d7} {} px \u{b7} {}", info.kind.label(), info.w, info.h, fmt_size(source.bytes));
                     match page.crop {
                         // a crop: the badge says so, the file size is the whole picture's
-                        Some(c) => Some((format!("{} \u{b7} cropped", info.kind.label()), format!("{tip}. Cropped to {} \u{d7} {} px: the rest is cut away when you export", c.w, c.h))),
-                        None => Some((format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes)), tip)),
+                        Some(c) => Some((Cow::Owned(format!("{} \u{b7} cropped", info.kind.label())), Cow::Owned(format!("{tip}. Cropped to {} \u{d7} {} px: the rest is cut away when you export", c.w, c.h)))),
+                        None => Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))), Cow::Owned(tip))),
                     }
                 }
                 _ => None,
             },
-            PageSrc::Pdf { .. } => page.badge.get().and_then(|b| b.clone()),
+            // read from the page, not cloned: the tip is only copied when it is shown (R44)
+            PageSrc::Pdf { .. } => page.badge.get().and_then(|b| b.as_ref()).map(|(t, tip)| (Cow::Borrowed(t.as_str()), Cow::Borrowed(tip.as_str()))),
             PageSrc::Blank { .. } => None,
         };
         if let Some((text, tip)) = text {
-            let g = painter.layout_no_wrap(text, theme::semibold(10.88), Color32::from_rgb(0xdb, 0xe3, 0xf0));
+            let g = painter.layout_no_wrap(text.into_owned(), theme::semibold(10.88), Color32::from_rgb(0xdb, 0xe3, 0xf0));
             let badge = Rect::from_min_size(pos2(thumb.left() + 6.0, thumb.bottom() - 6.0 - 22.0), vec2(g.size().x + 14.0, 22.0));
             painter.rect_filled(badge, 11.0, Color32::from_rgba_unmultiplied(15, 17, 21, 209));
             painter.galley(badge.center() - g.size() / 2.0, g, theme::TEXT);
-            ui.interact(badge, id.with("badge"), Sense::hover()).on_hover_text(tip);
+            ui.interact(badge, id.with("badge"), Sense::hover()).on_hover_ui(|ui| {
+                ui.label(&*tip);
+            });
         }
     }
 
@@ -449,10 +436,39 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         job.wrap = TextWrapping::truncate_at_width(name_box.width());
         let font = theme::regular(12.48);
         job.append(name, 0.0, TextFormat { font_id: font.clone(), color: theme::TEXT, ..Default::default() });
-        job.append(&suffix, 0.0, TextFormat { font_id: font, color: theme::MUTED, ..Default::default() });
+        job.append(&name_suffix(page), 0.0, TextFormat { font_id: font, color: theme::MUTED, ..Default::default() });
         let galley = painter.layout_job(job);
         painter.galley(pos2(name_box.left(), name_box.center().y - galley.size().y / 2.0), galley, theme::TEXT);
-        ui.interact(name_box, id.with("name"), Sense::hover()).on_hover_text(tip);
+        ui.interact(name_box, id.with("name"), Sense::hover()).on_hover_ui(|ui| {
+            ui.label(card_tip(page));
+        });
+    }
+}
+
+/// Muted text after the file name on the card: page number of a PDF page, pixel size of a picture.
+fn name_suffix(page: &Page) -> String {
+    match &page.src {
+        PageSrc::Pdf { index, .. } => format!(" \u{b7} p.{}", index + 1),
+        PageSrc::Image { .. } => format!(" \u{b7} {}\u{d7}{}", page.w as u32, page.h as u32),
+        PageSrc::Blank { .. } => String::new(),
+    }
+}
+
+/// Tooltip of a card (name and size), built only while the pointer is on it (R44).
+fn card_tip(page: &Page) -> String {
+    let name = page.name();
+    match &page.src {
+        PageSrc::Pdf { index, .. } => format!(
+            "{} \u{b7} page {} \u{b7} {} \u{d7} {} pt ({} \u{d7} {} mm)",
+            name,
+            index + 1,
+            page.w.round(),
+            page.h.round(),
+            (page.w * 25.4 / 72.0).round(),
+            (page.h * 25.4 / 72.0).round()
+        ),
+        PageSrc::Image { .. } => format!("{} \u{b7} {} \u{d7} {} px", name, page.w as u32, page.h as u32),
+        PageSrc::Blank { .. } => name.to_owned(),
     }
 }
 

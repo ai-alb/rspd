@@ -14,7 +14,7 @@ use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
 
 /// Zoom and pan of the open page. Zoom 1 = the page fits the window (the layout without zoom).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PvView {
     pub zoom: f32,
     /// Where the page centre is, relative to its centre at zoom 1.
