@@ -27,6 +27,7 @@ mod blank;
 mod estimate;
 mod export;
 mod images;
+mod imgest;
 mod preview;
 
 pub struct App {
@@ -65,6 +66,8 @@ pub struct App {
     split: Option<SplitAsk>,
     /// The Export images window is open.
     images: Option<ImagesAsk>,
+    /// Page facts and Measure of the Export images window.
+    img_est: Option<imgest::ImgEst>,
     /// The blank page finder is running.
     scan: Option<crate::blank::Scan>,
     /// Remembered options, and what `settings.txt` holds now.
@@ -104,6 +107,7 @@ impl App {
             export: None,
             split: None,
             images: None,
+            img_est: None,
             scan: None,
             saved: prefs.clone(),
             prefs,
@@ -512,7 +516,7 @@ impl eframe::App for App {
         match shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), self.can_export(), &self.estimate_text()) {
             Dock::Create => self.start_export(&ctx),
             Dock::Split => self.open_split(),
-            Dock::Images => self.open_images(),
+            Dock::Images => self.open_images(&ctx),
             Dock::Nothing => {}
         }
 

@@ -63,8 +63,23 @@ impl ImagesAsk {
     }
 }
 
+/// What the window shows about the size (made by `app/imgest.rs`).
+#[derive(Default)]
+pub struct Info {
+    /// `Size ≈ 3.2 MB`; empty while the facts of the pages are being read.
+    pub size: String,
+    /// Amber line: PNG much bigger than the originals.
+    pub warn: String,
+    /// Sample pages made so far, and how many there will be, while Measure runs.
+    pub measuring: Option<(usize, usize)>,
+    /// The figure comes from sample pages made with the current options.
+    pub measured: bool,
+    pub can_measure: bool,
+}
+
 pub enum ImagesAnswer {
     Waiting,
+    Measure,
     Go,
     Cancel,
 }
@@ -80,7 +95,7 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 }
 
 /// The window over a dimmed, locked app. Esc cancels.
-pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk) -> ImagesAnswer {
+pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk, info: &Info) -> ImagesAnswer {
     busy::block(ctx);
     let mut answer = ImagesAnswer::Waiting;
     let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
@@ -147,6 +162,28 @@ pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk) -> ImagesAnswer {
                 ui.selectable_value(&mut ask.zip, false, "A folder").on_hover_text("Pick a folder. A name already there gets -2, -3 ...; nothing is overwritten");
                 ui.selectable_value(&mut ask.zip, true, "One ZIP file").on_hover_text("All images in one ZIP");
             });
+
+            heading(ui, "Size");
+            ui.horizontal(|ui| {
+                let text = if info.size.is_empty() { "Counting\u{2026}" } else { info.size.as_str() };
+                let tip = "Rough, upper-end estimate from page size, sharpness, format and quality. Pictures saved as they are count their exact size. Plain text pages usually come out much smaller";
+                ui.label(RichText::new(text).font(theme::regular(13.0)).color(theme::TEXT)).on_hover_text(tip);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let label = if info.measured { "Re-measure" } else { "Measure" };
+                    let tip = "Make a few sample pages with these settings and use their real size to improve the estimate";
+                    if look::flow(ui, Role::Secondary, None, label, tip, info.can_measure) {
+                        answer = ImagesAnswer::Measure;
+                    }
+                });
+            });
+            if let Some((done, total)) = info.measuring {
+                ui.add_space(2.0);
+                muted(ui, &format!("Measuring sample page {} of {}\u{2026}", (done + 1).min(total), total));
+            }
+            if !info.warn.is_empty() {
+                ui.add_space(2.0);
+                ui.label(RichText::new(info.warn.as_str()).font(theme::regular(13.0)).color(theme::WARN));
+            }
 
             ui.add_space(16.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

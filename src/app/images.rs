@@ -55,23 +55,31 @@ fn plural(n: usize) -> &'static str {
 
 impl App {
     /// The dock's Export images button: opens the window.
-    pub(super) fn open_images(&mut self) {
+    pub(super) fn open_images(&mut self, ctx: &egui::Context) {
         if self.can_export() {
             self.images = Some(ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs));
+            self.start_img_est(ctx);
         }
     }
 
     /// Once a frame: the window, if open. Export closes it and opens the folder or Save window.
     pub(super) fn show_images(&mut self, ctx: &egui::Context) {
+        if self.images.is_none() {
+            return;
+        }
+        let info = self.image_info(ctx);
         let Some(ask) = &mut self.images else { return };
-        match crate::ui::images::show(ctx, ask) {
+        match crate::ui::images::show(ctx, ask, &info) {
             ImagesAnswer::Waiting => {}
+            ImagesAnswer::Measure => self.start_measure(ctx),
             ImagesAnswer::Cancel => {
+                self.stop_img_est();
                 if let Some(ask) = self.images.take() {
                     self.remember_images(&ask);
                 }
             }
             ImagesAnswer::Go => {
+                self.stop_img_est();
                 if let Some(ask) = self.images.take() {
                     self.remember_images(&ask);
                     self.start_images(ctx, &ask);
