@@ -95,6 +95,7 @@ pub fn build(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
             PageSrc::Blank { .. } => {
                 let mut w = out.page(id);
                 w.parent(tree).media_box(Rect::new(0.0, 0.0, page.w, page.h));
+                w.resources(); // empty, as a page needs the entry
                 if *own != 0 {
                     w.rotate(i32::from(*own));
                 }
