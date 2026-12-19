@@ -21,15 +21,31 @@ pub enum Glyph {
     Cols,
     Help,
     Eye,
+    ChevL,
+    ChevR,
     Download,
     Sliders,
 }
 
 /// Draws `glyph` filling `rect` (square), with the html's stroke width of 2 units in 24.
 pub fn draw(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32) {
+    draw_with(painter, rect, glyph, color, 2.0 * rect.width() / 24.0);
+}
+
+/// As `draw`, with the stroke `width` in px (small icons over a page look finer with a thinner line).
+pub fn draw_with(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32, width: f32) {
     let unit = rect.width() / 24.0;
-    let stroke = Stroke::new(2.0 * unit, color);
+    let stroke = Stroke::new(width, color);
     let at = |(x, y): (f32, f32)| -> Pos2 { pos2(rect.left() + x * unit, rect.top() + y * unit) };
+    if matches!(glyph, Glyph::Eye) {
+        // smooth almond (two quadratic curves, 2..22 wide) and a round pupil, 24 segments
+        let curve = |cy: f32| -> Vec<Pos2> { (0..=24).map(|i| { let t = i as f32 / 24.0; let u = 1.0 - t; at((u * u * 2.0 + 2.0 * u * t * 12.0 + t * t * 22.0, u * u * 12.0 + 2.0 * u * t * cy + t * t * 12.0)) }).collect() };
+        painter.add(Shape::line(curve(-0.5), stroke));
+        painter.add(Shape::line(curve(24.5), stroke));
+        let ring: Vec<Pos2> = (0..=24).map(|i| { let a = i as f32 / 24.0 * std::f32::consts::TAU; at((12.0 + 3.4 * a.cos(), 12.0 + 3.4 * a.sin())) }).collect();
+        painter.add(Shape::line(ring, stroke));
+        return;
+    }
     let lines: &[&[(f32, f32)]] = match glyph {
         Glyph::Upload => &[
             &[(21.0, 15.0), (21.0, 19.0), (19.0, 21.0), (5.0, 21.0), (3.0, 19.0), (3.0, 15.0)],
@@ -95,10 +111,13 @@ pub fn draw(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32) {
             &[(9.09, 9.0), (9.6, 7.9), (10.7, 7.2), (12.0, 7.0), (13.3, 7.2), (14.4, 7.9), (14.91, 9.0), (14.91, 10.0), (14.4, 11.2), (13.4, 12.0), (12.0, 13.0)],
             &[(12.0, 16.6), (12.0, 17.4)],
         ],
-        Glyph::Eye => &[
-            &[(2.0, 12.0), (4.5, 9.5), (7.5, 6.8), (12.0, 5.0), (16.5, 6.8), (19.5, 9.5), (22.0, 12.0), (19.5, 14.5), (16.5, 17.2), (12.0, 19.0), (7.5, 17.2), (4.5, 14.5), (2.0, 12.0)],
-            &[(15.0, 12.0), (14.6, 13.5), (13.5, 14.6), (12.0, 15.0), (10.5, 14.6), (9.4, 13.5), (9.0, 12.0), (9.4, 10.5), (10.5, 9.4), (12.0, 9.0), (13.5, 9.4), (14.6, 10.5), (15.0, 12.0)],
+        Glyph::ChevL => &[
+            &[(15.0, 4.0), (8.0, 12.0), (15.0, 20.0)],
         ],
+        Glyph::ChevR => &[
+            &[(9.0, 4.0), (16.0, 12.0), (9.0, 20.0)],
+        ],
+        Glyph::Eye => &[], // drawn above as curves
         Glyph::Download => &[
             &[(21.0, 15.0), (21.0, 19.0), (19.0, 21.0), (5.0, 21.0), (3.0, 19.0), (3.0, 15.0)],
             &[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)],

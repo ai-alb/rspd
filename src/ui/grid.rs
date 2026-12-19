@@ -32,12 +32,14 @@ pub const ZOOM_DEFAULT: f32 = 160.0;
 /// Buttons in the row under the thumb (rotate left, rotate right, duplicate): square, 6 px apart.
 const ROW_BTN: f32 = 30.0;
 const ROW_GAP: f32 = 6.0;
-/// Soft rounded buttons on the thumb while the pointer is on the card: earlier and later at the left and right edge,
-/// remove (bin) at the top right corner, preview in the middle. `DISC_EDGE` px in from the thumb edge.
-const DISC_MOVE: f32 = 26.0;
-const DISC_DEL: f32 = 24.0;
-const DISC_EYE: f32 = 28.0;
-const DISC_EDGE: f32 = 3.0;
+/// Soft rounded buttons on the thumb while the pointer is on the card: earlier and later as slim tall handles at the
+/// left and right edge, preview in the middle, remove (bin) top right. The bin mirrors the number pill (22 px, `EDGE`
+/// px from the thumb corner, same centre line); everything sits `EDGE` px in from the thumb edge.
+const MOVE_W: f32 = 26.0;
+const MOVE_H: f32 = 44.0;
+const DISC_DEL: f32 = 22.0;
+const DISC_EYE: f32 = 32.0;
+const DISC_EDGE: f32 = 4.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
 
@@ -460,20 +462,19 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
 fn buttons(ui: &mut egui::Ui, thumb: Rect, name_box: Rect, id: Id, cell: &Cell, action: &mut Option<Action>) {
     let index = cell.index;
     let mid = thumb.center().y;
-    let at = |x: f32, y: f32, size: f32| Rect::from_center_size(pos2(x, y), vec2(size, size));
-    let prev = at(thumb.left() + DISC_EDGE + DISC_MOVE / 2.0, mid, DISC_MOVE);
-    if button(ui, prev, id.with("prev"), Glyph::Prev, "Move earlier", index > 0, false, true) {
+    let prev = Rect::from_min_size(pos2(thumb.left() + DISC_EDGE, mid - MOVE_H / 2.0), vec2(MOVE_W, MOVE_H));
+    if button(ui, prev, id.with("prev"), Glyph::ChevL, "Move earlier", index > 0, false, true) {
         *action = Some(Action::Earlier(index));
     }
-    let next = at(thumb.right() - DISC_EDGE - DISC_MOVE / 2.0, mid, DISC_MOVE);
-    if button(ui, next, id.with("next"), Glyph::Next, "Move later", index < cell.last, false, true) {
+    let next = Rect::from_min_size(pos2(thumb.right() - DISC_EDGE - MOVE_W, mid - MOVE_H / 2.0), vec2(MOVE_W, MOVE_H));
+    if button(ui, next, id.with("next"), Glyph::ChevR, "Move later", index < cell.last, false, true) {
         *action = Some(Action::Later(index));
     }
-    let eye = at(thumb.center().x, mid, DISC_EYE);
+    let eye = Rect::from_center_size(pos2(thumb.center().x, mid), vec2(DISC_EYE, DISC_EYE));
     if button(ui, eye, id.with("eye"), Glyph::Eye, "Preview", true, false, true) {
         *action = Some(Action::Preview(index));
     }
-    let del = at(thumb.right() - DISC_EDGE - DISC_DEL / 2.0, thumb.top() + DISC_EDGE + DISC_DEL / 2.0, DISC_DEL);
+    let del = Rect::from_min_size(pos2(thumb.right() - DISC_EDGE - DISC_DEL, thumb.top() + DISC_EDGE), vec2(DISC_DEL, DISC_DEL));
     if button(ui, del, id.with("x"), Glyph::Trash, "Remove", true, true, true) {
         *action = Some(Action::Remove(index));
     }
@@ -503,7 +504,9 @@ fn buttons(ui: &mut egui::Ui, thumb: Rect, name_box: Rect, id: Id, cell: &Cell, 
 #[allow(clippy::too_many_arguments)]
 fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool, round: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, id, sense);
+    // over the page the hit area is 2 px larger than the drawn button
+    let hit = if round { rect.expand(2.0) } else { rect };
+    let response = ui.interact(hit, id, sense);
     let hover = enabled && response.hovered();
     let painter = ui.painter();
     let (mut fill, mut line, mut colour) = if round {
@@ -522,9 +525,15 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled
     if !enabled {
         (fill, line, colour) = (theme::fade(fill, 0.6), theme::fade(line, 0.5), theme::fade(colour, 0.35));
     }
-    let radius = if round { 7.0 } else { 8.0 };
+    let short = rect.width().min(rect.height());
+    let radius = if round { (short * 0.3).min(10.0) } else { 8.0 };
     painter.rect(rect, radius, fill, Stroke::new(1.0, line), StrokeKind::Inside);
-    glyph::draw(painter, rect.shrink(rect.width() * 4.5 / 24.0), icon, colour);
+    if round {
+        // icon = 70 % of the short side, centred, thin line (1.6 px)
+        glyph::draw_with(painter, Rect::from_center_size(rect.center(), vec2(short * 0.7, short * 0.7)), icon, colour, 1.6);
+    } else {
+        glyph::draw(painter, rect.shrink(rect.width() * 4.5 / 24.0), icon, colour);
+    }
     let clicked = response.clicked() && enabled;
     let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
     response.on_hover_text(tip);
