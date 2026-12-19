@@ -15,6 +15,7 @@ use crate::model::source::Source;
 use crate::ui::shell::{self, Dock, PasswordAnswer, PasswordAsk, Pick, Status};
 use crate::ui::images::ImagesAsk;
 use crate::ui::split::SplitAsk;
+use crate::settings::{self, Prefs};
 use crate::thumbs::Thumbs;
 use crate::ui::drag::Mouse;
 use crate::ui::grid::{self, Action, Nav};
@@ -64,11 +65,15 @@ pub struct App {
     images: Option<ImagesAsk>,
     /// The blank page finder is running.
     scan: Option<crate::blank::Scan>,
+    /// Remembered options, and what `settings.txt` holds now.
+    prefs: Prefs,
+    saved: Prefs,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
+        let prefs = settings::load();
         Self {
             items: Vec::new(),
             next_page_id: 1,
@@ -81,7 +86,7 @@ impl App {
             reveal: None,
             cols: 1,
             range: RangeBox::default(),
-            zoom: grid::ZOOM_DEFAULT,
+            zoom: prefs.zoom,
             incoming: Vec::new(),
             status: Status::default(),
             password: None,
@@ -92,6 +97,20 @@ impl App {
             split: None,
             images: None,
             scan: None,
+            saved: prefs.clone(),
+            prefs,
+        }
+    }
+
+    /// Writes `settings.txt` when an option changed. A slider drag changes the zoom every frame: wait for the button.
+    fn sync_prefs(&mut self, ctx: &egui::Context) {
+        self.prefs.zoom = self.zoom;
+        if self.prefs == self.saved || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        self.saved = self.prefs.clone();
+        if let Err(e) = settings::save(&self.prefs) {
+            self.say(format!("Could not save the settings: {e}"), true);
         }
     }
 
@@ -522,6 +541,7 @@ impl eframe::App for App {
         self.show_images(&ctx);
         self.export_overlay(&ctx);
         self.scan_overlay(&ctx);
+        self.sync_prefs(&ctx);
         if hovering {
             shell::drop_overlay(&ctx);
         }

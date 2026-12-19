@@ -57,7 +57,7 @@ impl App {
     /// The dock's Export images button: opens the window.
     pub(super) fn open_images(&mut self) {
         if self.can_export() {
-            self.images = Some(ImagesAsk::new(edit::selected(&self.items), self.items.len()));
+            self.images = Some(ImagesAsk::new(edit::selected(&self.items), self.items.len(), &self.prefs));
         }
     }
 
@@ -66,13 +66,27 @@ impl App {
         let Some(ask) = &mut self.images else { return };
         match crate::ui::images::show(ctx, ask) {
             ImagesAnswer::Waiting => {}
-            ImagesAnswer::Cancel => self.images = None,
+            ImagesAnswer::Cancel => {
+                if let Some(ask) = self.images.take() {
+                    self.remember_images(&ask);
+                }
+            }
             ImagesAnswer::Go => {
                 if let Some(ask) = self.images.take() {
+                    self.remember_images(&ask);
                     self.start_images(ctx, &ask);
                 }
             }
         }
+    }
+
+    /// The window's options become the remembered ones (written by `sync_prefs`).
+    fn remember_images(&mut self, ask: &ImagesAsk) {
+        self.prefs.format = ask.format;
+        self.prefs.dpi = ask.dpi;
+        self.prefs.quality = ask.quality.round().clamp(50.0, 100.0);
+        self.prefs.pattern = ask.pattern.trim().to_owned();
+        self.prefs.zip = ask.zip;
     }
 
     fn start_images(&mut self, ctx: &egui::Context, ask: &ImagesAsk) {

@@ -6,6 +6,7 @@ use eframe::egui::{self, vec2, Align, Align2, Color32, Layout, Margin, RichText,
 use super::look::{self, Role};
 use super::{busy, theme};
 use crate::export::imgs::{Dpi, Format};
+use crate::settings::Prefs;
 
 /// The sharpness choices in the list (html `#dpi`).
 pub const DPIS: [(Dpi, &str); 8] = [
@@ -37,14 +38,15 @@ pub struct ImagesAsk {
 }
 
 impl ImagesAsk {
-    pub fn new(selected: usize, total: usize) -> Self {
+    /// The options start as remembered; the name does not (html same).
+    pub fn new(selected: usize, total: usize, prefs: &Prefs) -> Self {
         Self {
-            format: Format::Jpeg,
-            dpi: Dpi::Full,
-            quality: 92.0,
+            format: prefs.format,
+            dpi: prefs.dpi,
+            quality: prefs.quality,
             name: "combined".to_owned(),
-            pattern: String::new(),
-            zip: false,
+            pattern: prefs.pattern.clone(),
+            zip: prefs.zip,
             selected_only: selected > 0,
             selected,
             total,

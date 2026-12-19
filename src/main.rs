@@ -5,6 +5,7 @@ mod blank;
 mod export;
 mod io;
 mod model;
+mod settings;
 mod thumbs;
 mod ui;
 
