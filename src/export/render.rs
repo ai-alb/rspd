@@ -192,16 +192,22 @@ fn on_white(img: DynamicImage) -> Result<RgbImage, String> {
 }
 
 /// A picture: EXIF turn, own turn, shrunk to the limit of `dpi`, never enlarged (html `pageCanvas`, kind `img`).
+/// R19: the picture is shrunk first, the turns run on the small copy (resize and turn commute), so no full-size
+/// oriented or turned copy exists.
 fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
     let img = crate::io::decode::load(data).map_err(|e| format!("Could not read the picture: {e}"))?;
-    let img = turn(on_white(orient::apply(img, exif))?, own);
-    let (w, h) = img.dimensions();
-    let k = imgs::pic_scale(dpi, f64::from(w), f64::from(h));
+    let (w, h) = (img.width(), img.height());
+    // EXIF 5 to 8 and a quarter own turn each swap the sides
+    let swap = (5..=8).contains(&exif) != (own % 180 != 0);
+    let (fw, fh) = if swap { (h, w) } else { (w, h) };
+    let k = imgs::pic_scale(dpi, f64::from(fw), f64::from(fh));
+    let mut rgb = on_white(img)?;
     if k < 1.0 {
         let (nw, nh) = (((f64::from(w) * k).round() as u32).max(1), ((f64::from(h) * k).round() as u32).max(1));
-        return Ok(imageops::resize(&img, nw, nh, FilterType::Lanczos3));
+        rgb = imageops::resize(&rgb, nw, nh, FilterType::Lanczos3);
     }
-    Ok(img)
+    let rgb = orient::apply(DynamicImage::ImageRgb8(rgb), exif).into_rgb8();
+    Ok(turn(rgb, own))
 }
 
 fn encode(img: &RgbImage, format: Format, quality: u8) -> Result<Vec<u8>, String> {

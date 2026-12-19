@@ -88,21 +88,24 @@ fn spill(mut w: zip::Writer, path: &Path) -> Result<(PathBuf, usize), String> {
     Ok((dir, entries.len()))
 }
 
+/// Finished pages that wait for the writer may hold this many bytes (R14); the page the writer waits for always runs.
+const HELD_CAP: usize = 512 * 1024 * 1024;
+
 /// Pages are made on up to 6 cores (R3) and written here in page order. A worker stays at most `2 x workers` pages
 /// ahead of the writer, so big pages do not pile up in memory.
 fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
     let n = plan.items.len();
     let workers = thread::available_parallelism().map_or(2, |c| c.get()).saturating_sub(1).clamp(1, 6.min(n.max(1)));
-    let (next, written, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
+    let (next, written, stop, held) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicUsize::new(0));
     let (tx, rx) = channel::<(usize, Result<render::Made, String>)>();
     thread::scope(|scope| {
-        let (next, written, stop) = (&next, &written, &stop);
+        let (next, written, stop, held) = (&next, &written, &stop, &held);
         for _ in 0..workers {
             let tx = tx.clone();
             scope.spawn(move || loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some((page, own)) = plan.items.get(i) else { return };
-                while i >= written.load(Ordering::Relaxed) + workers * 2 {
+                while i >= written.load(Ordering::Relaxed) + workers * 2 || (i > written.load(Ordering::Relaxed) && held.load(Ordering::Relaxed) > HELD_CAP) {
                     if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
                         return;
                     }
@@ -111,13 +114,17 @@ fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn()
                 if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                if tx.send((i, render::make(page, *own, &plan.settings))).is_err() {
+                let made = render::make(page, *own, &plan.settings);
+                if let Ok(m) = &made {
+                    held.fetch_add(m.bytes.len(), Ordering::Relaxed);
+                }
+                if tx.send((i, made)).is_err() {
                     return;
                 }
             });
         }
         drop(tx);
-        let outcome = write_all(plan, done, cancel, repaint, &rx, written);
+        let outcome = write_all(plan, done, cancel, repaint, &rx, written, held);
         stop.store(true, Ordering::Relaxed);
         outcome
     })
@@ -143,7 +150,7 @@ fn take(rx: &Receiver<(usize, Result<render::Made, String>)>, pending: &mut Hash
     }
 }
 
-fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync), rx: &Receiver<(usize, Result<render::Made, String>)>, written: &AtomicUsize) -> Outcome {
+fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync), rx: &Receiver<(usize, Result<render::Made, String>)>, written: &AtomicUsize, held: &AtomicUsize) -> Outcome {
     let n = plan.items.len();
     let mut pending = HashMap::new();
     let (first, last) = (plan.names.first().cloned().unwrap_or_default(), plan.names.last().cloned().unwrap_or_default());
@@ -189,7 +196,10 @@ fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dy
             return Outcome::Failed("The image workers stopped.".to_owned());
         };
         let made = match made {
-            Ok(made) => made,
+            Ok(made) => {
+                held.fetch_sub(made.bytes.len(), Ordering::Relaxed);
+                made
+            }
             Err(e) => {
                 if let Some(path) = zip_path {
                     discard(&mut zipw, path);
