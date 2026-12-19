@@ -27,6 +27,7 @@ mod blank;
 mod estimate;
 mod export;
 mod images;
+mod leave;
 mod imgest;
 mod preview;
 
@@ -68,6 +69,8 @@ pub struct App {
     images: Option<ImagesAsk>,
     /// Page facts and Measure of the Export images window.
     img_est: Option<imgest::ImgEst>,
+    /// Closing the window with pages loaded asks first.
+    leave: leave::Leave,
     /// The blank page finder is running.
     scan: Option<crate::blank::Scan>,
     /// Remembered options, and what `settings.txt` holds now.
@@ -108,6 +111,7 @@ impl App {
             split: None,
             images: None,
             img_est: None,
+            leave: leave::Leave::default(),
             scan: None,
             saved: prefs.clone(),
             prefs,
@@ -199,7 +203,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || self.scan.is_some() || self.preview.is_some() || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -565,6 +569,7 @@ impl eframe::App for App {
         self.export_overlay(&ctx);
         self.scan_overlay(&ctx);
         self.sync_prefs(&ctx);
+        self.leave_guard(&ctx);
         if hovering {
             shell::drop_overlay(&ctx);
         }

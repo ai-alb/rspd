@@ -1,12 +1,15 @@
 //! Undo and redo. A step is the list of pages in order with the own turn of each (html `snapshot`).
 //! The selection is not part of a step: after undo or redo nothing is selected (html `applySnap`).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::page::{Item, Page};
 
 /// Steps kept (html: 50).
 const CAP: usize = 50;
+/// Bytes of files that are no longer in the list but still held by undo steps; the oldest steps go beyond this (html 256 MB).
+const KEEP_BYTES: u64 = 256 * 1024 * 1024;
 
 type Snap = Vec<(Arc<Page>, u16)>;
 
@@ -32,6 +35,27 @@ impl History {
             self.undo.remove(0);
         }
         self.redo.clear();
+        // sources dropped from the list since stay in memory only while a step needs them
+        while self.undo.len() > 1 && self.removed_bytes(items) > KEEP_BYTES {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Bytes of the files that undo steps hold but `items` no longer uses.
+    fn removed_bytes(&self, items: &[Item]) -> u64 {
+        let live: HashSet<u64> = items.iter().filter_map(|item| item.page.source().map(|s| s.id)).collect();
+        let mut seen = HashSet::new();
+        let mut total = 0_u64;
+        for snap in &self.undo {
+            for (page, _) in snap {
+                if let Some(source) = page.source() {
+                    if !live.contains(&source.id) && seen.insert(source.id) {
+                        total = total.saturating_add(source.bytes);
+                    }
+                }
+            }
+        }
+        total
     }
 
     /// The list one step back, `items` becomes a redo step.
