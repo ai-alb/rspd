@@ -87,6 +87,8 @@ pub struct App {
     /// Card the preview shows, and the textures and Save image of it.
     preview: Option<usize>,
     pv_thumbs: Thumbs,
+    /// Zoom and pan of the page in the preview.
+    pv_view: crate::ui::preview::PvView,
     pv_save: Option<preview::PvSave>,
     /// The size figure of the dock.
     est: estimate::Estimate,
@@ -130,6 +132,7 @@ impl App {
             prefs,
             preview: None,
             pv_thumbs: Thumbs::with_workers(&cc.egui_ctx, 1),
+            pv_view: crate::ui::preview::PvView::default(),
             pv_save: None,
             est: estimate::Estimate::default(),
         }

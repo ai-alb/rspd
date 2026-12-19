@@ -1,7 +1,7 @@
 //! The page preview: one big page over a dark layer, caption, Save image / Prev / Next / Close
 //! (html `dialog.pv`, 849-882, CSS 217-219). Esc and a click beside the page close it, Left and Right step.
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Order, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
@@ -9,6 +9,27 @@ use super::look::{self, Role};
 use super::theme;
 use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
+
+/// Zoom and pan of the open page. Zoom 1 = the page fits the window (the layout without zoom).
+#[derive(Clone, Copy)]
+pub struct PvView {
+    pub zoom: f32,
+    /// Where the page centre is, relative to its centre at zoom 1.
+    pub pan: Vec2,
+}
+
+impl Default for PvView {
+    fn default() -> Self {
+        Self { zoom: 1.0, pan: Vec2::ZERO }
+    }
+}
+
+/// Largest zoom: the render of a page has no side over 4096 px (`thumbs.rs`).
+const ZOOM_MAX: f32 = 4.0;
+/// One key press or button click.
+const STEP: f32 = 1.25;
+/// Gap between the zoomed page and the caption.
+const VIEW_GAP: f32 = 8.0;
 
 /// What the person did this frame.
 pub enum Answer {
@@ -23,8 +44,44 @@ const CAPTION_H: f32 = 20.0;
 const BUTTON_H: f32 = 30.0;
 const GAP: f32 = 12.0;
 
-/// Draws the preview of `item` (card `index` of `total`) over the whole window.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool) -> Answer {
+/// What a button of the row does.
+#[derive(Clone, Copy)]
+enum Act {
+    Save,
+    Step(i64),
+    Close,
+    ZoomOut,
+    ZoomIn,
+    Fit,
+}
+
+/// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
+fn zoom_by(view: &mut PvView, factor: f32, at: Option<Pos2>, fit: Rect, area: Rect) {
+    let old = view.zoom;
+    let new = (old * factor).clamp(1.0, ZOOM_MAX);
+    if (new - old).abs() < 1e-4 {
+        return;
+    }
+    let focus = at.unwrap_or_else(|| area.center());
+    let base = fit.center();
+    let centre = focus + (base + view.pan - focus) * (new / old);
+    view.zoom = new;
+    view.pan = centre - base;
+}
+
+/// Keeps the page edges from leaving the view; a side that is smaller than the view stays centred.
+fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
+    let size = fit.size() * view.zoom;
+    let centre = fit.center() + view.pan;
+    let fix = |c: f32, full: f32, lo: f32, hi: f32, home: f32| if full <= hi - lo { home } else { c.clamp(hi - full / 2.0, lo + full / 2.0) };
+    let cx = fix(centre.x, size.x, area.left(), area.right(), fit.center().x);
+    let cy = fix(centre.y, size.y, area.top(), area.bottom(), fit.center().y);
+    view.pan = vec2(cx - fit.center().x, cy - fit.center().y);
+}
+
+/// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
+/// page; the caller resets it when another page opens.
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, view: &mut PvView) -> Answer {
     let screen = ctx.content_rect();
     let page = &item.page;
     let caption = match page.pdf_page_no() {
@@ -39,7 +96,31 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let size = vec2((pw * k).max(1.0), (ph * k).max(1.0));
     let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;
     let top = (screen.center().y - block / 2.0).max(screen.top() + 4.0);
-    let image = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
+    let fit = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
+    let cap_y = fit.bottom() + GAP;
+    // where the zoomed page shows: everything above the caption
+    let area = Rect::from_min_max(screen.min, pos2(screen.right(), cap_y - VIEW_GAP));
+
+    // zoom from the wheel and pinch (over the page only) and the keys + - 0
+    let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
+    let (scroll, pinch, plus, minus, zero) = ctx.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta(), i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals), i.key_pressed(Key::Minus), i.key_pressed(Key::Num0)));
+    let mut factor = 1.0_f32;
+    if over.is_some() {
+        factor *= pinch * (scroll * 0.0025).exp();
+    }
+    if plus {
+        factor *= STEP;
+    }
+    if minus {
+        factor /= STEP;
+    }
+    if zero {
+        *view = PvView::default();
+    } else if (factor - 1.0).abs() > f32::EPSILON {
+        zoom_by(view, factor, over, fit, area);
+    }
+    clamp_pan(view, fit, area);
+    let image = Rect::from_center_size(fit.center() + view.pan, fit.size() * view.zoom);
 
     // the picture: rendered at the pixels the box has on the screen (one big texture at a time)
     let blank = matches!(page.src, PageSrc::Blank { .. });
@@ -52,39 +133,63 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let failed = !blank && thumbs.failed(page.key);
 
     let mut answer = Answer::Waiting;
+    let mut button_zoom = 1.0_f32;
+    let mut fit_again = false;
+    let mut dragged = Vec2::ZERO;
+    let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-        let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click());
+        let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         let painter = ui.painter().clone();
         painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
-        painter.rect(image, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
+        let clipped = painter.with_clip_rect(area);
+        clipped.rect(image, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
         match thumb {
-            Some(t) => draw_thumb(&painter, image, t, item.rot),
+            Some(t) => draw_thumb(&clipped, image, t, item.rot),
             None if failed => {
-                painter.text(image.center(), Align2::CENTER_CENTER, "Could not render the preview.", theme::regular(14.0), Color32::from_rgb(0xb0, 0x30, 0x30));
+                painter.text(fit.center(), Align2::CENTER_CENTER, "Could not render the preview.", theme::regular(14.0), Color32::from_rgb(0xb0, 0x30, 0x30));
             }
             None if !blank => {
-                painter.text(image.center(), Align2::CENTER_CENTER, "Rendering\u{2026}", theme::regular(14.0), Color32::from_gray(120));
+                painter.text(fit.center(), Align2::CENTER_CENTER, "Rendering\u{2026}", theme::regular(14.0), Color32::from_gray(120));
             }
             None => {}
         }
-        let cap_y = image.bottom() + GAP;
         painter.text(pos2(screen.center().x, cap_y), Align2::CENTER_TOP, caption, theme::regular(14.0), Color32::WHITE);
 
-        // html order: Save image, Prev, Next, Close
-        let row: [(&str, Glyph, &str, bool, Answer); 4] = [
-            ("Save image", Glyph::Download, "Save this page as an image (Export settings format and sharpness)", !saving, Answer::Save),
-            ("Prev", Glyph::Prev, "Previous page (Left arrow)", index > 0, Answer::Step(-1)),
-            ("Next", Glyph::Next, "Next page (Right arrow)", index + 1 < total, Answer::Step(1)),
-            ("Close", Glyph::X, "Close the preview (Esc)", true, Answer::Close),
+        // the page can be dragged while it is zoomed
+        if zoom_now > 1.0 && over.is_some() {
+            ui.ctx().set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
+        }
+        if bg.dragged() && zoom_now > 1.0 {
+            dragged = bg.drag_delta();
+        }
+
+        // html order: Save image, Prev, Next, then the zoom buttons (new), Close
+        let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
+        let zoomed = zoom_now > 1.0 + 1e-4;
+        let row: [(&str, Option<Glyph>, &str, bool, Act); 7] = [
+            ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
+            ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
+            ("Next", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
+            ("-", None, "Zoom out (- key, or the mouse wheel over the page)", zoomed, Act::ZoomOut),
+            (percent.as_str(), None, "Fit the page to the window (0 key)", zoomed, Act::Fit),
+            ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
+            ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
-        let widths: Vec<f32> = row.iter().map(|(label, ..)| look::width(ui, true, label)).collect();
+        let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
         let total_w = widths.iter().sum::<f32>() + 8.0 * (row.len() - 1) as f32;
         let mut x = screen.center().x - total_w / 2.0;
         let y = cap_y + CAPTION_H + GAP;
-        for ((label, icon, tip, enabled, result), w) in row.into_iter().zip(widths) {
+        for ((label, icon, tip, enabled, act), w) in row.into_iter().zip(widths) {
             let r = Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H));
-            if look::button(ui, r, Role::Secondary, Some(icon), label, tip, enabled) {
-                answer = result;
+            if look::button(ui, r, Role::Secondary, icon, label, tip, enabled) {
+                match act {
+                    Act::Save => answer = Answer::Save,
+                    Act::Step(d) => answer = Answer::Step(d),
+                    Act::Close => answer = Answer::Close,
+                    Act::ZoomOut => button_zoom = 1.0 / STEP,
+                    Act::ZoomIn => button_zoom = STEP,
+                    Act::Fit => fit_again = true,
+                }
             }
             x += w + 8.0;
         }
@@ -97,6 +202,18 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
         }
     });
+    // buttons and drag change the view for the next frame
+    if fit_again {
+        *view = PvView::default();
+        ctx.request_repaint();
+    } else if (button_zoom - 1.0).abs() > f32::EPSILON {
+        zoom_by(view, button_zoom, None, fit, area);
+        ctx.request_repaint();
+    }
+    if dragged != Vec2::ZERO {
+        view.pan += dragged;
+        clamp_pan(view, fit, area);
+    }
     if matches!(answer, Answer::Waiting) {
         let (esc, left, right) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
         if esc {

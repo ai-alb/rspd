@@ -1,4 +1,4 @@
-//! The page preview: which page is open and Save image (html `showPv` / `savePvImage`, 849-882).
+//! The page preview: which page is open, its zoom, and Save image (html `showPv` / `savePvImage`, 849-882).
 //! Child of `app.rs`; the window is `ui/preview.rs`.
 
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use super::App;
 use crate::export::imgs::{self, Format};
 use crate::export::names;
 use crate::export::render::{self, Settings};
-use crate::ui::preview::{self, Answer};
+use crate::ui::preview::{self, Answer, PvView};
 
 /// A Save image in progress: the answer (`None` = the Save window was closed) and the page number for the message.
 pub struct PvSave {
@@ -26,11 +26,13 @@ impl App {
     pub(super) fn open_preview(&mut self, i: usize) {
         if i < self.items.len() && self.export.is_none() && self.split.is_none() && self.scan.is_none() {
             self.preview = Some(i);
+            self.pv_view = PvView::default();
         }
     }
 
     fn close_preview(&mut self) {
         self.preview = None;
+        self.pv_view = PvView::default();
         // the big texture is not needed any more
         self.pv_thumbs.clear();
     }
@@ -43,13 +45,14 @@ impl App {
             self.close_preview();
             return;
         }
-        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some()) {
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some(), &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {
                 let to = i as i64 + d;
                 if to >= 0 && (to as usize) < len {
                     self.preview = Some(to as usize);
+                    self.pv_view = PvView::default();
                 }
             }
             Answer::Save => self.save_preview(ctx, i),
