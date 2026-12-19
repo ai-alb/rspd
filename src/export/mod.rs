@@ -8,4 +8,5 @@ pub mod orig;
 pub mod pdf;
 pub mod render;
 pub mod split;
+pub mod webp;
 pub mod zip;

@@ -107,14 +107,16 @@ pub fn show(ctx: &egui::Context, ask: &mut ImagesAsk) -> ImagesAnswer {
             heading(ui, "Format");
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut ask.format, Format::Jpeg, "JPEG").on_hover_text("Smaller files; a picture that is already a JPEG is saved untouched");
+                ui.selectable_value(&mut ask.format, Format::Webp, "WebP").on_hover_text("Smaller files than JPEG; a picture that is already a WebP is saved untouched");
                 ui.selectable_value(&mut ask.format, Format::Png, "PNG").on_hover_text("Lossless; bigger files");
                 ui.selectable_value(&mut ask.format, Format::Originals, "Originals").on_hover_text("Pictures as they are. A PDF page that is one plain JPEG gives that JPEG; other pages are rendered as JPEG");
             });
             if ask.format != Format::Png {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    muted(ui, &format!("JPEG quality {}", ask.quality.round()));
-                    look::slider(ui, &mut ask.quality, 50.0, 100.0, 180.0, "Quality of rendered pages (a JPEG that is saved untouched keeps its own)");
+                    let kind = if ask.format == Format::Webp { "WebP" } else { "JPEG" };
+                    muted(ui, &format!("{kind} quality {}", ask.quality.round()));
+                    look::slider(ui, &mut ask.quality, 50.0, 100.0, 180.0, "Quality of rendered pages (a picture that is saved untouched keeps its own)");
                 });
             }
 

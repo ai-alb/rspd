@@ -5,6 +5,8 @@
 pub enum Format {
     Png,
     Jpeg,
+    /// Lossy WebP (libwebp).
+    Webp,
     /// Pictures as they are; a PDF page that is one plain JPEG gives that JPEG, other pages are rendered as JPEG.
     Originals,
 }
@@ -14,6 +16,7 @@ impl Format {
     pub fn ext(self) -> &'static str {
         match self {
             Self::Png => "png",
+            Self::Webp => "webp",
             Self::Jpeg | Self::Originals => "jpg",
         }
     }
@@ -186,5 +189,11 @@ mod tests {
         assert!(pic_scale(Dpi::At(300), 100.0, 100.0) <= 1.0);
         assert!(pic_as_is(Dpi::Full, 20000, 10));
         assert!(!pic_as_is(Dpi::Auto, 4000, 3000));
+    }
+
+    #[test]
+    fn exts() {
+        assert_eq!(Format::Webp.ext(), "webp");
+        assert_eq!(Format::Originals.ext(), "jpg");
     }
 }

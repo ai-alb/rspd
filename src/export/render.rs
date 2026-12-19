@@ -12,6 +12,7 @@ use image::{DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage};
 
 use super::imgs::{self, Dpi, Format};
 use super::orig;
+use super::webp;
 use crate::io::imghead::ImgKind;
 use crate::io::orient;
 use crate::model::page::{Page, PageSrc};
@@ -65,6 +66,7 @@ pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
                 Format::Originals => true,
                 Format::Png => info.kind == ImgKind::Png && imgs::pic_as_is(st.dpi, info.w, info.h),
                 Format::Jpeg => info.kind == ImgKind::Jpeg && imgs::pic_as_is(st.dpi, info.w, info.h),
+                Format::Webp => info.kind == ImgKind::Webp && imgs::pic_as_is(st.dpi, info.w, info.h),
             };
             if wanted {
                 return Ok(Made { bytes: data.clone(), rendered: false });
@@ -194,6 +196,7 @@ fn encode(img: &RgbImage, format: Format, quality: u8) -> Result<Vec<u8>, String
     let (w, h) = img.dimensions();
     let mut out = Vec::new();
     let done = match format {
+        Format::Webp => return webp::encode(img, quality),
         Format::Png => PngEncoder::new(&mut out).write_image(img.as_raw(), w, h, ExtendedColorType::Rgb8),
         Format::Jpeg | Format::Originals => JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(img.as_raw(), w, h, ExtendedColorType::Rgb8),
     };
