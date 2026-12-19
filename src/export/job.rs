@@ -200,9 +200,9 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
             !cancel.load(Ordering::Relaxed)
         };
         if let Target::Pdf(path) = target {
-            base += part.list.len();
+            let pages = base + part.list.len();
             return match build_to_file(path, &part.list, &options, &mut progress) {
-                Ok(size) => Outcome::Saved { path: path.clone(), pages: base, files: 1, bytes: size as usize, made: Made::Pdf },
+                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf },
                 Err(e) if e == pdf::CANCELLED => Outcome::Cancelled,
                 Err(e) => Outcome::Failed(e),
             };
