@@ -28,6 +28,7 @@ pub enum Dock {
     Create,
     Split,
     Images,
+    PdfOptions,
 }
 
 /// The bottom bar, shown once there is something to say or there are pages: the status line on the left, then
@@ -48,6 +49,9 @@ pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool, si
             }
             if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Grid), "Export images\u{2026}", "Save pages as PNG or JPEG pictures, into a folder or one ZIP", can_export) {
                 pressed = Dock::Images;
+            }
+            if look::flow(ui, Role::Secondary, None, "PDF options\u{2026}", "Page size, orientation and margin of picture pages; Original or Compressed JPEG pictures", can_export) {
+                pressed = Dock::PdfOptions;
             }
             if !size.is_empty() {
                 ui.add_space(8.0);

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use crate::export::imgs::{Dpi, Format};
+use crate::export::pdf::{Mode, Orient, Size};
 use crate::ui::grid::{ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN};
 use crate::ui::images::DPIS;
 
@@ -21,11 +22,17 @@ pub struct Prefs {
     pub quality: f32,
     pub pattern: String,
     pub zip: bool,
+    /// PDF options window: picture page size, orientation, margin (0, 18 or 36 pt), picture data, JPEG quality 50 to 100.
+    pub pdf_size: Size,
+    pub pdf_orient: Orient,
+    pub pdf_margin: u32,
+    pub pdf_mode: Mode,
+    pub pdf_quality: f32,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0 }
     }
 }
 
@@ -35,6 +42,24 @@ fn format_word(f: Format) -> &'static str {
         Format::Jpeg => "jpeg",
         Format::Webp => "webp",
         Format::Originals => "originals",
+    }
+}
+
+fn size_word(s: Size) -> &'static str {
+    match s {
+        Size::FitA4 => "fita4",
+        Size::Fit => "fit",
+        Size::A4 => "a4",
+        Size::Letter => "letter",
+        Size::IndianLegal => "legal",
+    }
+}
+
+fn orient_word(o: Orient) -> &'static str {
+    match o {
+        Orient::Auto => "auto",
+        Orient::Portrait => "portrait",
+        Orient::Landscape => "landscape",
     }
 }
 
@@ -67,6 +92,21 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.zip != d.zip {
         out.push_str(&format!("images_zip = {}\n", p.zip));
+    }
+    if p.pdf_size != d.pdf_size {
+        out.push_str(&format!("pdf_size = {}\n", size_word(p.pdf_size)));
+    }
+    if p.pdf_orient != d.pdf_orient {
+        out.push_str(&format!("pdf_orient = {}\n", orient_word(p.pdf_orient)));
+    }
+    if p.pdf_margin != d.pdf_margin {
+        out.push_str(&format!("pdf_margin = {}\n", p.pdf_margin));
+    }
+    if p.pdf_mode != d.pdf_mode {
+        out.push_str("pdf_mode = jpeg\n");
+    }
+    if p.pdf_quality != d.pdf_quality {
+        out.push_str(&format!("pdf_quality = {}\n", p.pdf_quality.round() as u32));
     }
     out
 }
@@ -121,6 +161,38 @@ pub fn from_text(text: &str) -> Prefs {
                 "false" => p.zip = false,
                 _ => {}
             },
+            "pdf_size" => match value {
+                "fita4" => p.pdf_size = Size::FitA4,
+                "fit" => p.pdf_size = Size::Fit,
+                "a4" => p.pdf_size = Size::A4,
+                "letter" => p.pdf_size = Size::Letter,
+                "legal" => p.pdf_size = Size::IndianLegal,
+                _ => {}
+            },
+            "pdf_orient" => match value {
+                "auto" => p.pdf_orient = Orient::Auto,
+                "portrait" => p.pdf_orient = Orient::Portrait,
+                "landscape" => p.pdf_orient = Orient::Landscape,
+                _ => {}
+            },
+            "pdf_margin" => match value {
+                "0" => p.pdf_margin = 0,
+                "18" => p.pdf_margin = 18,
+                "36" => p.pdf_margin = 36,
+                _ => {}
+            },
+            "pdf_mode" => match value {
+                "jpeg" => p.pdf_mode = Mode::Jpeg,
+                "original" => p.pdf_mode = Mode::Original,
+                _ => {}
+            },
+            "pdf_quality" => {
+                if let Ok(q) = value.parse::<u32>() {
+                    if (50..=100).contains(&q) {
+                        p.pdf_quality = q as f32;
+                    }
+                }
+            }
             _ => {}
         }
     }

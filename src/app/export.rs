@@ -104,7 +104,7 @@ impl App {
 
     /// Nothing is running and there are pages.
     pub(super) fn can_export(&self) -> bool {
-        !self.items.is_empty() && self.export.is_none() && self.split.is_none() && self.images.is_none() && self.scan.is_none() && !self.adder.busy()
+        !self.items.is_empty() && self.export.is_none() && self.split.is_none() && self.images.is_none() && !self.pdfopts && self.scan.is_none() && !self.adder.busy()
     }
 
     /// Opens the Save window in a thread (S8: starts in the folder of the first file).
@@ -140,7 +140,7 @@ impl App {
                     let again = ctx.clone();
                     let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || again.request_repaint());
                     let (parts, target) = plan.into_job(path);
-                    self.export = Some(Export::Running(Job::start(parts, target, repaint)));
+                    self.export = Some(Export::Running(Job::start(parts, target, self.pdf_options(), repaint)));
                 }
                 Ok(None) => {}
                 Err(TryRecvError::Empty) => self.export = Some(Export::Choosing(rx, plan)),

@@ -59,11 +59,11 @@ pub struct Job {
 
 impl Job {
     /// Starts building `parts` into `target`. `repaint` is called after every page and at the end.
-    pub fn start(parts: Vec<Part>, target: Target, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
+    pub fn start(parts: Vec<Part>, target: Target, options: Options, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
         let total = parts.iter().map(|p| p.list.len()).sum();
         let files = parts.len();
         let title = if files > 1 { "Creating PDFs" } else { "Creating PDF" };
-        Job::spawn(total, title, repaint, move |done, cancel, repaint| run(&parts, &target, done, cancel, repaint))
+        Job::spawn(total, title, repaint, move |done, cancel, repaint| run(&parts, &target, &options, done, cancel, repaint))
     }
 
     /// Runs `work` on its own thread. It gets the page counter, the cancel flag and the repaint call.
@@ -132,12 +132,12 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Builds every part, then saves them as the target says.
-fn run(parts: &[Part], target: &Target, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
+fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
     let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(parts.len());
     let mut base = 0;
     for part in parts {
         let stem = part.name.rfind('.').map_or(part.name.as_str(), |i| &part.name[..i]);
-        let options = Options { title: names::file_name(stem), ..Options::default() };
+        let options = Options { title: names::file_name(stem), ..base_options.clone() };
         let mut progress = |n: usize, _total: usize| {
             done.store(base + n, Ordering::Relaxed);
             repaint();

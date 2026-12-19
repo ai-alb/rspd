@@ -6,12 +6,14 @@
 
 use std::io::Cursor;
 
+use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageReader};
 use pdf_writer::types::Predictor;
 use pdf_writer::{Filter, Finish, Name, Pdf as Out, Ref};
 
 use super::copier::Alloc;
+use super::pdf::Mode;
 use crate::io::imghead::{ImgInfo, ImgKind};
 
 /// A picture written into the output.
@@ -25,7 +27,10 @@ pub struct Img {
     pub turn: u16,
 }
 
-pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo) -> Result<Img, String> {
+pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8) -> Result<Img, String> {
+    if mode == Mode::Jpeg {
+        return recompressed(out, alloc, data, quality);
+    }
     match info.kind {
         ImgKind::Jpeg => {
             if let (Some(sof), Some(turn)) = (jpeg_sof(data), exif_turn(info.orient)) {
@@ -77,6 +82,36 @@ pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo) -> R
         _ => {}
     }
     decoded(out, alloc, data)
+}
+
+/// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
+/// encode as an RGB JPEG of `quality`.
+fn recompressed(out: &mut Out, alloc: &mut Alloc, data: &[u8], quality: u8) -> Result<Img, String> {
+    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    img.apply_orientation(orient);
+    let (w, h) = (img.width(), img.height());
+    let rgba = img.to_rgba8();
+    drop(img);
+    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+    for p in rgba.pixels() {
+        let a = u32::from(p.0[3]);
+        for c in &p.0[..3] {
+            rgb.push(((u32::from(*c) * a + 255 * (255 - a) + 127) / 255) as u8);
+        }
+    }
+    drop(rgba);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, quality.clamp(1, 100)).write_image(&rgb, w, h, ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+    let id = alloc.next();
+    let mut x = out.image_xobject(id, &jpeg);
+    x.width(w as i32).height(h as i32).bits_per_component(8);
+    x.color_space().device_rgb();
+    x.filter(Filter::DctDecode);
+    x.finish();
+    Ok(Img { id, w, h, turn: 0 })
 }
 
 /// Page turn for an EXIF orientation that is a pure turn; mirrored ones (2, 4, 5, 7) are decoded instead.

@@ -12,8 +12,7 @@ use super::imgpage::{self, Img};
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
-/// Page size for picture pages (html `#size`). Only the default is used until the export settings (v1.1).
-#[allow(dead_code)]
+/// Page size for picture pages (html `#size`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     /// Picture size at 96 dpi, longest side at most A4 (html default).
@@ -26,12 +25,20 @@ pub enum Size {
     IndianLegal,
 }
 
-#[allow(dead_code)] // set by the export settings (v1.1)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Orient {
     Auto,
     Portrait,
     Landscape,
+}
+
+/// What goes into the PDF for a picture (html `#mode`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// PNG and JPEG as they are (see `imgpage`).
+    Original,
+    /// Every picture decoded and saved as a JPEG of the chosen quality.
+    Jpeg,
 }
 
 #[derive(Clone, Debug)]
@@ -40,13 +47,16 @@ pub struct Options {
     pub orient: Orient,
     /// Margin in points: 0, 18 or 36.
     pub margin: f32,
+    pub mode: Mode,
+    /// JPEG quality 50 to 100 for `Mode::Jpeg`.
+    pub quality: u8,
     pub title: String,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, title: "combined".into() }
+        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, title: "combined".into() }
     }
 }
 
@@ -115,7 +125,7 @@ pub fn build(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
                 let img = match images.get(&source.id) {
                     Some(img) => *img,
                     None => {
-                        let img = imgpage::embed(&mut out, &mut alloc, data, info).map_err(|e| format!("\"{}\": {e}", source.name))?;
+                        let img = imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality).map_err(|e| format!("\"{}\": {e}", source.name))?;
                         images.insert(source.id, img);
                         img
                     }

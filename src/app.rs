@@ -29,6 +29,7 @@ mod export;
 mod images;
 mod leave;
 mod imgest;
+mod pdfopts;
 mod preview;
 
 pub struct App {
@@ -67,6 +68,8 @@ pub struct App {
     split: Option<SplitAsk>,
     /// The Export images window is open.
     images: Option<ImagesAsk>,
+    /// The PDF options window is open.
+    pdfopts: bool,
     /// Page facts and Measure of the Export images window.
     img_est: Option<imgest::ImgEst>,
     /// Closing the window with pages loaded asks first.
@@ -110,6 +113,7 @@ impl App {
             export: None,
             split: None,
             images: None,
+            pdfopts: false,
             img_est: None,
             leave: leave::Leave::default(),
             scan: None,
@@ -203,7 +207,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.images.is_some() || self.pdfopts || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -491,7 +495,7 @@ impl eframe::App for App {
         if !dropped.is_empty() {
             if self.preview.is_some() {
                 self.say("Close the preview, then drop again.", true);
-            } else if self.export.is_some() || self.split.is_some() || self.images.is_some() || self.scan.is_some() {
+            } else if self.export.is_some() || self.split.is_some() || self.images.is_some() || self.pdfopts || self.scan.is_some() {
                 self.say("Wait until the PDF is saved, then drop again.", true);
             } else if self.adder.busy() {
                 self.say("Wait until the files being added are done, then drop again.", true);
@@ -502,7 +506,7 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && self.split.is_none() && self.images.is_none() && self.scan.is_none() && self.preview.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
+        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && self.split.is_none() && self.images.is_none() && !self.pdfopts && self.scan.is_none() && self.preview.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         let bar = Bar {
@@ -521,6 +525,7 @@ impl eframe::App for App {
             Dock::Create => self.start_export(&ctx),
             Dock::Split => self.open_split(),
             Dock::Images => self.open_images(&ctx),
+            Dock::PdfOptions => self.open_pdfopts(),
             Dock::Nothing => {}
         }
 
@@ -565,6 +570,7 @@ impl eframe::App for App {
         }
         self.show_split(&ctx);
         self.show_images(&ctx);
+        self.show_pdfopts(&ctx);
         self.show_preview(&ctx);
         self.export_overlay(&ctx);
         self.scan_overlay(&ctx);
