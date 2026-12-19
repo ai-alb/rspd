@@ -18,7 +18,8 @@ use crate::thumbs::{bucket, Thumb, Thumbs};
 
 const GAP: f32 = 14.0;
 const PAD: f32 = 8.0;
-const NAME_H: f32 = 20.0;
+/// Height of the line under the thumb: the name, or the row of action buttons while the pointer is on the card.
+const NAME_H: f32 = 32.0;
 /// Space between the thumb box and the name line.
 const INNER_GAP: f32 = 6.0;
 /// Html `#grid` padding: 4 px above, 24 px below.
@@ -28,10 +29,15 @@ const BOTTOM: f32 = 24.0;
 pub const ZOOM_MIN: f32 = 150.0;
 pub const ZOOM_MAX: f32 = 320.0;
 pub const ZOOM_DEFAULT: f32 = 160.0;
-/// Html `.ib`: icon button on a card, 24 px square on a wide card.
-const IB: f32 = 24.0;
-/// Smallest icon button: seven of them must fit the narrowest card (150 pt wide, 134 pt inside the padding).
-const IB_MIN: f32 = 18.0;
+/// Buttons in the row under the thumb (rotate left, rotate right, duplicate): square, 6 px apart.
+const ROW_BTN: f32 = 30.0;
+const ROW_GAP: f32 = 6.0;
+/// Round buttons on the thumb while the pointer is on the card (html `.mvs .ib`, 26 px): earlier and later at the
+/// left and right edge, remove at the top right corner, preview in the middle. Four px in from the thumb edge.
+const DISC_MOVE: f32 = 30.0;
+const DISC_DEL: f32 = 26.0;
+const DISC_EYE: f32 = 36.0;
+const DISC_EDGE: f32 = 6.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
 
@@ -351,7 +357,7 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         painter.rect_stroke(rect.expand(3.0), 14.0, Stroke::new(2.0, theme::ACCENT_TEXT), StrokeKind::Outside);
     }
 
-    // while the pointer is on the card, the buttons take the place of the name line (F4)
+    // while the pointer is on the card: round buttons on the thumb, the action row in the place of the name line
     let row = hovered && cell.idle;
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     let name_box = Rect::from_min_size(pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP), vec2(m.card_w - 2.0 * PAD - 4.0, NAME_H));
@@ -402,7 +408,9 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     painter.rect(pill, 11.0, pill_fill, Stroke::new(1.0, pill_line), StrokeKind::Inside);
     painter.galley(pill.center() - number.size() / 2.0, number, pill_text);
     if item.sel {
-        check_mark(&painter, pos2(rect.right() - 14.0 - 11.0, rect.top() + 14.0 + 11.0));
+        // the remove button takes the corner while the pointer is on the card: the tick sits left of it
+        let shift = if row { DISC_DEL + DISC_EDGE } else { 0.0 };
+        check_mark(&painter, pos2(rect.right() - 14.0 - 11.0 - shift, rect.top() + 14.0 + 11.0));
     }
 
     // original file type and size, bottom left of the thumb: a picture's own file, or the biggest picture of a PDF page
@@ -432,7 +440,7 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     }
 
     if row {
-        buttons(ui, rect, name_box, id, cell, action);
+        buttons(ui, thumb, name_box, id, cell, action);
     } else {
         // name line: file name, then page number or pixel size in muted text
         let mut job = LayoutJob::default();
@@ -446,68 +454,75 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     }
 }
 
-/// The buttons of a card while the pointer is on it (html `.btns` and `.mvs`, moved below the page: F4).
-/// One row in the place of the name line, so no page is covered: earlier at the left edge, later at the right
-/// edge, the five actions centred between them.
-fn buttons(ui: &mut egui::Ui, rect: Rect, name_box: Rect, id: Id, cell: &Cell, action: &mut Option<Action>) {
+/// The buttons of a card while the pointer is on it (html `.btns` and `.mvs`).
+/// On the thumb, round: earlier and later at the left and right edge, preview in the middle, remove top right.
+/// Under the thumb, in the place of the name line: rotate left, rotate right, duplicate, centred.
+fn buttons(ui: &mut egui::Ui, thumb: Rect, name_box: Rect, id: Id, cell: &Cell, action: &mut Option<Action>) {
     let index = cell.index;
-    let (left, right) = (rect.left() + PAD, rect.right() - PAD);
-    let width = right - left;
-    // seven buttons: 24 px with a 2 px gap on a wide card; smaller and tighter on the narrowest one
-    let mut gap = 2.0_f32;
-    let size = ((width - 6.0 * gap) / 7.0).clamp(IB_MIN, IB);
-    if 7.0 * size + 6.0 * gap > width {
-        gap = ((width - 7.0 * size) / 6.0).max(0.0);
-    }
-    let y = name_box.center().y - size / 2.0;
-    let at = |x: f32| Rect::from_min_size(pos2(x, y), vec2(size, size));
-    if icon_button(ui, at(left), id.with("prev"), Glyph::Prev, "Move earlier", index > 0, false) {
+    let mid = thumb.center().y;
+    let at = |x: f32, y: f32, size: f32| Rect::from_center_size(pos2(x, y), vec2(size, size));
+    let prev = at(thumb.left() + DISC_EDGE + DISC_MOVE / 2.0, mid, DISC_MOVE);
+    if button(ui, prev, id.with("prev"), Glyph::Prev, "Move earlier", index > 0, false, true) {
         *action = Some(Action::Earlier(index));
     }
-    if icon_button(ui, at(right - size), id.with("next"), Glyph::Next, "Move later", index < cell.last, false) {
+    let next = at(thumb.right() - DISC_EDGE - DISC_MOVE / 2.0, mid, DISC_MOVE);
+    if button(ui, next, id.with("next"), Glyph::Next, "Move later", index < cell.last, false, true) {
         *action = Some(Action::Later(index));
     }
-    let set: [(&str, Glyph, &str, bool); 5] = [
-        ("rotl", Glyph::RotL, "Rotate counter-clockwise", false),
-        ("rotr", Glyph::RotR, "Rotate clockwise", false),
-        ("copy", Glyph::Copy, "Duplicate page", false),
-        ("eye", Glyph::Eye, "Preview", false),
-        ("x", Glyph::X, "Remove", true),
+    let eye = at(thumb.center().x, mid, DISC_EYE);
+    if button(ui, eye, id.with("eye"), Glyph::Eye, "Preview", true, false, true) {
+        *action = Some(Action::Preview(index));
+    }
+    let del = at(thumb.right() - DISC_EDGE - DISC_DEL / 2.0, thumb.top() + DISC_EDGE + DISC_DEL / 2.0, DISC_DEL);
+    if button(ui, del, id.with("x"), Glyph::X, "Remove", true, true, true) {
+        *action = Some(Action::Remove(index));
+    }
+    let set: [(&str, Glyph, &str); 3] = [
+        ("rotl", Glyph::RotL, "Rotate counter-clockwise"),
+        ("rotr", Glyph::RotR, "Rotate clockwise"),
+        ("copy", Glyph::Copy, "Duplicate page"),
     ];
-    let total = set.len() as f32 * size + (set.len() - 1) as f32 * gap;
-    let mut x = (left + right) / 2.0 - total / 2.0;
-    for (name, icon, tip, danger) in set {
-        if icon_button(ui, at(x), id.with(name), icon, tip, true, danger) {
+    let total = set.len() as f32 * ROW_BTN + (set.len() - 1) as f32 * ROW_GAP;
+    let mut x = name_box.center().x - total / 2.0;
+    for (name, icon, tip) in set {
+        let rect = Rect::from_min_size(pos2(x, name_box.center().y - ROW_BTN / 2.0), vec2(ROW_BTN, ROW_BTN));
+        if button(ui, rect, id.with(name), icon, tip, true, false, false) {
             *action = Some(match name {
                 "rotl" => Action::Rotate(index, 3),
                 "rotr" => Action::Rotate(index, 1),
-                "copy" => Action::Duplicate(index),
-                "eye" => Action::Preview(index),
-                _ => Action::Remove(index),
+                _ => Action::Duplicate(index),
             });
         }
-        x += size + gap;
+        x += ROW_BTN + ROW_GAP;
     }
 }
 
-/// Html `.ib`: icon button, blue tint and white icon on hover, red tint and red icon for the remove button.
+/// One card button. `round` = dark disc with a light edge (over the page, html `.mvs .ib`); else a square with a
+/// soft fill (under the page). Hover: blue tint and white icon, red tint and red icon for the remove button.
 /// The icon fills the button less the same share of margin at any size (4.5 of 24).
-fn icon_button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool, round: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(rect, id, sense);
     let hover = enabled && response.hovered();
     let painter = ui.painter();
-    let (fill, mut colour) = match (hover, danger) {
-        (true, true) => (Some(theme::mix(theme::ERR, theme::SURF2, 0.22)), theme::ERR),
-        (true, false) => (Some(theme::mix(theme::ACCENT, theme::SURF2, 0.38)), Color32::WHITE),
-        _ => (None, theme::TEXT),
+    let (mut fill, mut line, mut colour) = if round {
+        (Color32::from_rgba_unmultiplied(14, 17, 22, 230), theme::LINE2, theme::TEXT)
+    } else {
+        (theme::SURF2, theme::LINE, theme::TEXT)
     };
+    if hover {
+        if danger {
+            (fill, line, colour) = (theme::mix(theme::ERR, theme::SURF2, 0.22), theme::ERR, theme::ERR);
+        } else {
+            (fill, line, colour) = (theme::mix(theme::ACCENT, theme::SURF2, 0.38), theme::ACCENT_TEXT, Color32::WHITE);
+        }
+    }
     if !enabled {
-        colour = theme::fade(colour, 0.35);
+        (fill, line, colour) = (theme::fade(fill, 0.6), theme::fade(line, 0.5), theme::fade(colour, 0.35));
     }
-    if let Some(fill) = fill {
-        painter.rect_filled(rect, 7.0, fill);
-    }
+    let radius = if round { rect.width() / 2.0 } else { 8.0 };
+    painter.rect(rect, radius, fill, Stroke::new(1.0, line), StrokeKind::Inside);
     glyph::draw(painter, rect.shrink(rect.width() * 4.5 / 24.0), icon, colour);
     let clicked = response.clicked() && enabled;
     let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
