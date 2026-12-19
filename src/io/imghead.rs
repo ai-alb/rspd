@@ -9,6 +9,7 @@ pub enum ImgKind {
     Webp,
     Gif,
     Bmp,
+    Avif,
 }
 
 impl ImgKind {
@@ -20,6 +21,7 @@ impl ImgKind {
             Self::Webp => "WebP",
             Self::Gif => "GIF",
             Self::Bmp => "BMP",
+            Self::Avif => "AVIF",
         }
     }
 }
@@ -38,8 +40,6 @@ pub struct ImgInfo {
 pub enum Probe {
     /// A picture type we know, with its size.
     Image(ImgInfo),
-    /// AVIF: known, not supported yet (parked until after parity).
-    Avif,
     /// Looks like a PDF (starts with `%PDF` within the first 1024 bytes).
     Pdf,
     /// Not a file type this app opens.
@@ -49,10 +49,9 @@ pub enum Probe {
 }
 
 pub fn probe(d: &[u8]) -> Probe {
-    if d.len() >= 12 && &d[4..8] == b"ftyp" && (&d[8..12] == b"avif" || &d[8..12] == b"avis") {
-        return Probe::Avif;
-    }
-    let parsed = if d.starts_with(&[0xFF, 0xD8]) {
+    let parsed = if super::avif::sniff(d) {
+        super::avif::size(d).map(|(w, h)| ImgInfo { kind: ImgKind::Avif, w, h, orient: 1 })
+    } else if d.starts_with(&[0xFF, 0xD8]) {
         jpeg(d)
     } else if d.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(d)

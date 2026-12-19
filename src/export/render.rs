@@ -45,6 +45,7 @@ fn kind_ext(kind: ImgKind) -> &'static str {
         ImgKind::Webp => "webp",
         ImgKind::Gif => "gif",
         ImgKind::Bmp => "bmp",
+        ImgKind::Avif => "avif",
     }
 }
 

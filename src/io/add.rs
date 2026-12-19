@@ -117,7 +117,7 @@ impl Adder {
                 Origin::Dropped(paths) => expand(paths),
                 // a closed dialog gives nothing
                 Origin::Dialog => rfd::FileDialog::new()
-                    .add_filter("PDF and images", &["pdf", "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "bmp"])
+                    .add_filter("PDF and images", &["pdf", "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "bmp", "avif"])
                     .set_title("Add PDFs and images")
                     .pick_files()
                     .unwrap_or_default(),
@@ -212,7 +212,7 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 /// The file types the dialog offers. Folders skip every other file (desktop.ini, notes) without a line each.
 fn known_type(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(e.to_ascii_lowercase().as_str(), "pdf" | "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "webp" | "gif" | "bmp")
+        matches!(e.to_ascii_lowercase().as_str(), "pdf" | "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "webp" | "gif" | "bmp" | "avif")
     })
 }
 

@@ -318,7 +318,13 @@ fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32, crop: Option<Crop>) -> 
         return finish_thumb(img, info, bucket, crop);
     }
     // full decode + shrink copy: about 5 bytes a pixel; a crop turns the full picture first: about 4 more
-    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * if crop.is_some() { 9 } else { 5 });
+    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * match (crop.is_some(), info.kind == ImgKind::Avif) {
+        (false, false) => 5,
+        (true, false) => 9,
+        // rav1d keeps its YUV frames beside the RGB copy
+        (false, true) => 9,
+        (true, true) => 13,
+    });
     let img = crate::io::decode::load(data).ok()?;
     finish_thumb(img, info, bucket, crop)
 }

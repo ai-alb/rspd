@@ -23,6 +23,10 @@ libwebp-sys = { version = "=0.14.5", default-features = false, features = ["std"
 # JPEG decode at 1/2, 1/4, 1/8 scale for thumbnails (R13); pure Rust, thiserror is in the tree already
 libjpeg-turbo-rs = { version = "=0.10.2", default-features = false, features = ["std", "simd"] }
 
+# AVIF input (P1): rav1d decoder in pure Rust (x86 asm part needs NASM at build time, CI step); `avif-parse` reads the size
+avif-decode = { version = "=3.0.0", default-features = false }
+avif-parse = { version = "=2.1.0", default-features = false }
+
 # PDF writer (export) and zlib for picture data; both small, no default features
 pdf-writer = { version = "=0.16.0", default-features = false }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

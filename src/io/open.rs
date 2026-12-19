@@ -42,9 +42,8 @@ fn read_bytes(data: Vec<u8>, name: String, path: PathBuf, time: Option<SystemTim
         Probe::Image(info) => SourceKind::Image { data, info },
         Probe::Pdf => open_pdf(data, &name, ask)?,
         _ if is_pdf_name => open_pdf(data, &name, ask)?,
-        Probe::Avif => return Err("AVIF is not supported yet.".into()),
         Probe::Damaged => return Err("the image could not be decoded.".into()),
-        Probe::Unknown => return Err("unsupported file type (use PDF, JPG, PNG, WebP, GIF or BMP).".into()),
+        Probe::Unknown => return Err("unsupported file type (use PDF, JPG, PNG, WebP, GIF, BMP or AVIF).".into()),
     };
     Ok(Source { id, name, path, bytes, time, kind })
 }

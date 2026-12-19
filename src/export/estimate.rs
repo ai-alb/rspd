@@ -47,7 +47,7 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn 
                 ImgKind::Png | ImgKind::Jpeg => bytes,
                 ImgKind::Gif => bytes * 1.5,
                 ImgKind::Bmp => bytes * 0.4,
-                ImgKind::Webp => pixels * PHOTO_BPP,
+                ImgKind::Webp | ImgKind::Avif => pixels * PHOTO_BPP,
             }
         };
         // one page dictionary and content stream per picture page

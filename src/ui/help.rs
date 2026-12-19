@@ -158,7 +158,7 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
                 steps(ui);
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    for kind in ["PDF", "JPG", "PNG", "WebP", "GIF", "BMP"] {
+                    for kind in ["PDF", "JPG", "PNG", "WebP", "GIF", "BMP", "AVIF"] {
                         chip(ui, kind);
                     }
                 });

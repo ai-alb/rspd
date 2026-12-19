@@ -99,6 +99,10 @@ fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], quality: u8)
 
 /// The picture decoded and turned upright (its EXIF orientation applied).
 fn upright(data: &[u8]) -> Result<DynamicImage, String> {
+    // AVIF: own decoder, no EXIF turn
+    if crate::io::avif::sniff(data) {
+        return crate::io::avif::decode(data);
+    }
     let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);

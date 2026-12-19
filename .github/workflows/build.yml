@@ -20,12 +20,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: v1
+      - name: Toolchain and NASM (AVIF decoder)
+        shell: bash
+        run: |
+          # avif-decode needs rustc 1.98; rav1d builds its x86 asm with NASM
+          rustup update stable --no-self-update
+          if ! command -v nasm >/dev/null 2>&1; then
+            choco install nasm -y --no-progress
+            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          fi
       - name: Build
         shell: bash
         env:
           CARGO_TERM_COLOR: never
         run: |
-          cargo build --release --locked --target x86_64-pc-windows-msvc 2>&1 | tee build.log
+          rustc -V | tee build.log
+          cargo build --release --locked --target x86_64-pc-windows-msvc 2>&1 | tee -a build.log
           rc=${PIPESTATUS[0]}
           echo "Crates compiled: $(grep -c '^ *Compiling' build.log)" >> "$GITHUB_STEP_SUMMARY"
           exit $rc

@@ -18,5 +18,8 @@ pub fn reader(data: &[u8]) -> std::io::Result<ImageReader<Cursor<&[u8]>>> {
 
 /// The whole picture, decoded.
 pub fn load(data: &[u8]) -> ImageResult<DynamicImage> {
+    if super::avif::sniff(data) {
+        return super::avif::decode(data).map_err(|e| ImageError::IoError(std::io::Error::other(e)));
+    }
     reader(data).map_err(ImageError::IoError)?.decode()
 }
