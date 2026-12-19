@@ -169,8 +169,11 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
             }
         }
     }
-    for copier in copiers.values_mut() {
-        copier.finish(&mut out, &mut alloc)?;
+    // in order of first use: the same list gives the same file every time (R53)
+    for sid in &order {
+        if let Some(copier) = copiers.get_mut(sid) {
+            copier.finish(&mut out, &mut alloc)?;
+        }
     }
     // R10: a stream that did not decrypt would leave blank or broken pages with no word: nothing is saved instead
     if copiers.values().any(|c| c.unreadable() > 0) {

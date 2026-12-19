@@ -113,6 +113,7 @@ impl App {
 
     /// Opens the Save window in a thread (S8: starts in the folder of the first file).
     fn ask_for_file(&mut self, ctx: &egui::Context, plan: Plan, default_name: &str) {
+        self.stop_estimate();
         let dir = plan.groups.iter().flat_map(|g| g.list.iter()).find_map(|(page, _)| page.source()).and_then(|s| s.path.parent().map(PathBuf::from));
         let zip = plan.zip;
         let default_name = default_name.to_owned();

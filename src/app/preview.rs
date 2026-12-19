@@ -121,7 +121,15 @@ impl App {
             let result = match dialog.save_file() {
                 None => Ok(None),
                 Some(path) => render::make(&page, own, &settings).and_then(|made| {
-                    std::fs::write(&path, &made.bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+                    // R47: a temporary file next to it, then the name: a failed write keeps the earlier file
+                    let mut tmp = path.clone().into_os_string();
+                    tmp.push(".rspdf-tmp");
+                    let tmp = PathBuf::from(tmp);
+                    let put = std::fs::write(&tmp, &made.bytes).and_then(|()| std::fs::rename(&tmp, &path));
+                    if let Err(e) = put {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(format!("Could not write {}: {e}", path.display()));
+                    }
                     Ok(Some(made.bytes.len()))
                 }),
             };

@@ -114,7 +114,11 @@ impl Thumbs {
                     let tex = self.ctx.load_texture("thumb", image, TextureOptions::LINEAR);
                     Entry::Ready { tex, bucket: done.bucket, px: [w, h], used: self.frame }
                 }
-                _ => Entry::Failed { bucket: done.bucket },
+                // a failed larger render keeps the good smaller picture (R50); its bucket is raised, so no retry loop
+                _ => match self.entries.remove(&done.id) {
+                    Some(Entry::Ready { tex, px, used, .. }) => Entry::Ready { tex, bucket: done.bucket, px, used },
+                    _ => Entry::Failed { bucket: done.bucket },
+                },
             };
             self.entries.insert(done.id, entry);
         }

@@ -60,6 +60,16 @@ fn signature(items: &[Item], jpeg: bool, quality: u8) -> u64 {
 }
 
 impl App {
+    /// An export or a split starts: a run in flight stops and starts again after it (R49).
+    pub(super) fn stop_estimate(&mut self) {
+        let e = &mut self.est;
+        if let Some(cancel) = e.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+            e.started = false;
+            e.changed = Instant::now();
+        }
+    }
+
     /// Once a frame: takes a finished run, notices a change, starts a run when the list has been still for 0.3 s.
     pub(super) fn update_estimate(&mut self, ctx: &egui::Context) {
         let o = self.pdf_options();
@@ -94,6 +104,11 @@ impl App {
         let waited = e.changed.elapsed();
         if waited < WAIT {
             ctx.request_repaint_after(WAIT - waited);
+            return;
+        }
+        // no run beside an export or a split: both copy the pages in memory (R49)
+        if self.export.is_some() || self.split.is_some() {
+            ctx.request_repaint_after(WAIT);
             return;
         }
         e.started = true;
