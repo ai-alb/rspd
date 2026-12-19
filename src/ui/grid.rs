@@ -30,6 +30,8 @@ pub const ZOOM_MAX: f32 = 320.0;
 pub const ZOOM_DEFAULT: f32 = 160.0;
 /// Html `.ib`: icon button on a card, 24 px square.
 const IB: f32 = 24.0;
+/// Html `.mvs .ib`: earlier / later disc, 26 px.
+const MV: f32 = 26.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
 
@@ -323,9 +325,6 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     if response.drag_started_by(PointerButton::Primary) {
         *started = Some(index);
     }
-    if response.hovered() && cell.idle {
-        ui.ctx().set_cursor_icon(CursorIcon::Grab); // html `li{cursor:grab}`
-    }
     if response.clicked() {
         let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
         *action = Some(Action::Click { index, ctrl, shift });
@@ -470,30 +469,51 @@ fn buttons(ui: &mut egui::Ui, rect: Rect, id: Id, cell: &Cell, action: &mut Opti
     }
     // earlier / later: left and right edge, at 42 % of the card height
     let y = rect.top() + rect.height() * 0.42;
-    let left = Rect::from_min_size(pos2(rect.left() + 12.0, y), vec2(IB, IB));
-    let right = Rect::from_min_size(pos2(rect.right() - 12.0 - IB, y), vec2(IB, IB));
-    if icon_button(ui, left, id.with("prev"), Glyph::Prev, "Move earlier", index > 0, false) {
+    let left = Rect::from_min_size(pos2(rect.left() + 12.0, y), vec2(MV, MV));
+    let right = Rect::from_min_size(pos2(rect.right() - 12.0 - MV, y), vec2(MV, MV));
+    if icon_button_in(ui, left, id.with("prev"), Glyph::Prev, "Move earlier", index > 0, false, true) {
         *action = Some(Action::Earlier(index));
     }
-    if icon_button(ui, right, id.with("next"), Glyph::Next, "Move later", index < cell.last, false) {
+    if icon_button_in(ui, right, id.with("next"), Glyph::Next, "Move later", index < cell.last, false, true) {
         *action = Some(Action::Later(index));
     }
 }
 
 /// Html `.ib`: 24 px icon button, grey fill on hover, red icon on hover for the remove button.
+/// Html `.ib`: 24 px icon button on the bar.
 fn icon_button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool) -> bool {
+    icon_button_in(ui, rect, id, icon, tip, enabled, danger, false)
+}
+
+/// `disc` = the earlier / later buttons: 26 px dark disc with a border (html `.mvs .ib`), so they show on a white page.
+#[allow(clippy::too_many_arguments)]
+fn icon_button_in(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool, disc: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(rect, id, sense);
     let hover = enabled && response.hovered();
-    let mut colour = if hover && danger { theme::ERR } else { theme::TEXT };
+    let painter = ui.painter();
+    let back = Color32::from_rgba_unmultiplied(14, 17, 22, 230);
+    if disc {
+        painter.circle(rect.center(), rect.width() / 2.0, back, Stroke::new(1.0, theme::LINE2));
+    }
+    let (fill, mut colour) = match (hover, danger) {
+        (true, true) => (Some(theme::mix(theme::ERR, theme::SURF2, 0.22)), theme::ERR),
+        (true, false) => (Some(theme::mix(theme::ACCENT, theme::SURF2, 0.38)), Color32::WHITE),
+        _ => (None, theme::TEXT),
+    };
     if !enabled {
         colour = theme::fade(colour, 0.35);
     }
-    if hover {
-        ui.painter().rect_filled(rect, 7.0, theme::SURF3);
+    if let Some(fill) = fill {
+        if disc {
+            painter.circle_filled(rect.center(), rect.width() / 2.0 - 1.0, fill);
+        } else {
+            painter.rect_filled(rect, 7.0, fill);
+        }
     }
-    glyph::draw(ui.painter(), rect.shrink(4.5), icon, colour);
+    glyph::draw(painter, rect.shrink(if disc { 5.5 } else { 4.5 }), icon, colour);
     let clicked = response.clicked() && enabled;
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
     response.on_hover_text(tip);
     clicked
 }

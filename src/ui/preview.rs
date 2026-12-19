@@ -72,7 +72,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
 
         // html order: Save image, Prev, Next, Close
         let row: [(&str, Glyph, &str, bool, Answer); 4] = [
-            ("Save image", Glyph::Down, "Save this page as an image (Export images window format and sharpness)", !saving, Answer::Save),
+            ("Save image", Glyph::Download, "Save this page as an image (Export images window format and sharpness)", !saving, Answer::Save),
             ("Prev", Glyph::Prev, "Previous page (Left arrow)", index > 0, Answer::Step(-1)),
             ("Next", Glyph::Next, "Next page (Right arrow)", index + 1 < total, Answer::Step(1)),
             ("Close", Glyph::X, "Close the preview (Esc)", true, Answer::Close),

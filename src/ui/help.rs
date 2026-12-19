@@ -20,6 +20,8 @@ pub struct HelpState {
     note: Option<(Act, String)>,
     /// `Reset keys and settings` was clicked once.
     armed: bool,
+    /// Frames shown: a click outside closes only after the first (the click that opened the window must not).
+    age: u32,
 }
 
 impl HelpState {
@@ -126,7 +128,7 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
         .inner_margin(Margin::symmetric(18, 16))
         .shadow(shadow);
     let tall = (ctx.content_rect().height() - 120.0).max(200.0);
-    egui::Window::new("Help")
+    let shown = egui::Window::new("Help")
         .id(egui::Id::unique("help window"))
         .title_bar(false)
         .resizable(false)
@@ -138,7 +140,7 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("How it works").font(theme::semibold(16.8)).color(theme::TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if look::icon_flow(ui, Glyph::X, "Close (Esc)", true) {
+                    if close_button(ui) {
                         out.close = true;
                     }
                     badge(ui, "Private \u{b7} runs on your device");
@@ -205,7 +207,29 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
                 }
             }
         });
+    // a click outside the window closes it (not on the frame it opened, not while a key waits for its cap)
+    if let Some(window) = shown {
+        let outside = ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !window.response.rect.contains(p)));
+        if outside && st.age > 0 && st.listen.is_none() {
+            out.close = true;
+        }
+    }
+    st.age = st.age.saturating_add(1);
     out
+}
+
+/// The X of the window header: 28 px square, muted cross, lit on hover (own look, the 36 px toolbar icon was too big for the title line).
+fn close_button(ui: &mut egui::Ui) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    let response = ui.interact(rect, ui.make_persistent_id("help close"), Sense::click());
+    let hover = response.hovered();
+    if hover {
+        ui.painter().rect_filled(rect, 8.0, theme::SURF3);
+    }
+    glyph::draw(ui.painter(), rect.shrink(7.0), Glyph::X, if hover { theme::TEXT } else { theme::MUTED });
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.on_hover_text("Close (Esc)");
+    response.clicked()
 }
 
 /// The edit list: one row per action with its key cap and a Reset link when the key is not the shipped one.
