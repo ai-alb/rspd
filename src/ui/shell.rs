@@ -32,7 +32,7 @@ pub enum Dock {
 
 /// The bottom bar, shown once there is something to say or there are pages: the status line on the left, then
 /// `Split & export...` (html `#split`), `Export images...` and the `Create PDF` button (html `#go`) on the right.
-pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) -> Dock {
+pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool, size: &str) -> Dock {
     if !show {
         return Dock::Nothing;
     }
@@ -48,6 +48,11 @@ pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) ->
             }
             if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Grid), "Export images\u{2026}", "Save pages as PNG or JPEG pictures, into a folder or one ZIP", can_export) {
                 pressed = Dock::Images;
+            }
+            if !size.is_empty() {
+                ui.add_space(8.0);
+                let tip = "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size";
+                ui.label(RichText::new(size).font(theme::regular(13.0)).color(theme::MUTED)).on_hover_text(tip);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let colour = if status.bad { theme::ERR } else { theme::MUTED };

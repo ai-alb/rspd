@@ -24,6 +24,7 @@ use crate::ui::theme;
 use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
 
 mod blank;
+mod estimate;
 mod export;
 mod images;
 mod preview;
@@ -73,6 +74,8 @@ pub struct App {
     preview: Option<usize>,
     pv_thumbs: Thumbs,
     pv_save: Option<preview::PvSave>,
+    /// The size figure of the dock.
+    est: estimate::Estimate,
 }
 
 impl App {
@@ -107,6 +110,7 @@ impl App {
             preview: None,
             pv_thumbs: Thumbs::with_workers(&cc.egui_ctx, 1),
             pv_save: None,
+            est: estimate::Estimate::default(),
         }
     }
 
@@ -471,6 +475,7 @@ impl eframe::App for App {
         self.poll_export(&ctx);
         self.poll_scan();
         self.poll_pv_save();
+        self.update_estimate(&ctx);
         for event in self.adder.poll() {
             self.handle(event);
         }
@@ -504,7 +509,7 @@ impl eframe::App for App {
         };
         let pressed = toolbar::show(ui, bar);
         self.bar_action(pressed, &ctx);
-        match shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), self.can_export()) {
+        match shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), self.can_export(), &self.estimate_text()) {
             Dock::Create => self.start_export(&ctx),
             Dock::Split => self.open_split(),
             Dock::Images => self.open_images(),

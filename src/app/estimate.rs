@@ -1,0 +1,116 @@
+//! The size shown in the dock (html `updEst`, 1090-1266): the PDF for all pages and for the selected pages.
+//! A list or selection change starts a new run 0.3 s later on a thread; a newer change stops the older run.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+
+use super::App;
+use crate::export::estimate;
+use crate::model::edit;
+use crate::model::page::{Item, Page};
+use crate::ui::grid::fmt_size;
+
+const WAIT: Duration = Duration::from_millis(300);
+
+/// What a run sends: the list signature it was made for, the size of all pages, the size of the selected ones.
+type Answer = (u64, Option<u64>, Option<u64>);
+
+pub struct Estimate {
+    /// Signature of the list now, and when it last changed.
+    key: u64,
+    changed: Instant,
+    /// A run for `key` has been started (or there is nothing to run).
+    started: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    rx: Option<Receiver<Answer>>,
+    all: Option<u64>,
+    sel: Option<u64>,
+}
+
+impl Default for Estimate {
+    fn default() -> Self {
+        Self { key: 0, changed: Instant::now(), started: true, cancel: None, rx: None, all: None, sel: None }
+    }
+}
+
+/// Page order and selection decide the size; the turn does not.
+fn signature(items: &[Item]) -> u64 {
+    let mut h = DefaultHasher::new();
+    items.len().hash(&mut h);
+    for item in items {
+        item.page.id.hash(&mut h);
+        item.sel.hash(&mut h);
+    }
+    h.finish()
+}
+
+impl App {
+    /// Once a frame: takes a finished run, notices a change, starts a run when the list has been still for 0.3 s.
+    pub(super) fn update_estimate(&mut self, ctx: &egui::Context) {
+        let sig = signature(&self.items);
+        let e = &mut self.est;
+        if let Some(rx) = &e.rx {
+            while let Ok((key, all, sel)) = rx.try_recv() {
+                if key == e.key {
+                    e.all = all;
+                    e.sel = sel;
+                }
+            }
+        }
+        if sig != e.key {
+            e.key = sig;
+            e.changed = Instant::now();
+            e.started = false;
+            if let Some(cancel) = e.cancel.take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        if self.items.is_empty() {
+            e.all = None;
+            e.sel = None;
+            e.started = true;
+            return;
+        }
+        if e.started {
+            return;
+        }
+        let waited = e.changed.elapsed();
+        if waited < WAIT {
+            ctx.request_repaint_after(WAIT - waited);
+            return;
+        }
+        e.started = true;
+        let all: Vec<(Arc<Page>, u16)> = self.items.iter().map(|item| (item.page.clone(), item.rot)).collect();
+        let sel: Vec<(Arc<Page>, u16)> = self.items.iter().filter(|item| item.sel).map(|item| (item.page.clone(), item.rot)).collect();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = channel();
+        let (key, again, stop) = (e.key, ctx.clone(), cancel.clone());
+        e.cancel = Some(cancel);
+        e.rx = Some(rx);
+        std::thread::spawn(move || {
+            let stopped = || stop.load(Ordering::Relaxed);
+            let a = estimate::pdf_bytes(&all, &stopped);
+            let s = if sel.is_empty() || stopped() { None } else { estimate::pdf_bytes(&sel, &stopped) };
+            if !stopped() {
+                let _ = tx.send((key, a, s));
+                again.request_repaint();
+            }
+        });
+    }
+
+    /// The text of the dock: `Size ≈ 3.2 MB  ·  Selected ≈ 1.1 MB`; empty while there is no figure yet.
+    pub(super) fn estimate_text(&self) -> String {
+        let Some(all) = self.est.all else { return String::new() };
+        let mut text = format!("Size \u{2248} {}", fmt_size(all));
+        if let (Some(sel), true) = (self.est.sel, edit::selected(&self.items) > 0) {
+            text.push_str(&format!("  \u{b7}  Selected \u{2248} {}", fmt_size(sel)));
+        }
+        text
+    }
+}
