@@ -32,12 +32,12 @@ pub const ZOOM_DEFAULT: f32 = 160.0;
 /// Buttons in the row under the thumb (rotate left, rotate right, duplicate): square, 6 px apart.
 const ROW_BTN: f32 = 30.0;
 const ROW_GAP: f32 = 6.0;
-/// Round buttons on the thumb while the pointer is on the card (html `.mvs .ib`, 26 px): earlier and later at the
-/// left and right edge, remove at the top right corner, preview in the middle. Four px in from the thumb edge.
-const DISC_MOVE: f32 = 30.0;
-const DISC_DEL: f32 = 26.0;
-const DISC_EYE: f32 = 36.0;
-const DISC_EDGE: f32 = 6.0;
+/// Soft rounded buttons on the thumb while the pointer is on the card: earlier and later at the left and right edge,
+/// remove (bin) at the top right corner, preview in the middle. `DISC_EDGE` px in from the thumb edge.
+const DISC_MOVE: f32 = 26.0;
+const DISC_DEL: f32 = 24.0;
+const DISC_EYE: f32 = 28.0;
+const DISC_EDGE: f32 = 3.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
 
@@ -399,7 +399,7 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     // number badge, html `.num`: 22 px high pill, 14 px from the card corner
     let label = (cell.number + 1).to_string();
     let number = painter.layout_no_wrap(label, theme::semibold(11.5), theme::TEXT);
-    let pill = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2((number.size().x + 14.0).max(24.0), 22.0));
+    let pill = Rect::from_min_size(rect.min + vec2(PAD + 4.0, PAD + 4.0), vec2((number.size().x + 14.0).max(24.0), 22.0));
     let (pill_fill, pill_line, pill_text) = if item.sel {
         (theme::ACCENT, theme::ACCENT, Color32::WHITE)
     } else {
@@ -410,7 +410,7 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     if item.sel {
         // the remove button takes the corner while the pointer is on the card: the tick sits left of it
         let shift = if row { DISC_DEL + DISC_EDGE } else { 0.0 };
-        check_mark(&painter, pos2(rect.right() - 14.0 - 11.0 - shift, rect.top() + 14.0 + 11.0));
+        check_mark(&painter, pos2(rect.right() - PAD - 4.0 - 11.0 - shift, rect.top() + PAD + 4.0 + 11.0));
     }
 
     // original file type and size, bottom left of the thumb: a picture's own file, or the biggest picture of a PDF page
@@ -474,7 +474,7 @@ fn buttons(ui: &mut egui::Ui, thumb: Rect, name_box: Rect, id: Id, cell: &Cell, 
         *action = Some(Action::Preview(index));
     }
     let del = at(thumb.right() - DISC_EDGE - DISC_DEL / 2.0, thumb.top() + DISC_EDGE + DISC_DEL / 2.0, DISC_DEL);
-    if button(ui, del, id.with("x"), Glyph::X, "Remove", true, true, true) {
+    if button(ui, del, id.with("x"), Glyph::Trash, "Remove", true, true, true) {
         *action = Some(Action::Remove(index));
     }
     let set: [(&str, Glyph, &str); 3] = [
@@ -497,8 +497,8 @@ fn buttons(ui: &mut egui::Ui, thumb: Rect, name_box: Rect, id: Id, cell: &Cell, 
     }
 }
 
-/// One card button. `round` = dark disc with a light edge (over the page, html `.mvs .ib`); else a square with a
-/// soft fill (under the page). Hover: blue tint and white icon, red tint and red icon for the remove button.
+/// One card button. `round` = soft translucent rounded square (over the page, html `.mvs .ib`); else a square with a
+/// plain fill (under the page). Hover: blue tint and white icon, red tint and red icon for the remove button.
 /// The icon fills the button less the same share of margin at any size (4.5 of 24).
 #[allow(clippy::too_many_arguments)]
 fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool, round: bool) -> bool {
@@ -507,7 +507,8 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled
     let hover = enabled && response.hovered();
     let painter = ui.painter();
     let (mut fill, mut line, mut colour) = if round {
-        (Color32::from_rgba_unmultiplied(14, 17, 22, 230), theme::LINE2, theme::TEXT)
+        // over the page: quiet until the pointer is on the button
+        (Color32::from_rgba_unmultiplied(14, 17, 22, 150), Color32::from_white_alpha(28), theme::fade(theme::TEXT, 0.85))
     } else {
         (theme::SURF2, theme::LINE, theme::TEXT)
     };
@@ -521,7 +522,7 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled
     if !enabled {
         (fill, line, colour) = (theme::fade(fill, 0.6), theme::fade(line, 0.5), theme::fade(colour, 0.35));
     }
-    let radius = if round { rect.width() / 2.0 } else { 8.0 };
+    let radius = if round { 7.0 } else { 8.0 };
     painter.rect(rect, radius, fill, Stroke::new(1.0, line), StrokeKind::Inside);
     glyph::draw(painter, rect.shrink(rect.width() * 4.5 / 24.0), icon, colour);
     let clicked = response.clicked() && enabled;
