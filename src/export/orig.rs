@@ -15,6 +15,9 @@ type Mat = [f64; 6];
 const IDENTITY: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// Forms inside forms are followed this deep.
 const MAX_FORM_DEPTH: usize = 8;
+/// Work one walk may do (R21): an operator costs 1, a decoded form costs a quarter of its bytes. A PDF whose forms
+/// call each other again and again stops here instead of running for hours.
+const WALK_BUDGET: u64 = 20_000_000;
 
 /// `a` applied first, then `b` (html `mul`).
 fn mul(a: &Mat, b: &Mat) -> Mat {
@@ -71,11 +74,16 @@ fn pic_of(stream: &Stream<'_>) -> Pic {
 }
 
 /// Walks the operators and reports pictures and visible text. Forms are followed with their own matrix.
-fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen: &mut dyn FnMut(Seen)) {
+/// `false` = the work budget ran out, what was reported is incomplete.
+fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, budget: &mut u64, seen: &mut dyn FnMut(Seen)) -> bool {
     let mut m = base;
     let mut mode = 0_i64;
     let mut stack: Vec<(Mat, i64)> = Vec::new();
     while let Some(op) = ops.next() {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
         match op {
             TypedInstruction::SaveState(_) => stack.push((m, mode)),
             TypedInstruction::RestoreState(_) => {
@@ -112,6 +120,7 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen:
                     seen(Seen::Image { m, pic: pic_of(&stream) });
                 } else if is_name(d, b"Subtype", b"Form") && depth < MAX_FORM_DEPTH {
                     let Ok(data) = stream.decoded() else { continue };
+                    *budget = budget.saturating_sub(data.len() as u64 / 4);
                     let own = d.get::<hayro_syntax::object::Array<'_>>(b"Matrix").map(|a| a.iter::<f64>().collect::<Vec<_>>());
                     let fm = match own.as_deref() {
                         Some([a, b, c, dd, e, f]) => [*a, *b, *c, *dd, *e, *f],
@@ -119,18 +128,22 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen:
                     };
                     // the form's own resources, else the ones it sits in
                     let inner = d.get::<Dict<'_>>(b"Resources").map(|r| Resources::new(r).x_objects);
-                    walk(TypedIter::new(&data), inner.as_ref().unwrap_or(xobjs), mul(&fm, &m), depth + 1, seen);
+                    if !walk(TypedIter::new(&data), inner.as_ref().unwrap_or(xobjs), mul(&fm, &m), depth + 1, budget, seen) {
+                        return false;
+                    }
                 }
             }
             _ => {}
         }
     }
+    true
 }
 
 /// Pixels per point of the sharpest picture on the page, `None` when it draws none (html `nativeScale`).
 pub fn native_scale(page: &Page<'_>) -> Option<f64> {
     let mut best = 0.0_f64;
-    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut |s| {
+    // a walk cut short by the budget keeps what it saw
+    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), &mut |s| {
         if let Seen::Image { m, pic } = s {
             let d = m[0].hypot(m[1]);
             if pic.w > 0.0 && d > 0.0 {
@@ -145,7 +158,7 @@ pub fn native_scale(page: &Page<'_>) -> Option<f64> {
 /// (html `analyzePdf` info + `nativeScale`, one walk for both). `None` for a page without pictures.
 pub fn picture_facts(page: &Page<'_>) -> (Option<Pic>, Option<f64>) {
     let (mut best, mut count, mut native) = (None::<Pic>, 0_usize, 0.0_f64);
-    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut |s| {
+    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), &mut |s| {
         if let Seen::Image { m, pic } = s {
             count += 1;
             let d = m[0].hypot(m[1]);
@@ -172,6 +185,14 @@ fn colour_ok(d: &Dict<'_>) -> bool {
     is_icc && matches!(comps, Some(n) if (n - 1.0).abs() < 0.5 || (n - 3.0).abs() < 0.5)
 }
 
+/// No `/Decode` array, or one that changes nothing (`[0 1 0 1 ...]`): an inverting one would show other colours.
+fn decode_plain(d: &Dict<'_>) -> bool {
+    match d.get::<hayro_syntax::object::Array<'_>>(b"Decode") {
+        None => true,
+        Some(a) => a.iter::<f64>().enumerate().all(|(i, v)| (v - (i % 2) as f64).abs() < 1e-6),
+    }
+}
+
 /// The picture's own bytes when the page is one plain JPEG and nothing else is visible (html `rawOk` + `rawVerify`).
 /// The caller has checked that the own turn is 0. `None` = render the page instead.
 pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
@@ -195,7 +216,7 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     let img = found?;
     let d = img.dict();
     let filters = img.filters();
-    if filters.len() != 1 || filters[0] != Filter::DctDecode || !colour_ok(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
+    if filters.len() != 1 || filters[0] != Filter::DctDecode || !colour_ok(d) || !decode_plain(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
         return None;
     }
     // no vector drawing may be on the page (R4); a page with fonts (a text layer, e.g. OCR): the picture must
@@ -203,19 +224,27 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     let (pw, ph) = page.render_dimensions();
     let (pw, ph) = (f64::from(pw), f64::from(ph));
     let (mut cover, mut text, mut paint) = (false, false, false);
-    walk(page.typed_operations(), &res.x_objects, IDENTITY, 0, &mut |s| match s {
+    // R22: every picture drawn counts (inline ones too), and the one drawn must be this stream
+    let (mut images, mut drawn) = (0_usize, 0_u64);
+    let complete = walk(page.typed_operations(), &res.x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), &mut |s| match s {
         Seen::Text => text = true,
         Seen::Paint => paint = true,
-        Seen::Image { m, .. } => {
+        Seen::Image { m, pic } => {
+            images += 1;
+            drawn = pic.bytes;
             if m[0].hypot(m[1]) >= pw * 0.9 && m[2].hypot(m[3]) >= ph * 0.9 {
                 cover = true;
             }
         }
     });
-    if paint || (!res.fonts.is_empty() && (!cover || text)) {
+    // a cut walk may have missed vector drawing: render instead
+    if !complete || images != 1 || paint || (!res.fonts.is_empty() && (!cover || text)) {
         return None;
     }
     let bytes = img.raw_data().into_owned();
+    if drawn != bytes.len() as u64 {
+        return None;
+    }
     jpeg_sof(&bytes)?;
     Some(bytes)
 }
