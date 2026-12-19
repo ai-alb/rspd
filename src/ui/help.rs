@@ -1,37 +1,122 @@
 //! The help window (html `.help-pop`, CSS 73-98, markup 313-335): how it works, file types, shortcuts, two notes.
-//! Opened by the Help button, `?` or F1; closed by the same, the X or Esc. Only says what this build does.
+//! Opened by the Help button, the Help key or F1; closed by the same, the X or Esc. Only says what this build does.
+//! `Edit shortcuts` (design S3): click a key cap, press the new key. Esc steps back: listening, editing, window.
 
 use eframe::egui::{self, vec2, Align, Align2, Color32, Layout, Margin, RichText, Sense, Stroke};
 
 use super::glyph::{self, Glyph};
-use super::look;
+use super::look::{self, Role};
 use super::theme;
+use crate::keys::{self, Act, KeyMap};
 
-/// Rows of the shortcut list: the keys (`+` is drawn as plain text) and what they do.
-const KEYS: [(&[&str], &str); 18] = [
-    (&["Drag"], "on empty space: select pages"),
-    (&["Drag"], "a page: move it (all selected pages together)"),
-    (&["Shift", "+", "Click"], "select a range"),
-    (&["Ctrl", "+", "Click"], "add or remove one page"),
-    (&["Arrows"], "move between pages"),
-    (&["Space"], "select the page in focus"),
-    (&["Alt", "+", "Arrows"], "move the page in focus"),
-    (&["Delete"], "remove selected pages"),
-    (&["R"], "rotate right (Shift+R: left)"),
-    (&["D"], "duplicate selected pages"),
-    (&["Ctrl", "+", "A"], "select all"),
-    (&["Ctrl", "+", "Z"], "undo (Ctrl+Y: redo)"),
-    (&["Ctrl", "+", "V"], "paste copied files or a picture"),
-    (&["Ctrl", "+", "S"], "create the PDF"),
-    (&["Ctrl", "+", "Wheel"], "thumbnails bigger or smaller"),
-    (&["Esc"], "cancel a drag, clear the selection"),
-    (&["?"], "this help"),
-    (&["F1"], "this help"),
-];
+/// What the window remembers while it is open.
+#[derive(Default)]
+pub struct HelpState {
+    /// The shortcut list is being edited.
+    edit: bool,
+    /// The action that waits for a key.
+    listen: Option<Act>,
+    /// A refused key: the action it was for and what to tell.
+    note: Option<(Act, String)>,
+    /// `Reset keys and settings` was clicked once.
+    armed: bool,
+}
 
-/// Draws the window. True when it should close.
-pub fn show(ctx: &egui::Context) -> bool {
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+impl HelpState {
+    /// True while a key press is meant for a shortcut (the Help key must not close the window then).
+    pub fn listening(&self) -> bool {
+        self.listen.is_some()
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// What the window asks the app to do.
+pub struct Out {
+    pub close: bool,
+    /// Reset keys and settings was confirmed.
+    pub reset: bool,
+}
+
+/// Rows of the shortcut list: the key caps (`+` is drawn as plain text) and what they do.
+fn rows(km: &KeyMap) -> Vec<(Vec<String>, String)> {
+    let k = |a: Act| keys::label(km.get(a));
+    let own = |text: &str| text.to_owned();
+    let all_arrows = [Act::Left, Act::Right, Act::Up, Act::Down].iter().all(|&a| km.is_default_for(a));
+    let arrows: Vec<String> = if all_arrows { vec![own("Arrows")] } else { [Act::Left, Act::Right, Act::Up, Act::Down].iter().map(|&a| k(a)).collect() };
+    let alt_arrows: Vec<String> = if all_arrows { vec![own("Alt"), own("+"), own("Arrows")] } else { vec![own("Alt"), own("+"), k(Act::Left), k(Act::Right)] };
+    let ctrl = |a: Act| vec![own("Ctrl"), own("+"), k(a)];
+    vec![
+        (vec![own("Drag")], own("on empty space: select pages")),
+        (vec![own("Drag")], own("a page: move it (all selected pages together)")),
+        (vec![own("Shift"), own("+"), own("Click")], own("select a range")),
+        (vec![own("Ctrl"), own("+"), own("Click")], own("add or remove one page")),
+        (arrows, own("move between pages")),
+        (vec![k(Act::Select)], own("select the page in focus")),
+        (alt_arrows, own("move the page in focus")),
+        (vec![k(Act::Delete)], own("remove selected pages")),
+        (vec![k(Act::Rotate)], format!("rotate right (Shift+{}: left)", k(Act::Rotate))),
+        (vec![k(Act::Duplicate)], own("duplicate selected pages")),
+        (ctrl(Act::All), own("select all")),
+        (ctrl(Act::Undo), format!("undo (Ctrl+{}: redo)", k(Act::Redo))),
+        (vec![own("Ctrl"), own("+"), own("V")], own("paste copied files or a picture")),
+        (ctrl(Act::Export), own("create the PDF")),
+        (vec![own("Ctrl"), own("+"), own("Wheel")], own("thumbnails bigger or smaller")),
+        (vec![own("Esc")], own("cancel a drag, clear the selection")),
+        (vec![k(Act::Help)], own("this help")),
+        (vec![own("F1")], own("this help")),
+    ]
+}
+
+/// A key was pressed for `act`: take it, or say why not.
+fn capture(st: &mut HelpState, km: &mut KeyMap, act: Act, key: egui::Key) {
+    if act.with_ctrl() && key == egui::Key::V {
+        st.note = Some((act, "Ctrl+V is paste. Press another key.".to_owned()));
+    } else if !keys::allowed(act, key) {
+        st.note = Some((act, format!("{} cannot be a shortcut. Press another key.", keys::label(key))));
+    } else {
+        match km.set(act, key) {
+            Ok(()) => {
+                st.listen = None;
+                st.note = None;
+            }
+            Err(other) => st.note = Some((act, format!("{} is already used by: {}", keys::label(key), other.title()))),
+        }
+    }
+}
+
+/// Draws the window. `out.close` when it should close, `out.reset` when everything should go back to the defaults.
+pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
+    let mut out = Out { close: false, reset: false };
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if st.armed {
+            st.armed = false;
+        } else if st.listen.is_some() {
+            st.listen = None;
+            st.note = None;
+        } else if st.edit {
+            st.edit = false;
+            st.note = None;
+        } else {
+            out.close = true;
+        }
+    }
+    // a focused key cap would click again on Space, so the cap is not read in the frame that took a key
+    let mut fresh = false;
+    if let Some(act) = st.listen {
+        let key = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, repeat: false, .. } if *key != egui::Key::Escape => Some(*key),
+                _ => None,
+            })
+        });
+        if let Some(key) = key {
+            capture(st, km, act, key);
+            fresh = true;
+        }
+    }
     let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
     let frame = egui::Frame::new()
         .fill(theme::SURF2)
@@ -53,7 +138,7 @@ pub fn show(ctx: &egui::Context) -> bool {
                 ui.label(RichText::new("How it works").font(theme::semibold(16.8)).color(theme::TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if look::icon_flow(ui, Glyph::X, "Close (Esc)", true) {
-                        close = true;
+                        out.close = true;
                     }
                     badge(ui, "Private \u{b7} runs on your device");
                 });
@@ -67,29 +152,118 @@ pub fn show(ctx: &egui::Context) -> bool {
                         chip(ui, kind);
                     }
                 });
-                section(ui, "Shortcuts");
-                egui::Grid::new("help keys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                    for (keys, what) in KEYS {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for key in keys {
-                                if *key == "+" {
-                                    ui.label(RichText::new("+").font(theme::regular(13.0)).color(theme::MUTED));
-                                } else {
-                                    kbd(ui, key);
-                                }
-                            }
-                        });
-                        ui.label(RichText::new(what).font(theme::regular(13.0)).color(theme::MUTED));
-                        ui.end_row();
-                    }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("SHORTCUTS").font(theme::semibold(11.2)).color(theme::MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (text, tip) = if st.edit { ("Done", "Back to the list (Esc)") } else { ("Edit shortcuts", "Choose other keys") };
+                        if look::flow(ui, Role::Secondary, None, text, tip, true) {
+                            st.edit = !st.edit;
+                            st.listen = None;
+                            st.note = None;
+                        }
+                    });
                 });
+                ui.add_space(6.0);
+                if st.edit {
+                    edit_rows(ui, st, km, fresh);
+                } else {
+                    egui::Grid::new("help keys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                        for (caps, what) in rows(km) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for cap in &caps {
+                                    if cap == "+" {
+                                        ui.label(RichText::new("+").font(theme::regular(13.0)).color(theme::MUTED));
+                                    } else {
+                                        kbd(ui, cap);
+                                    }
+                                }
+                            });
+                            ui.label(RichText::new(what).font(theme::regular(13.0)).color(theme::MUTED));
+                            ui.end_row();
+                        }
+                    });
+                }
                 ui.add_space(4.0);
                 callout(ui, theme::ACCENT_TEXT, "New files land after the selected page, or at the end if nothing is selected.");
                 callout(ui, Color32::from_rgb(0xf5, 0xb9, 0x4a), "Password-protected PDF? You are asked for the password when you add it.");
             });
+            ui.add_space(10.0);
+            let (text, tip) = if st.armed {
+                ("Click again to reset", "Keys, thumbnail size and every remembered option go back to the defaults (Esc: no)")
+            } else {
+                ("Reset keys and settings", "Keys, thumbnail size and every remembered option; asks once more")
+            };
+            if look::flow(ui, Role::Danger, None, text, tip, true) {
+                if st.armed {
+                    out.reset = true;
+                    st.clear();
+                } else {
+                    st.armed = true;
+                }
+            }
         });
-    close
+    out
+}
+
+/// The edit list: one row per action with its key cap and a Reset link when the key is not the shipped one.
+fn edit_rows(ui: &mut egui::Ui, st: &mut HelpState, km: &mut KeyMap, fresh: bool) {
+    egui::Grid::new("help edit").num_columns(3).spacing([14.0, 8.0]).show(ui, |ui| {
+        for act in keys::ALL {
+            ui.label(RichText::new(act.title()).font(theme::regular(13.0)).color(theme::MUTED));
+            let listening = st.listen == Some(act);
+            let bad = matches!(&st.note, Some((a, _)) if *a == act);
+            let text = if listening { "Press a key".to_owned() } else { keys::label(km.get(act)) };
+            let (line, ink) = if bad {
+                (theme::ERR, theme::ERR)
+            } else if listening {
+                (theme::ACCENT_TEXT, theme::ACCENT_TEXT)
+            } else {
+                (theme::LINE2, theme::TEXT)
+            };
+            let cap = egui::Button::new(RichText::new(text).font(theme::semibold(12.0)).color(ink))
+                .fill(theme::SURF3)
+                .stroke(Stroke::new(1.0, line))
+                .corner_radius(6)
+                .min_size(vec2(96.0, 24.0));
+            if ui.add(cap).on_hover_text("Click, then press the new key").clicked() && !fresh {
+                st.listen = Some(act);
+                st.note = None;
+            }
+            if km.is_default_for(act) {
+                ui.label("");
+            } else {
+                let link = egui::Button::new(RichText::new("Reset").font(theme::regular(12.5)).color(theme::ACCENT_TEXT)).frame(false);
+                if ui.add(link).on_hover_text(format!("Back to {}", keys::label(act.default_key()))).clicked() && !fresh {
+                    match km.reset(act) {
+                        Ok(()) => {
+                            st.note = None;
+                            if st.listen == Some(act) {
+                                st.listen = None;
+                            }
+                        }
+                        Err(other) => st.note = Some((act, format!("{} is already used by: {}", keys::label(act.default_key()), other.title()))),
+                    }
+                }
+            }
+            ui.end_row();
+        }
+    });
+    if let Some((_, text)) = &st.note {
+        ui.add_space(6.0);
+        ui.label(RichText::new(text.as_str()).font(theme::regular(13.0)).color(theme::ERR));
+    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if look::flow(ui, Role::Danger, None, "Reset all keys", "Every shortcut back to the shipped key", !km.is_default()) {
+            km.reset_all();
+            st.listen = None;
+            st.note = None;
+        }
+    });
+    ui.add_space(6.0);
+    ui.label(RichText::new("Fixed: Esc, Enter, Backspace (remove), F1 (help), Ctrl+V (paste), Ctrl+Shift+Z (redo), Ctrl+Wheel, mouse.").font(theme::regular(12.5)).color(theme::MUTED));
 }
 
 /// The three steps side by side (html `.steps`).
@@ -117,13 +291,6 @@ fn steps(ui: &mut egui::Ui) {
                 });
         }
     });
-}
-
-/// Small caps heading (html `.hp-sec`).
-fn section(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(14.0);
-    ui.label(RichText::new(text.to_uppercase()).font(theme::semibold(11.2)).color(theme::MUTED));
-    ui.add_space(6.0);
 }
 
 /// The green pill (html `.badge`).

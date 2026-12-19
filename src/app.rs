@@ -8,6 +8,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 use crate::io::add::{Adder, Event};
+use crate::keys::{self, Act, KeyMap};
 use crate::model::edit;
 use crate::model::history::History;
 use crate::model::page::{pages_of, Item};
@@ -59,6 +60,10 @@ pub struct App {
     password: Option<(PasswordAsk, Sender<Option<String>>)>,
     /// The help window is open.
     help: bool,
+    help_ui: help::HelpState,
+    /// Shortcut keys, and what `keys.txt` holds now.
+    keys: KeyMap,
+    keys_saved: KeyMap,
     /// Card drag and marquee in progress.
     mouse: Mouse,
     /// Create PDF in progress (Save window or worker); the window is locked meanwhile.
@@ -90,6 +95,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
         let prefs = settings::load();
+        let keys = keys::load();
         Self {
             items: Vec::new(),
             next_page_id: 1,
@@ -107,6 +113,9 @@ impl App {
             status: Status::default(),
             password: None,
             help: false,
+            help_ui: help::HelpState::default(),
+            keys_saved: keys.clone(),
+            keys,
             mouse: Mouse::default(),
             export: None,
             split: None,
@@ -127,6 +136,12 @@ impl App {
     /// Writes `settings.txt` when an option changed. A slider drag changes the zoom every frame: wait for the button.
     fn sync_prefs(&mut self, ctx: &egui::Context) {
         self.prefs.zoom = self.zoom;
+        if self.keys != self.keys_saved {
+            self.keys_saved = self.keys.clone();
+            if let Err(e) = keys::save(&self.keys) {
+                self.say(format!("Could not save the keys: {e}"), true);
+            }
+        }
         if self.prefs == self.saved || ctx.input(|i| i.pointer.any_down()) {
             return;
         }
@@ -168,6 +183,14 @@ impl App {
         } else if self.can_add("paste") {
             self.adder.paste(ctx);
         }
+    }
+
+    /// `Reset keys and settings` of the Help window: keys, thumbnail size and every remembered option (written by `sync_prefs`).
+    fn reset_all(&mut self) {
+        self.prefs = Prefs::default();
+        self.zoom = self.prefs.zoom;
+        self.keys.reset_all();
+        self.say("Keys and settings are back to the defaults.", false);
     }
 
     fn say(&mut self, text: impl Into<String>, bad: bool) {
@@ -248,24 +271,25 @@ impl App {
             let cmd = m.command;
             let plain = !cmd && !m.alt;
             let p = |key| i.key_pressed(key);
+            let h = |act: Act| keys::hit(i, self.keys.get(act));
             Pressed {
-                undo: cmd && !m.shift && p(Key::Z),
-                redo: cmd && ((m.shift && p(Key::Z)) || p(Key::Y)),
-                all: cmd && p(Key::A),
-                export: cmd && !m.shift && p(Key::S),
+                undo: cmd && !m.shift && h(Act::Undo),
+                redo: cmd && ((m.shift && p(Key::Z)) || h(Act::Redo)),
+                all: cmd && h(Act::All),
+                export: cmd && !m.shift && h(Act::Export),
                 esc: p(Key::Escape),
-                delete: p(Key::Delete) || p(Key::Backspace),
-                rotate: (plain && p(Key::R)).then_some(m.shift),
-                duplicate: plain && p(Key::D),
-                select: p(Key::Space) || p(Key::Enter),
+                delete: h(Act::Delete) || p(Key::Backspace),
+                rotate: (plain && h(Act::Rotate)).then_some(m.shift),
+                duplicate: plain && h(Act::Duplicate),
+                select: h(Act::Select) || p(Key::Enter),
                 alt: m.alt,
-                step: if p(Key::ArrowLeft) {
+                step: if h(Act::Left) {
                     -1
-                } else if p(Key::ArrowRight) {
+                } else if h(Act::Right) {
                     1
-                } else if p(Key::ArrowUp) {
+                } else if h(Act::Up) {
                     -(self.cols as i64)
-                } else if p(Key::ArrowDown) {
+                } else if h(Act::Down) {
                     self.cols as i64
                 } else {
                     0
@@ -533,7 +557,7 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && self.split.is_none() && self.images.is_none() && !self.pdfopts && self.scan.is_none() && self.preview.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
+        if !ctx.egui_wants_keyboard_input() && !self.help_ui.listening() && self.password.is_none() && self.split.is_none() && self.images.is_none() && !self.pdfopts && self.scan.is_none() && self.preview.is_none() && ui.input(|i| keys::hit(i, self.keys.get(Act::Help)) || i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         let bar = Bar {
@@ -592,8 +616,16 @@ impl eframe::App for App {
                 self.password = None;
             }
         }
-        if self.help && help::show(&ctx) {
-            self.help = false;
+        if self.help {
+            let out = help::show(&ctx, &mut self.help_ui, &mut self.keys);
+            if out.reset {
+                self.reset_all();
+            }
+            if out.close {
+                self.help = false;
+            }
+        } else {
+            self.help_ui.clear();
         }
         self.show_split(&ctx);
         self.show_images(&ctx);

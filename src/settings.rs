@@ -209,7 +209,7 @@ pub fn from_text(text: &str) -> Prefs {
     p
 }
 
-fn dir() -> Option<PathBuf> {
+pub(crate) fn dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("rspdf"))
 }
 

@@ -4,6 +4,7 @@ mod app;
 mod blank;
 mod export;
 mod io;
+mod keys;
 mod model;
 mod settings;
 mod thumbs;
