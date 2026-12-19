@@ -136,6 +136,40 @@ impl App {
         }
     }
 
+    /// Whether files may be added now. If not, the status line says why (`again` = the word that ends the line).
+    fn can_add(&mut self, again: &str) -> bool {
+        if self.preview.is_some() {
+            self.say(format!("Close the preview, then {again} again."), true);
+        } else if self.export.is_some() || self.split.is_some() || self.images.is_some() || self.pdfopts || self.scan.is_some() {
+            self.say(format!("Wait until the PDF is saved, then {again} again."), true);
+        } else if self.adder.busy() {
+            self.say(format!("Wait until the files being added are done, then {again} again."), true);
+        } else {
+            return true;
+        }
+        false
+    }
+
+    /// Ctrl+V (also Shift+Insert, as egui-winit does): in a text box it pastes text; else it adds the copied files or picture (html `paste`).
+    fn paste(&mut self, ui: &egui::Ui, ctx: &egui::Context) {
+        let pressed = ui.input(|i| {
+            let m = i.modifiers;
+            (m.command && !m.shift && !m.alt && i.key_pressed(egui::Key::V)) || (m.shift && !m.command && !m.alt && i.key_pressed(egui::Key::Insert))
+        });
+        if !pressed {
+            return;
+        }
+        if ctx.egui_wants_keyboard_input() {
+            // shortcuts are off (main.rs), so the text box gets its text from here
+            let text = arboard::Clipboard::new().and_then(|mut b| b.get_text()).unwrap_or_default().replace("\r\n", "\n");
+            if !text.is_empty() {
+                ctx.input_mut(|i| i.events.push(egui::Event::Paste(text)));
+            }
+        } else if self.can_add("paste") {
+            self.adder.paste(ctx);
+        }
+    }
+
     fn say(&mut self, text: impl Into<String>, bad: bool) {
         self.status = Status { text: text.into(), bad };
     }
@@ -144,6 +178,7 @@ impl App {
         match event {
             Event::Working(text) => self.say(text, false),
             Event::Source(source) => self.incoming.push(source),
+            Event::Stopped(text) => self.say(text, true),
             Event::Password { name, wrong, reply } => {
                 self.password = Some((PasswordAsk { name, wrong, text: String::new() }, reply));
             }
@@ -491,17 +526,10 @@ impl eframe::App for App {
             self.handle(event);
         }
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if !dropped.is_empty() {
-            if self.preview.is_some() {
-                self.say("Close the preview, then drop again.", true);
-            } else if self.export.is_some() || self.split.is_some() || self.images.is_some() || self.pdfopts || self.scan.is_some() {
-                self.say("Wait until the PDF is saved, then drop again.", true);
-            } else if self.adder.busy() {
-                self.say("Wait until the files being added are done, then drop again.", true);
-            } else {
-                self.adder.add_dropped(&ctx, dropped);
-            }
+        if !dropped.is_empty() && self.can_add("drop") {
+            self.adder.add_dropped(&ctx, dropped);
         }
+        self.paste(ui, &ctx);
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);

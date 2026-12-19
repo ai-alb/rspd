@@ -5,14 +5,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
+use std::time::SystemTime;
 
 use eframe::egui;
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder};
 
 use super::open;
 use crate::model::natsort;
 use crate::model::source::Source;
 
 static SOURCE_ID: AtomicU64 = AtomicU64::new(1);
+/// Counts pasted pictures: `Pasted image 1.png`, `Pasted image 2.png` (html `pasteN`).
+static PASTE_N: AtomicU64 = AtomicU64::new(1);
 
 pub enum Event {
     /// What the worker is doing now.
@@ -21,6 +26,8 @@ pub enum Event {
     Source(Arc<Source>),
     /// The worker needs a password. The answer goes into `reply`; `None` = cancelled.
     Password { name: String, wrong: bool, reply: Sender<Option<String>> },
+    /// The worker stopped with only a message for the person (nothing was added).
+    Stopped(String),
     /// The worker is done. `problems` are lines for the person: `"name": reason`.
     Done { problems: Vec<String> },
 }
@@ -29,6 +36,7 @@ enum Origin {
     Dialog,
     Folder,
     Dropped(Vec<PathBuf>),
+    Clipboard,
 }
 
 pub struct Adder {
@@ -59,6 +67,11 @@ impl Adder {
         self.spawn(ctx, Origin::Dropped(paths));
     }
 
+    /// Reads the clipboard (on the worker): copied files first (folders give the files inside), else a picture.
+    pub fn paste(&mut self, ctx: &egui::Context) {
+        self.spawn(ctx, Origin::Clipboard);
+    }
+
     /// Events since the last call, oldest first.
     pub fn poll(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
@@ -70,7 +83,7 @@ impl Adder {
         loop {
             match rx.try_recv() {
                 Ok(event) => {
-                    done |= matches!(event, Event::Done { .. });
+                    done |= matches!(event, Event::Done { .. } | Event::Stopped(_));
                     finished |= done;
                     events.push(event);
                 }
@@ -100,6 +113,7 @@ impl Adder {
         let ctx = ctx.clone();
         thread::spawn(move || {
             let paths = match from {
+                Origin::Clipboard => return run_clipboard(&tx, &ctx),
                 Origin::Dropped(paths) => expand(paths),
                 // a closed dialog gives nothing
                 Origin::Dialog => rfd::FileDialog::new()
@@ -115,6 +129,50 @@ impl Adder {
             run(&tx, &ctx, paths);
         });
     }
+}
+
+/// Ctrl+V. Copied files go through the normal path (same reasons for skipped files as a drop); a copied picture
+/// (screenshot, Snipping Tool) becomes a PNG source with no path. Text and an empty clipboard give one line.
+fn run_clipboard(tx: &Sender<Event>, ctx: &egui::Context) {
+    let send = |event: Event| {
+        let _ = tx.send(event);
+        ctx.request_repaint();
+    };
+    let nothing = || send(Event::Stopped("Nothing to paste: copy files or a picture first.".into()));
+    let Ok(mut board) = arboard::Clipboard::new() else {
+        send(Event::Stopped("The clipboard could not be opened.".into()));
+        return;
+    };
+    if let Ok(files) = board.get().file_list() {
+        if !files.is_empty() {
+            run(tx, ctx, expand(files));
+            return;
+        }
+    }
+    let Ok(image) = board.get().image() else {
+        nothing();
+        return;
+    };
+    drop(board);
+    let name = format!("Pasted image {}.png", PASTE_N.fetch_add(1, Ordering::Relaxed));
+    send(Event::Working(format!("Reading {name}...")));
+    let mut png = Vec::new();
+    let (w, h) = (image.width as u32, image.height as u32);
+    let encoded = PngEncoder::new(&mut png).write_image(&image.bytes, w, h, ExtendedColorType::Rgba8);
+    let id = SOURCE_ID.fetch_add(1, Ordering::Relaxed);
+    let mut no_password = |_: &str, _: bool| None;
+    let result = match encoded {
+        Ok(()) => open::from_bytes(png, name.clone(), PathBuf::new(), Some(SystemTime::now()), id, &mut no_password),
+        Err(_) => Err("the picture could not be read from the clipboard.".to_string()),
+    };
+    match result {
+        Ok(source) => send(Event::Source(Arc::new(source))),
+        Err(reason) => {
+            send(Event::Done { problems: vec![format!("\"{name}\": {reason}")] });
+            return;
+        }
+    }
+    send(Event::Done { problems: Vec::new() });
 }
 
 fn run(tx: &Sender<Event>, ctx: &egui::Context, paths: Vec<PathBuf>) {

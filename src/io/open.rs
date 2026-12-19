@@ -1,7 +1,8 @@
 //! Reads one file into a `Source`. The reason text of an error finishes the sentence `"name": <reason>`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
@@ -15,10 +16,16 @@ pub fn open(path: &Path, id: u64, ask: AskPassword) -> Result<Source, String> {
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let meta = std::fs::metadata(path).map_err(|_| "the file could not be read.".to_string())?;
     let data = std::fs::read(path).map_err(|_| "the file could not be read.".to_string())?;
+    from_bytes(data, name, path.to_path_buf(), meta.modified().ok(), id, ask)
+}
+
+/// A file that is already in memory (the file read above, or a picture pasted from the clipboard, which has no path).
+pub fn from_bytes(data: Vec<u8>, name: String, path: PathBuf, time: Option<SystemTime>, id: u64, ask: AskPassword) -> Result<Source, String> {
     if data.is_empty() {
         return Err("the file is empty.".into());
     }
-    let is_pdf_name = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let bytes = data.len() as u64;
+    let is_pdf_name = Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     let kind = if is_pdf_name {
         open_pdf(data, &name, ask)?
     } else {
@@ -30,7 +37,7 @@ pub fn open(path: &Path, id: u64, ask: AskPassword) -> Result<Source, String> {
             Probe::Unknown => return Err("unsupported file type (use PDF, JPG, PNG, WebP, GIF or BMP).".into()),
         }
     };
-    Ok(Source { id, name, path: path.to_path_buf(), bytes: meta.len(), time: meta.modified().ok(), kind })
+    Ok(Source { id, name, path, bytes, time, kind })
 }
 
 fn open_pdf(data: Vec<u8>, name: &str, ask: AskPassword) -> Result<SourceKind, String> {

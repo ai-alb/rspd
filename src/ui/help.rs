@@ -8,7 +8,7 @@ use super::look;
 use super::theme;
 
 /// Rows of the shortcut list: the keys (`+` is drawn as plain text) and what they do.
-const KEYS: [(&[&str], &str); 16] = [
+const KEYS: [(&[&str], &str); 18] = [
     (&["Drag"], "on empty space: select pages"),
     (&["Drag"], "a page: move it (all selected pages together)"),
     (&["Shift", "+", "Click"], "select a range"),
@@ -21,6 +21,8 @@ const KEYS: [(&[&str], &str); 16] = [
     (&["D"], "duplicate selected pages"),
     (&["Ctrl", "+", "A"], "select all"),
     (&["Ctrl", "+", "Z"], "undo (Ctrl+Y: redo)"),
+    (&["Ctrl", "+", "V"], "paste copied files or a picture"),
+    (&["Ctrl", "+", "S"], "create the PDF"),
     (&["Ctrl", "+", "Wheel"], "thumbnails bigger or smaller"),
     (&["Esc"], "cancel a drag, clear the selection"),
     (&["?"], "this help"),
@@ -90,12 +92,12 @@ pub fn show(ctx: &egui::Context) -> bool {
     close
 }
 
-/// The three steps side by side (html `.steps`). Saving comes with the export build.
+/// The three steps side by side (html `.steps`).
 fn steps(ui: &mut egui::Ui) {
     let set: [(Glyph, &str, &str); 3] = [
-        (Glyph::Upload, "1 \u{b7} Add", "Drop or pick PDFs, images or a folder."),
+        (Glyph::Upload, "1 \u{b7} Add", "Drop, pick or paste PDFs, images or a folder."),
         (Glyph::Grid, "2 \u{b7} Arrange", "Drag to reorder, rotate, delete, duplicate."),
-        (Glyph::FileP, "3 \u{b7} Save", "Create PDF (bottom right, or Ctrl+S) saves all pages as one PDF. Images and split: coming."),
+        (Glyph::FileP, "3 \u{b7} Save", "One PDF (Ctrl+S), or each page as an image."),
     ];
     ui.columns(3, |columns| {
         for (column, (icon, title, text)) in columns.iter_mut().zip(set) {

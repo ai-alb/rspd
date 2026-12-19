@@ -54,7 +54,8 @@ fn main() -> eframe::Result {
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_cfg.wgpu_setup {
         c.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
     }
-    let opts = eframe::NativeOptions { viewport: vb, wgpu_options: wgpu_cfg, ..Default::default() };
+    // clipboard_shortcuts off: with it on, egui-winit swallows Ctrl+V (no clipboard feature here), the app pastes itself
+    let opts = eframe::NativeOptions { viewport: vb, wgpu_options: wgpu_cfg, clipboard_shortcuts: false, ..Default::default() };
     let result = eframe::run_native(NAME, opts, Box::new(|cc| Ok(Box::new(app::App::new(cc)))));
     // no console in the release build: without this a failed start (no DirectX 12 card) shows nothing
     if let Err(e) = &result {
