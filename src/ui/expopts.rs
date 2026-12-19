@@ -153,9 +153,9 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                         out.close = true;
                     }
                     let (tip, reset) = if prefs.bar_images {
-                        ("Back to Full size, quality 92, pattern {name}-{n}, a folder", true)
+                        ("Back to the default size, quality, name pattern and target", true)
                     } else {
-                        ("Back to Fit to image (max A4), Auto, Small, Original, 92", false)
+                        ("Back to the default page size, orientation, margin, picture data and quality", false)
                     };
                     if look::flow(ui, Role::Danger, None, "Reset", tip, changed) {
                         if reset {
@@ -211,7 +211,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
     choose(
         ui,
         &[
-            (Mode::Original, "Original", "PNG and JPEG pictures are kept as they are"),
+            (Mode::Original, "Original", "PNG and JPEG pictures are kept as they are, other types are stored lossless"),
             (Mode::Jpeg, "Compressed JPEG", "Every picture is saved again as a JPEG: smaller file, some quality loss"),
         ],
         &mut prefs.pdf_mode,

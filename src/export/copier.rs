@@ -315,7 +315,10 @@ fn number(n: &Number, obj: Obj<'_>) {
     let f = n.as_f64();
     if f.fract() == 0.0 && f.abs() < 2_147_483_000.0 {
         obj.primitive(f as i32);
-    } else {
+    } else if (f as f32).is_finite() {
         obj.primitive(f as f32);
+    } else {
+        // NaN or beyond f32: pdf-writer would write `inf` / `NaN` as text (R42)
+        obj.primitive(0_i32);
     }
 }

@@ -19,6 +19,8 @@ use super::imgpage::jpeg_sof;
 /// A 2D matrix `[a b c d e f]` as in a PDF.
 type Mat = [f64; 6];
 const IDENTITY: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+/// Saved states kept per content stream (the PDF limit is 28).
+const MAX_STACK: usize = 256;
 /// Forms inside forms are followed this deep.
 const MAX_FORM_DEPTH: usize = 8;
 /// Work one walk may do (R21): an operator costs 1, a decoded form costs a quarter of its bytes. A PDF whose forms
@@ -85,15 +87,25 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, budge
     let mut m = base;
     let mut mode = 0_i64;
     let mut stack: Vec<(Mat, i64)> = Vec::new();
+    // `q` beyond this depth is only counted (R51): a hostile page of `q q q ...` must not fill the memory
+    let mut over = 0_usize;
     while let Some(op) = ops.next() {
         if *budget == 0 {
             return false;
         }
         *budget -= 1;
         match op {
-            TypedInstruction::SaveState(_) => stack.push((m, mode)),
+            TypedInstruction::SaveState(_) => {
+                if stack.len() < MAX_STACK {
+                    stack.push((m, mode));
+                } else {
+                    over += 1;
+                }
+            }
             TypedInstruction::RestoreState(_) => {
-                if let Some((pm, pmode)) = stack.pop() {
+                if over > 0 {
+                    over -= 1;
+                } else if let Some((pm, pmode)) = stack.pop() {
                     m = pm;
                     mode = pmode;
                 }

@@ -30,7 +30,7 @@ impl App {
         busy::block(ctx);
         let frame = look::dialog_frame();
         let mut answer = None;
-        // a close in the middle of a write leaves a cut file under its final name
+        // a close in the middle of a write leaves the temporary file `<name>.rspdf-tmp` next to the target (R8)
         let running = matches!(self.export, Some(super::export::Export::Running(_)));
         egui::Window::new("Close")
             .id(egui::Id::unique("leave window"))
@@ -48,7 +48,7 @@ impl App {
                 ui.label(RichText::new("The page list and its order are lost. Your PDFs and images are not changed.").font(theme::regular(13.0)).color(theme::MUTED));
                 if running {
                     ui.add_space(6.0);
-                    ui.label(RichText::new("An export is running. If you close now, the file being written stays incomplete.").font(theme::regular(13.0)).color(theme::TEXT));
+                    ui.label(RichText::new("An export is running. If you close now, an unfinished file ending .rspdf-tmp stays next to the PDF.").font(theme::regular(13.0)).color(theme::TEXT));
                 }
                 ui.add_space(16.0);
                 look::button_row(ui, |ui| {

@@ -83,7 +83,8 @@ fn dest_array(a: &Array<'_>) -> Option<Dest> {
     let mut args = Vec::new();
     for item in it.take(MAX_ARGS) {
         args.push(match item {
-            MaybeRef::NotRef(Object::Number(n)) => Arg::Num(n.as_f32()),
+            // a number that is not finite would be written as text into the PDF (R42)
+            MaybeRef::NotRef(Object::Number(n)) if n.as_f32().is_finite() => Arg::Num(n.as_f32()),
             MaybeRef::NotRef(Object::Name(n)) => {
                 let bytes: &[u8] = &n;
                 Arg::Name(bytes.to_vec())
