@@ -13,6 +13,7 @@ use super::imgpage::{self, Img};
 use super::links::Targets;
 use super::outline;
 use super::sink::Sink;
+use crate::model::crop::Crop;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -103,7 +104,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let tree = alloc.next();
     let info = alloc.next();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
-    let mut images: HashMap<u64, Img> = HashMap::new();
+    // a picture is embedded once per source and crop
+    let mut images: HashMap<(u64, Option<Crop>), Img> = HashMap::new();
     // every output page gets its number first, so a link can point to a page that comes later (I2)
     let kids: Vec<Ref> = list.iter().map(|_| alloc.next()).collect();
     let mut targets = Targets::new();
@@ -148,11 +150,15 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let SourceKind::Image { data, info } = &source.kind else {
                     return Err(format!("\"{}\" is not a picture.", source.name));
                 };
-                let img = match images.get(&source.id) {
+                let img = match images.get(&(source.id, page.crop)) {
                     Some(img) => *img,
                     None => {
-                        let img = imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality).map_err(|e| format!("\"{}\": {e}", source.name))?;
-                        images.insert(source.id, img);
+                        let made = match page.crop {
+                            Some(crop) => imgpage::embed_crop(&mut out, &mut alloc, data, info, crop, o.mode, o.quality),
+                            None => imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality),
+                        };
+                        let img = made.map_err(|e| format!("\"{}\": {e}", source.name))?;
+                        images.insert((source.id, page.crop), img);
                         img
                     }
                 };

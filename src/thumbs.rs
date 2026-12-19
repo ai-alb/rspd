@@ -16,6 +16,7 @@ use image::{DynamicImage, RgbImage};
 use libjpeg_turbo_rs::{Decoder, PixelFormat, ScalingFactor};
 
 use crate::io::imghead::{ImgInfo, ImgKind};
+use crate::model::crop::Crop;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -227,7 +228,7 @@ fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
             SourceKind::Image { .. } => None,
         },
         PageSrc::Image { source } => match &source.kind {
-            SourceKind::Image { data, info } => image_thumb(data, info, bucket),
+            SourceKind::Image { data, info } => image_thumb(data, info, bucket, page.crop),
             SourceKind::Pdf { .. } => None,
         },
         PageSrc::Blank { .. } => None,
@@ -286,14 +287,14 @@ impl Drop for DecodeSlot {
     }
 }
 
-/// A JPEG decoded at 1/2, 1/4 or 1/8 size (R13), as wide as shown as `bucket` or wider; `None` = use the full decode
-/// (not a JPEG, no gain, or a JPEG this decoder does not take: CMYK, 12 bit, lossless, damaged).
-fn scaled_jpeg(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<DynamicImage> {
+/// A JPEG decoded at 1/2, 1/4 or 1/8 size (R13), so that `shown` pixels of it (the cropped width) are `bucket` or more;
+/// `None` = use the full decode (not a JPEG, no gain, or a JPEG this decoder does not take: CMYK, 12 bit, lossless, damaged).
+fn scaled_jpeg(data: &[u8], info: &ImgInfo, bucket: u32, shown: u32) -> Option<DynamicImage> {
     if info.kind != ImgKind::Jpeg || bucket == 0 {
         return None;
     }
     // the first of 1/8, 2/8, 4/8 whose shown width stays at `bucket` or more
-    let n = [1_u32, 2, 4].into_iter().find(|n| u64::from(info.w) * u64::from(*n) >= u64::from(bucket) * 8)?;
+    let n = [1_u32, 2, 4].into_iter().find(|n| u64::from(shown) * u64::from(*n) >= u64::from(bucket) * 8)?;
     let decoder = Decoder::new(data).ok()?;
     let head = decoder.header();
     if head.precision != 8 || head.is_lossless || !matches!(head.components.len(), 1 | 3) {
@@ -311,22 +312,37 @@ fn scaled_jpeg(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<DynamicImage>
     RgbImage::from_raw(sw, sh, image.data).map(DynamicImage::ImageRgb8)
 }
 
-/// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied.
-fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
-    if let Some(img) = scaled_jpeg(data, info, bucket) {
-        return finish_thumb(img, info, bucket);
+/// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied, `crop` cut out.
+fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32, crop: Option<Crop>) -> Option<(u32, u32, Vec<u8>)> {
+    if let Some(img) = scaled_jpeg(data, info, bucket, crop.map_or(info.w, |c| c.w)) {
+        return finish_thumb(img, info, bucket, crop);
     }
-    // full decode + shrink copy: about 5 bytes a pixel
-    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * 5);
+    // full decode + shrink copy: about 5 bytes a pixel; a crop turns the full picture first: about 4 more
+    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * if crop.is_some() { 9 } else { 5 });
     let img = crate::io::decode::load(data).ok()?;
-    finish_thumb(img, info, bucket)
+    finish_thumb(img, info, bucket, crop)
 }
 
-/// `img` (full size or already scaled) shrunk to `bucket` pixels wide as shown, EXIF turn applied, as RGBA.
-fn finish_thumb(mut img: DynamicImage, info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+/// `img` (full size or already scaled) shrunk to `bucket` pixels wide as shown, EXIF turn applied, `crop` cut out, as RGBA.
+fn finish_thumb(mut img: DynamicImage, info: &ImgInfo, bucket: u32, crop: Option<Crop>) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return None;
+    }
+    if let Some(c) = crop {
+        // turn first, then cut: the crop is in pixels of the picture as shown. `img` may be a scaled decode, so the crop is scaled too.
+        img = crate::io::orient::apply(img, info.orient);
+        let c = c.scaled((info.w, info.h), (img.width(), img.height()));
+        img = img.crop_imm(c.x, c.y, c.w, c.h);
+        if img.width() > bucket {
+            let k = f64::from(bucket) / f64::from(img.width());
+            let tw = bucket.max(1);
+            let th = ((f64::from(img.height()) * k).round() as u32).max(1);
+            img = img.thumbnail(tw, th);
+        }
+        let rgba = img.to_rgba8();
+        let (rw, rh) = (rgba.width(), rgba.height());
+        return Some((rw, rh, rgba.into_raw()));
     }
     // width as shown: the sides swap for the EXIF turns 5 to 8
     let shown_w = if info.orient >= 5 { h } else { w };

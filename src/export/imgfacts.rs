@@ -14,7 +14,12 @@ pub fn facts(page: &Page, own: u16) -> Facts {
     let what = match &page.src {
         PageSrc::Blank { .. } => What::Blank,
         PageSrc::Image { source } => match &source.kind {
-            SourceKind::Image { data, info } => What::Picture { file: info.kind, bytes: data.len() as u64 },
+            SourceKind::Image { data, info } => {
+                // a crop keeps its share of the pixels, so its share of the bytes (a guess for the scan model)
+                let full = f64::from(info.w) * f64::from(info.h);
+                let share = if page.crop.is_some() && full > 0.0 { (w * h / full).min(1.0) } else { 1.0 };
+                What::Picture { file: info.kind, bytes: (data.len() as f64 * share).round() as u64 }
+            }
             SourceKind::Pdf { .. } => What::Blank,
         },
         PageSrc::Pdf { source, index } => match &source.kind {
@@ -31,7 +36,8 @@ pub fn facts(page: &Page, own: u16) -> Facts {
             SourceKind::Image { .. } => What::Blank,
         },
     };
-    Facts { what, w, h, turned: own % 360 != 0 }
+    // a cropped picture is never saved as the file it is, like a turned one
+    Facts { what, w, h, turned: own % 360 != 0 || page.crop.is_some() }
 }
 
 /// Facts of every page, `None` when `stop` says so.

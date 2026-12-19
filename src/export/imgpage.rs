@@ -17,6 +17,7 @@ use super::sink::Sink;
 use super::copier::Alloc;
 use super::pdf::Mode;
 use crate::io::imghead::{ImgInfo, ImgKind};
+use crate::model::crop::Crop;
 
 /// A picture written into the output.
 #[derive(Clone, Copy)]
@@ -93,11 +94,32 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
 /// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
 /// encode as an RGB JPEG of `quality`.
 fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], quality: u8) -> Result<Img, String> {
+    store_jpeg(out, alloc, upright(data)?, quality)
+}
+
+/// The picture decoded and turned upright (its EXIF orientation applied).
+fn upright(data: &[u8]) -> Result<DynamicImage, String> {
     let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orient);
+    Ok(img)
+}
+
+/// A cropped picture (I12): decoded, turned upright, `crop` cut out, stored as a new picture. A JPEG (or `Compressed JPEG`
+/// mode) is encoded as a JPEG of `quality` once; every other type is stored lossless. The pixels outside the crop are not in the file.
+pub fn embed_crop(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, crop: Crop, mode: Mode, quality: u8) -> Result<Img, String> {
+    let img = crate::io::orient::shown(upright(data)?, 1, Some(crop));
+    if mode == Mode::Jpeg || info.kind == ImgKind::Jpeg {
+        store_jpeg(out, alloc, img, quality)
+    } else {
+        store_decoded(out, alloc, img)
+    }
+}
+
+/// `img` (already upright) as an RGB JPEG of `quality`, transparent parts over white.
+fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality: u8) -> Result<Img, String> {
     let (w, h) = (img.width(), img.height());
     // an opaque picture needs no alpha pass (R23: no RGBA copy, 4 bytes a pixel less at the peak)
     let rgb: Vec<u8> = if img.color().has_alpha() {
@@ -142,11 +164,11 @@ fn flate(d: &[u8]) -> Vec<u8> {
 
 /// Decode, turn upright, store lossless.
 fn decoded(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8]) -> Result<Img, String> {
-    let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    img.apply_orientation(orient);
+    store_decoded(out, alloc, upright(data)?)
+}
+
+/// `img` (already upright) stored lossless; an alpha channel becomes a soft mask.
+fn store_decoded(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage) -> Result<Img, String> {
     let (w, h) = (img.width(), img.height());
     let gray = !img.color().has_color();
     // split colour and alpha; an alpha that is 255 everywhere is dropped

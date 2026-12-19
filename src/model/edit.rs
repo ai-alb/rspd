@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::crop::Crop;
 use super::natsort;
 use super::page::{Item, Page, PageSrc};
 
@@ -71,6 +72,23 @@ pub fn duplicate(items: &mut Vec<Item>, i: usize, next_id: &mut u64) -> bool {
     *next_id += 1;
     let copy = Item { page, rot: item.rot, sel: false };
     items.insert(i + 1, copy);
+    true
+}
+
+/// Card `i` keeps only `crop` of its picture (`None` = the whole picture again): the card gets a new page, turn and
+/// selection stay. False when the card is not a picture page or the crop is the one it has.
+pub fn set_crop(items: &mut [Item], i: usize, crop: Option<Crop>, next_id: &mut u64) -> bool {
+    let Some(item) = items.get_mut(i) else {
+        return false;
+    };
+    if item.page.crop == crop {
+        return false;
+    }
+    let Some(page) = item.page.cropped(*next_id, crop) else {
+        return false;
+    };
+    *next_id += 1;
+    item.page = Arc::new(page);
     true
 }
 

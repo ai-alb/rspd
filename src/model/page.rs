@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
+use super::crop::Crop;
 use super::source::{Source, SourceKind};
 
 #[derive(Clone)]
@@ -22,9 +23,11 @@ pub struct Page {
     /// copies share the picture of the original and do not render again (R31).
     pub key: u64,
     pub src: PageSrc,
-    /// Size as shown before the own turn: points for a PDF page, pixels for a picture.
+    /// Size as shown before the own turn: points for a PDF page, pixels for a picture (the cropped size when `crop` is set).
     pub w: f32,
     pub h: f32,
+    /// The part of a picture that is kept (a picture page only). A crop is a new page: a `Page` never changes.
+    pub crop: Option<Crop>,
     /// Card badge of a PDF page (biggest picture): `(text, tooltip)` = (`JPEG \u{b7} 1.2 MB`, `Original picture: JPEG \u{b7} 800 \u{d7} 600 px \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
     pub badge: OnceLock<Option<(String, String)>>,
     badge_asked: AtomicBool,
@@ -32,18 +35,40 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
-        Self { id, key: id, src, w, h, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+        Self { id, key: id, src, w, h, crop: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
     /// A copy for a duplicated card: same source, size, thumbnail key and badge (when read already), new id.
     pub fn copy_with_id(&self, id: u64) -> Self {
         let mut copy = Self::new(id, self.src.clone(), self.w, self.h);
         copy.key = self.key;
+        copy.crop = self.crop;
         if let Some(badge) = self.badge.get() {
             let _ = copy.badge.set(badge.clone());
             copy.badge_asked.store(true, Ordering::Relaxed);
         }
         copy
+    }
+
+    /// Size in pixels of the whole picture as shown (EXIF turn applied), `None` for a PDF page or a blank page.
+    pub fn full_size(&self) -> Option<(u32, u32)> {
+        match &self.src {
+            PageSrc::Image { source } => match &source.kind {
+                SourceKind::Image { info, .. } => Some((info.w, info.h)),
+                SourceKind::Pdf { .. } => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A new page of the same picture with `crop` kept (`None` = the whole picture), new id and own thumbnail key.
+    /// `None` when this is not a picture page.
+    pub fn cropped(&self, id: u64, crop: Option<Crop>) -> Option<Self> {
+        let (fw, fh) = self.full_size()?;
+        let (w, h) = crop.map_or((fw, fh), |c| (c.w, c.h));
+        let mut page = Self::new(id, self.src.clone(), w as f32, h as f32);
+        page.crop = crop;
+        Some(page)
     }
 
     /// True once, for the caller that has to read the badge.
