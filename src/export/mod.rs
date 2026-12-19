@@ -4,6 +4,7 @@ pub mod imgest;
 pub mod imgfacts;
 pub mod imgjob;
 pub mod imgpage;
+mod pngcheck;
 pub mod imgs;
 pub mod job;
 pub mod links;

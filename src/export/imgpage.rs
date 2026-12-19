@@ -57,7 +57,8 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
             }
         }
         ImgKind::Png => {
-            if let Some(p) = png_pass(data) {
+            // R54: the zlib data must inflate to what the header says, else the decode path gives the error text
+            if let Some(p) = png_pass(data).filter(idat_ok) {
                 let id = alloc.next();
                 let mut x = out.image_xobject(id, &p.idat);
                 x.width(p.w as i32).height(p.h as i32).bits_per_component(i32::from(p.depth));
@@ -281,6 +282,12 @@ pub fn jpeg_sof(d: &[u8]) -> Option<Sof> {
         }
         at += len;
     }
+}
+
+/// True when the joined IDAT data of `p` is one good zlib stream of exactly the size the header promises (R54).
+fn idat_ok(p: &PngPass) -> bool {
+    let channels = if p.color == 2 { 3 } else { 1 };
+    super::pngcheck::raw_len(p.w, p.h, u32::from(p.depth) * channels).is_some_and(|n| super::pngcheck::inflates_to(&p.idat, n))
 }
 
 pub struct PngPass {
