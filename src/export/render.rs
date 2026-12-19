@@ -1,0 +1,202 @@
+//! Makes the file of one page for the image export: copies the original, renders, encodes
+//! (html `pageCanvas` + `toBlob` + `exportImages`, 1459-1575).
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
+use hayro_syntax::Pdf;
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::imageops::{self, FilterType};
+use image::{DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage};
+
+use super::imgs::{self, Dpi, Format};
+use super::orig;
+use crate::io::imghead::ImgKind;
+use crate::io::orient;
+use crate::model::page::{Page, PageSrc};
+use crate::model::source::SourceKind;
+
+/// The options that decide how a page is made.
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub format: Format,
+    pub dpi: Dpi,
+    /// JPEG quality 1 to 100.
+    pub quality: u8,
+}
+
+/// One finished file.
+pub struct Made {
+    pub bytes: Vec<u8>,
+    /// `Originals` was asked but the page had to be rendered as JPEG (html `fell`).
+    pub rendered: bool,
+}
+
+fn kind_ext(kind: ImgKind) -> &'static str {
+    match kind {
+        ImgKind::Jpeg => "jpg",
+        ImgKind::Png => "png",
+        ImgKind::Webp => "webp",
+        ImgKind::Gif => "gif",
+        ImgKind::Bmp => "bmp",
+    }
+}
+
+/// Extension of the file the page will give (html `origExt` / `ext`), known before anything is made.
+pub fn ext_of(page: &Page, own: u16, format: Format) -> &'static str {
+    if format == Format::Originals && own % 360 == 0 {
+        if let PageSrc::Image { source } = &page.src {
+            if let SourceKind::Image { info, .. } = &source.kind {
+                return kind_ext(info.kind);
+            }
+        }
+    }
+    format.ext()
+}
+
+/// The page as a file: the original when that is allowed, else rendered and encoded.
+pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
+    let turned = own % 360 != 0;
+    // a picture already in the wanted shape is saved as it is: no re-encoding, no size growth
+    if let (PageSrc::Image { source }, false) = (&page.src, turned) {
+        if let SourceKind::Image { data, info } = &source.kind {
+            let wanted = match st.format {
+                Format::Originals => true,
+                Format::Png => info.kind == ImgKind::Png && imgs::pic_as_is(st.dpi, info.w, info.h),
+                Format::Jpeg => info.kind == ImgKind::Jpeg && imgs::pic_as_is(st.dpi, info.w, info.h),
+            };
+            if wanted {
+                return Ok(Made { bytes: data.clone(), rendered: false });
+            }
+        }
+    }
+    // a PDF page that is one plain JPEG: the picture's own bytes
+    if st.format == Format::Originals && !turned {
+        if let Some(bytes) = raw_jpeg(page) {
+            return Ok(Made { bytes, rendered: false });
+        }
+    }
+    let img = match &page.src {
+        PageSrc::Blank { .. } => blank_image(page, own, st.dpi),
+        PageSrc::Pdf { source, index } => match &source.kind {
+            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, st.dpi)?,
+            SourceKind::Image { .. } => return Err("The page has no source.".to_owned()),
+        },
+        PageSrc::Image { source } => match &source.kind {
+            SourceKind::Image { data, info } => pic_image(data, info.orient, own, st.dpi)?,
+            SourceKind::Pdf { .. } => return Err("The page has no source.".to_owned()),
+        },
+    };
+    let bytes = encode(&img, st.format, st.quality)?;
+    Ok(Made { bytes, rendered: st.format == Format::Originals })
+}
+
+fn raw_jpeg(page: &Page) -> Option<Vec<u8>> {
+    if let PageSrc::Pdf { source, index } = &page.src {
+        if let SourceKind::Pdf { pdf, .. } = &source.kind {
+            return orig::raw_jpeg(pdf.pages().get(*index)?);
+        }
+    }
+    None
+}
+
+/// Sides of a page after the own turn.
+fn turned_size(w: f64, h: f64, own: u16) -> (f64, f64) {
+    if own % 180 != 0 {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
+
+fn turn(img: RgbImage, own: u16) -> RgbImage {
+    match own % 360 {
+        90 => imageops::rotate90(&img),
+        180 => imageops::rotate180(&img),
+        270 => imageops::rotate270(&img),
+        _ => img,
+    }
+}
+
+/// An empty white page (html `whiteCanvas`).
+fn blank_image(page: &Page, own: u16, dpi: Dpi) -> RgbImage {
+    let (w, h) = turned_size(f64::from(page.w), f64::from(page.h), own);
+    let sc = imgs::pdf_scale(dpi, w.max(1.0), h.max(1.0), None);
+    let (pw, ph) = (((w * sc).round() as u32).max(1), ((h * sc).round() as u32).max(1));
+    RgbImage::from_pixel(pw, ph, Rgb([255, 255, 255]))
+}
+
+fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
+    let pages = pdf.pages();
+    let page = pages.get(index).ok_or_else(|| "The page was not found in its file.".to_owned())?;
+    let (w, h) = page.render_dimensions();
+    let (w, h) = (f64::from(w), f64::from(h));
+    // also false for NaN
+    if !(w >= 1.0 && h >= 1.0) {
+        return Err("The page has no size.".to_owned());
+    }
+    let (tw, th) = turned_size(w, h, own);
+    let native = if matches!(dpi, Dpi::Full) { orig::native_scale(page) } else { None };
+    let sc = imgs::pdf_scale(dpi, tw, th, native) as f32;
+    let cache = RenderCache::new();
+    let pixmap = render(
+        page,
+        &cache,
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings { x_scale: sc, y_scale: sc, bg_color: WHITE },
+    );
+    let (pw, ph) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+    if pw == 0 || ph == 0 {
+        return Err("The page came out empty.".to_owned());
+    }
+    // opaque (white background): the colour bytes are the picture
+    let mut rgb = Vec::with_capacity(pw as usize * ph as usize * 3);
+    for px in pixmap.data_as_u8_slice().chunks_exact(4) {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let img = RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| "The page came out damaged.".to_owned())?;
+    Ok(turn(img, own))
+}
+
+/// A picture on white (transparent parts become white, as the html canvas does).
+fn on_white(img: DynamicImage) -> Result<RgbImage, String> {
+    if !img.color().has_alpha() {
+        return Ok(img.into_rgb8());
+    }
+    let rgba = img.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut out = Vec::with_capacity(w as usize * h as usize * 3);
+    for p in rgba.as_raw().chunks_exact(4) {
+        let a = u32::from(p[3]);
+        for &c in &p[..3] {
+            out.push(((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8);
+        }
+    }
+    RgbImage::from_raw(w, h, out).ok_or_else(|| "The picture came out damaged.".to_owned())
+}
+
+/// A picture: EXIF turn, own turn, shrunk to the limit of `dpi`, never enlarged (html `pageCanvas`, kind `img`).
+fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
+    let img = image::load_from_memory(data).map_err(|e| format!("Could not read the picture: {e}"))?;
+    let img = turn(on_white(orient::apply(img, exif))?, own);
+    let (w, h) = img.dimensions();
+    let k = imgs::pic_scale(dpi, f64::from(w), f64::from(h));
+    if k < 1.0 {
+        let (nw, nh) = (((f64::from(w) * k).round() as u32).max(1), ((f64::from(h) * k).round() as u32).max(1));
+        return Ok(imageops::resize(&img, nw, nh, FilterType::Lanczos3));
+    }
+    Ok(img)
+}
+
+fn encode(img: &RgbImage, format: Format, quality: u8) -> Result<Vec<u8>, String> {
+    let (w, h) = img.dimensions();
+    let mut out = Vec::new();
+    let done = match format {
+        Format::Png => PngEncoder::new(&mut out).write_image(img.as_raw(), w, h, ExtendedColorType::Rgb8),
+        Format::Jpeg | Format::Originals => JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(img.as_raw(), w, h, ExtendedColorType::Rgb8),
+    };
+    done.map_err(|e| format!("Could not encode the page ({w} x {h} pixels): {e}"))?;
+    Ok(out)
+}

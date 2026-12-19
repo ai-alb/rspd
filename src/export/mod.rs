@@ -1,8 +1,11 @@
 pub mod copier;
+pub mod imgjob;
 pub mod imgpage;
 pub mod imgs;
 pub mod job;
 pub mod names;
+pub mod orig;
 pub mod pdf;
+pub mod render;
 pub mod split;
 pub mod zip;

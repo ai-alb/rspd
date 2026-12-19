@@ -41,6 +41,8 @@ pub enum Made {
 /// How a job ended.
 pub enum Outcome {
     Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made },
+    /// An image export ended (done, or cancelled with some files already saved).
+    Images(super::imgjob::Saved),
     Cancelled,
     Failed(String),
 }
@@ -51,25 +53,36 @@ pub struct Job {
     done: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     pub total: usize,
-    /// How many PDFs are made.
+    /// How many files are made.
     pub files: usize,
+    /// Heading of the busy box.
+    pub title: &'static str,
 }
 
 impl Job {
     /// Starts building `parts` into `target`. `repaint` is called after every page and at the end.
     pub fn start(parts: Vec<Part>, target: Target, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
+        let total = parts.iter().map(|p| p.list.len()).sum();
+        let files = parts.len();
+        let title = if files > 1 { "Creating PDFs" } else { "Creating PDF" };
+        Job::spawn(total, files, title, repaint, move |done, cancel, repaint| run(&parts, &target, done, cancel, repaint))
+    }
+
+    /// Runs `work` on its own thread. It gets the page counter, the cancel flag and the repaint call.
+    pub fn spawn<F>(total: usize, files: usize, title: &'static str, repaint: Arc<dyn Fn() + Send + Sync>, work: F) -> Job
+    where
+        F: FnOnce(&AtomicUsize, &AtomicBool, &(dyn Fn() + Send + Sync)) -> Outcome + Send + 'static,
+    {
         let (tx, rx) = channel();
         let done = Arc::new(AtomicUsize::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        let total = parts.iter().map(|p| p.list.len()).sum();
-        let files = parts.len();
         let (done_w, cancel_w) = (done.clone(), cancel.clone());
         thread::spawn(move || {
-            let outcome = run(&parts, &target, &done_w, &cancel_w, &*repaint);
+            let outcome = work(&done_w, &cancel_w, &*repaint);
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total, files }
+        Job { rx, done, cancel, total, files, title }
     }
 
     /// Pages finished so far.
@@ -95,24 +108,29 @@ impl Job {
     }
 }
 
-/// Creates `path` and writes `bytes`. A file that is already there is never touched (user: no overwrite);
-/// a half written file is removed again.
-fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| {
-        if e.kind() == ErrorKind::AlreadyExists {
-            format!("\"{name}\" already exists. Nothing was saved. Choose another name.")
-        } else {
-            format!("Could not create \"{}\": {e}", path.display())
-        }
-    })?;
+/// Creates `path` and writes `bytes`. An existing file is never touched (`AlreadyExists`); a half written file
+/// is removed again.
+pub(super) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     if let Err(e) = written {
         drop(file);
         let _ = std::fs::remove_file(path);
-        return Err(format!("Could not write \"{name}\": {e}"));
+        return Err(e);
     }
     Ok(())
+}
+
+/// `create_new` with a message for the person (user: no overwrite).
+pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    create_new(path, bytes).map_err(|e| {
+        if e.kind() == ErrorKind::AlreadyExists {
+            format!("\"{name}\" already exists. Nothing was saved. Choose another name.")
+        } else {
+            format!("Could not save \"{}\": {e}", path.display())
+        }
+    })
 }
 
 /// Builds every part, then saves them as the target says.
@@ -162,7 +180,7 @@ fn run(parts: &[Part], target: &Target, done: &AtomicUsize, cancel: &AtomicBool,
 }
 
 /// Too many or too big for a plain ZIP: the files go into a new folder named like the ZIP.
-fn write_folder(zip_path: &Path, files: &[(String, Vec<u8>)]) -> Result<PathBuf, String> {
+pub(super) fn write_folder(zip_path: &Path, files: &[(String, Vec<u8>)]) -> Result<PathBuf, String> {
     let dir = zip_path.with_extension("");
     std::fs::create_dir(&dir).map_err(|e| format!("Too big for one ZIP, and the folder \"{}\" could not be made: {e}", dir.display()))?;
     for (name, data) in files {
