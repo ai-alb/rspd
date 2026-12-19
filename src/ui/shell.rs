@@ -66,8 +66,8 @@ const AS: [(&str, &str); 5] = [
     ("Originals", "Pictures as they are; a PDF page that is one plain JPEG gives that JPEG, other pages are rendered as JPEG"),
 ];
 
-/// The bottom bar (html `.dock`, CSS 167-201): status line and size pills on top; below, `Export as` switch,
-/// file name, `Export settings`, then `Split & export...` and the primary button on the right.
+/// The bottom bar (html `.dock`, CSS 167-201): one row with `Export as` switch, file name, `Export settings`, then the
+/// size pills, `Split & export...` and the primary button on the right. The status line is above, only when it has text.
 pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
     let DockArgs { status, show, can_export, all, sel, images, format, name, open, settings_at, summary } = args;
     if !show {
@@ -77,20 +77,12 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
     let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 12));
     egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
         let width = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(width, 28.0), Layout::right_to_left(Align::Center), |ui| {
-            let tip = "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size";
-            if !sel.is_empty() {
-                look::pill(ui, &sel, true, tip);
-            }
-            if !all.is_empty() {
-                look::pill(ui, &all, false, tip);
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let colour = if status.bad { theme::ERR } else { theme::MUTED };
-                ui.label(RichText::new(if status.text.is_empty() { " " } else { &status.text }).font(theme::regular(13.0)).color(colour));
-            });
-        });
-        ui.add_space(8.0);
+        // the status line takes room only while it has something to say
+        if !status.text.is_empty() {
+            let colour = if status.bad { theme::ERR } else { theme::MUTED };
+            ui.add(egui::Label::new(RichText::new(&status.text).font(theme::regular(13.0)).color(colour)).truncate());
+            ui.add_space(8.0);
+        }
         ui.allocate_ui_with_layout(vec2(width, 38.0), Layout::right_to_left(Align::Center), |ui| {
             let (label, tip, ext) = if !*images {
                 ("Create PDF", "Save all pages as one PDF (Ctrl+S)", ".pdf")
@@ -107,6 +99,14 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
             }
             if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Cols), "Split & export\u{2026}", "Save several PDFs: a new one every N pages, one per source file, or one per page range", can_export) {
                 pressed = Dock::Split;
+            }
+            // size pills sit in the same row, left of the buttons
+            let tip = "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size";
+            if !sel.is_empty() {
+                look::pill(ui, &sel, true, tip);
+            }
+            if !all.is_empty() {
+                look::pill(ui, &all, false, tip);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
