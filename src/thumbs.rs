@@ -82,10 +82,14 @@ pub struct Thumbs {
 
 impl Thumbs {
     pub fn new(ctx: &egui::Context) -> Self {
-        let shared = Arc::new(Shared { queue: Mutex::new(Queue::default()), wake: Condvar::new() });
-        let (tx, results) = channel();
         // one core stays free for the window
         let workers = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1)).clamp(1, 16);
+        Self::with_workers(ctx, workers)
+    }
+
+    pub fn with_workers(ctx: &egui::Context, workers: usize) -> Self {
+        let shared = Arc::new(Shared { queue: Mutex::new(Queue::default()), wake: Condvar::new() });
+        let (tx, results) = channel();
         for _ in 0..workers {
             let (shared, tx, ctx) = (shared.clone(), tx.clone(), ctx.clone());
             std::thread::spawn(move || worker(&shared, &tx, &ctx));
@@ -124,6 +128,16 @@ impl Thumbs {
             }
             _ => None,
         }
+    }
+
+    /// True when rendering this page failed (at the width asked for last).
+    pub fn failed(&self, id: u64) -> bool {
+        matches!(self.entries.get(&id), Some(Entry::Failed { .. }))
+    }
+
+    /// Drops every texture but the one of page `id` (the preview holds one big picture at a time).
+    pub fn keep_only(&mut self, id: u64) {
+        self.entries.retain(|k, _| *k == id);
     }
 
     /// The pages wanted now with the width each needs, nearest to the view first. Replaces the queue.

@@ -38,7 +38,7 @@ impl ImgPlan {
 }
 
 /// Source file name without its last extension (html `replace(/\.[^.]+$/, '')`).
-fn stem(name: &str) -> &str {
+pub(super) fn stem(name: &str) -> &str {
     match name.rfind('.') {
         Some(at) if at + 1 < name.len() => &name[..at],
         _ => name,

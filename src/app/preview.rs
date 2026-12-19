@@ -1,0 +1,117 @@
+//! The page preview: which page is open and Save image (html `showPv` / `savePvImage`, 849-882).
+//! Child of `app.rs`; the window is `ui/preview.rs`.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::thread;
+
+use eframe::egui;
+
+use super::export::size;
+use super::images::stem;
+use super::App;
+use crate::export::imgs::{self, Format};
+use crate::export::names;
+use crate::export::render::{self, Settings};
+use crate::ui::preview::{self, Answer};
+
+/// A Save image in progress: the answer (`None` = the Save window was closed) and the page number for the message.
+pub struct PvSave {
+    rx: Receiver<Result<Option<usize>, String>>,
+    page_no: usize,
+}
+
+impl App {
+    /// The eye button of card `i`.
+    pub(super) fn open_preview(&mut self, i: usize) {
+        if i < self.items.len() && self.export.is_none() && self.split.is_none() && self.images.is_none() && self.scan.is_none() {
+            self.preview = Some(i);
+        }
+    }
+
+    fn close_preview(&mut self) {
+        self.preview = None;
+        // the big texture is not needed any more
+        self.pv_thumbs.clear();
+    }
+
+    /// Once a frame: the window, if open.
+    pub(super) fn show_preview(&mut self, ctx: &egui::Context) {
+        let Some(i) = self.preview else { return };
+        let len = self.items.len();
+        if i >= len {
+            self.close_preview();
+            return;
+        }
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some()) {
+            Answer::Waiting => {}
+            Answer::Close => self.close_preview(),
+            Answer::Step(d) => {
+                let to = i as i64 + d;
+                if to >= 0 && (to as usize) < len {
+                    self.preview = Some(to as usize);
+                }
+            }
+            Answer::Save => self.save_preview(ctx, i),
+        }
+    }
+
+    /// The page as an image: format and sharpness as remembered by the Export images window (html: the format
+    /// box; PDF and Originals give PNG), name from the pattern, Save window starting in the source folder.
+    fn save_preview(&mut self, ctx: &egui::Context, i: usize) {
+        if self.pv_save.is_some() {
+            return;
+        }
+        let item = &self.items[i];
+        let (page, own) = (item.page.clone(), item.rot);
+        let format = if self.prefs.format == Format::Originals { Format::Png } else { self.prefs.format };
+        let settings = Settings { format, dpi: self.prefs.dpi, quality: self.prefs.quality.round().clamp(1.0, 100.0) as u8 };
+        let ext = render::ext_of(&page, own, format);
+        let base = names::file_name("combined");
+        let src = page.source().map_or("", |s| stem(&s.name)).to_owned();
+        let file = imgs::image_name(&self.prefs.pattern, &base, i, self.items.len().max(2), &src, page.page_no(), ext);
+        let dir = page.source().and_then(|s| s.path.parent().map(PathBuf::from));
+        let (tx, rx) = channel();
+        let again = ctx.clone();
+        thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new().set_title("Save image").add_filter(ext, &[ext]).set_file_name(file);
+            if let Some(dir) = dir {
+                dialog = dialog.set_directory(dir);
+            }
+            let result = match dialog.save_file() {
+                None => Ok(None),
+                Some(path) => render::make(&page, own, &settings).and_then(|made| {
+                    std::fs::write(&path, &made.bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+                    Ok(Some(made.bytes.len()))
+                }),
+            };
+            let _ = tx.send(result);
+            again.request_repaint();
+        });
+        self.pv_save = Some(PvSave { rx, page_no: i + 1 });
+        self.say("Rendering page\u{2026}", false);
+    }
+
+    /// Once a frame: the end of a Save image.
+    pub(super) fn poll_pv_save(&mut self) {
+        let (got, n) = match &self.pv_save {
+            Some(s) => (s.rx.try_recv(), s.page_no),
+            None => return,
+        };
+        match got {
+            Err(TryRecvError::Empty) => {}
+            Ok(Ok(Some(bytes))) => {
+                self.pv_save = None;
+                self.say(format!("Saved page {n} as an image ({}).", size(bytes)), false);
+            }
+            Ok(Ok(None)) | Err(TryRecvError::Disconnected) => {
+                self.pv_save = None;
+                self.say("", false);
+            }
+            Ok(Err(e)) => {
+                self.pv_save = None;
+                self.say(format!("Error: {e}"), true);
+            }
+        }
+    }
+}

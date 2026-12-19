@@ -1,4 +1,5 @@
 //! The page grid: fixed-size cards in rows, only the rows in view are drawn.
+//! Over 500 lines on purpose: cards, buttons, drag and marquee share one layout.
 //! Html `#grid` and `.th` (CSS 131-153): 14 px gap, 8 px padding, 12 px corners, thumb box 3:4.
 
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -41,6 +42,8 @@ pub enum Action {
     /// Quarter turns clockwise (1 = right, 3 = left).
     Rotate(usize, u16),
     Duplicate(usize),
+    /// The eye button: open the preview on this card.
+    Preview(usize),
     Remove(usize),
     /// A dragged card (or the selected block) was dropped on card `to`.
     Drop { from: usize, to: usize },
@@ -428,20 +431,23 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     }
 }
 
-/// The hover buttons of a card (html `.btns` and `.mvs`). Preview (eye) comes with the preview window.
+/// The hover buttons of a card (html `.btns` and `.mvs`).
 fn buttons(ui: &mut egui::Ui, rect: Rect, id: Id, cell: &Cell, action: &mut Option<Action>) {
     let index = cell.index;
     let painter = ui.painter().clone();
     // bar with the actions, 12 px from both sides, 42 px above the card bottom
     let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 42.0 - IB - 6.0), pos2(rect.right() - 12.0, rect.bottom() - 42.0));
     painter.rect(bar, 10.0, Color32::from_rgba_unmultiplied(14, 17, 22, 230), Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
-    let set: [(&str, Glyph, &str, bool); 4] = [
+    let set: [(&str, Glyph, &str, bool); 5] = [
         ("rotl", Glyph::RotL, "Rotate counter-clockwise", false),
         ("rotr", Glyph::RotR, "Rotate clockwise", false),
         ("copy", Glyph::Copy, "Duplicate page", false),
+        ("eye", Glyph::Eye, "Preview", false),
         ("x", Glyph::X, "Remove", true),
     ];
-    let total = set.len() as f32 * IB + (set.len() - 1) as f32 * 2.0;
+    // five buttons need 128 pt: on the narrowest card the gap shrinks so they stay inside the bar
+    let gap = ((bar.width() - set.len() as f32 * IB) / (set.len() - 1) as f32).clamp(0.0, 2.0);
+    let total = set.len() as f32 * IB + (set.len() - 1) as f32 * gap;
     let mut x = bar.center().x - total / 2.0;
     for (name, icon, tip, danger) in set {
         let r = Rect::from_min_size(pos2(x, bar.center().y - IB / 2.0), vec2(IB, IB));
@@ -450,10 +456,11 @@ fn buttons(ui: &mut egui::Ui, rect: Rect, id: Id, cell: &Cell, action: &mut Opti
                 "rotl" => Action::Rotate(index, 3),
                 "rotr" => Action::Rotate(index, 1),
                 "copy" => Action::Duplicate(index),
+                "eye" => Action::Preview(index),
                 _ => Action::Remove(index),
             });
         }
-        x += IB + 2.0;
+        x += IB + gap;
     }
     // earlier / later: left and right edge, at 42 % of the card height
     let y = rect.top() + rect.height() * 0.42;
@@ -495,7 +502,7 @@ fn check_mark(painter: &egui::Painter, c: egui::Pos2) {
 
 /// The picture inside the thumb box, as large as fits, turned by `rot` degrees (0, 90, 180, 270 clockwise).
 /// The html turns the picture with CSS and clips it; here the turned picture is fitted, so it is never cut.
-fn draw_thumb(painter: &egui::Painter, area: Rect, img: Thumb, rot: u16) {
+pub fn draw_thumb(painter: &egui::Painter, area: Rect, img: Thumb, rot: u16) {
     let (iw, ih) = (img.px[0] as f32, img.px[1] as f32);
     let (sw, sh) = if rot % 180 == 90 { (ih, iw) } else { (iw, ih) };
     let k = (area.width() / sw).min(area.height() / sh);
