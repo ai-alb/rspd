@@ -13,6 +13,7 @@ use crate::model::page::{pages_of, Item};
 use crate::model::source::Source;
 use crate::ui::shell::{self, PasswordAnswer, PasswordAsk, Pick, Status};
 use crate::thumbs::Thumbs;
+use crate::ui::drag::Mouse;
 use crate::ui::grid::{self, Action, Nav};
 use crate::ui::theme;
 use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
@@ -43,6 +44,8 @@ pub struct App {
     password: Option<(PasswordAsk, Sender<Option<String>>)>,
     /// Html "Show original file type and size on pages" (a setting later).
     show_orig: bool,
+    /// Card drag and marquee in progress.
+    mouse: Mouse,
 }
 
 impl App {
@@ -65,6 +68,7 @@ impl App {
             status: Status::default(),
             password: None,
             show_orig: true,
+            mouse: Mouse::default(),
         }
     }
 
@@ -181,6 +185,8 @@ impl App {
             self.rotate_selected(if left { 3 } else { 1 });
         } else if k.duplicate && selected {
             self.duplicate_selected();
+        } else if k.esc && self.mouse.drag.is_some() {
+            self.mouse.drag = None; // Esc cancels a drag, as in the browser
         } else if k.esc {
             edit::select_none(&mut self.items);
         } else if k.step != 0 {
@@ -345,7 +351,32 @@ impl App {
                 edit::remove(&mut self.items, i);
                 self.anchor = None;
             }
+            Action::Drop { from, to } => self.drop_cards(from, to),
+            Action::Marquee { hit } => {
+                if let Some(marquee) = &self.mouse.marquee {
+                    edit::marquee_apply(&mut self.items, &marquee.base, &hit);
+                }
+            }
+            Action::ClearSelection => edit::select_none(&mut self.items),
             _ => {}
+        }
+    }
+
+    /// A card, or the selected block when the card is one of 2+ selected, was dropped on card `to` (html `ondrop`).
+    fn drop_cards(&mut self, from: usize, to: usize) {
+        if edit::drop_side(&self.items, from, to).is_none() {
+            return;
+        }
+        self.ring = false;
+        if edit::drags_block(&self.items, from) {
+            self.history.record(&self.items);
+            let moved = edit::move_block(&mut self.items, from, to);
+            self.anchor = None;
+            self.focus = None;
+            self.say(format!("Moved {moved} pages."), false);
+        } else {
+            self.move_page(from, to);
+            self.focus = Some(to);
         }
     }
 
@@ -380,6 +411,7 @@ impl eframe::App for App {
             self.history.record(&self.items);
             self.items.clear();
             self.anchor = None;
+            self.mouse = Mouse::default();
             self.thumbs.clear();
             self.say("Cleared all pages.", false);
         }
@@ -407,7 +439,7 @@ impl eframe::App for App {
                 ui.add_space(if self.items.is_empty() { 0.0 } else { 16.0 });
                 pick = shell::drop_zone(ui, !self.items.is_empty(), self.adder.busy());
                 ui.add_space(16.0);
-                let out = grid::show(ui, &self.items, self.show_orig, &mut self.thumbs, self.zoom, nav);
+                let out = grid::show(ui, &self.items, self.show_orig, &mut self.thumbs, self.zoom, nav, &mut self.mouse);
                 act = out.action;
                 cols = out.cols;
             });

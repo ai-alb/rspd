@@ -117,7 +117,7 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
                 .hint_text("Pages: 3-7, 10")
                 .font(theme::regular(14.0))
                 .margin(Margin::symmetric(10, 0))
-                .vertical_align(Align::Center)
+                .align(egui::Align2::LEFT_CENTER)
                 .min_size(vec2(0.0, look::HEIGHT))
                 .desired_width(ui.available_width() - 6.0 - look::width(ui, false, "Select"));
             let response = ui.add(edit);

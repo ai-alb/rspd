@@ -4,10 +4,12 @@
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, PointerButton, Rect, Response, Sense, Stroke, StrokeKind};
 
+use super::drag::{self, Drag, Marquee, Mouse};
 use super::glyph::{self, Glyph};
 use super::theme;
+use crate::model::edit;
 use crate::model::page::{Item, Page, PageSrc};
 use crate::model::source::SourceKind;
 use crate::thumbs::{bucket, Thumb, Thumbs};
@@ -39,6 +41,12 @@ pub enum Action {
     Rotate(usize, u16),
     Duplicate(usize),
     Remove(usize),
+    /// A dragged card (or the selected block) was dropped on card `to`.
+    Drop { from: usize, to: usize },
+    /// The marquee box now meets these cards; the selection is the cards selected at its start (additive) plus these.
+    Marquee { hit: Vec<usize> },
+    /// Click on empty space: select none.
+    ClearSelection,
 }
 
 /// Keyboard focus and scroll request, from the app.
@@ -75,9 +83,13 @@ fn metrics(avail: f32, card_min: f32) -> Metrics {
 
 /// Draws the cards in view and asks `thumbs` for the pictures near the view.
 /// `show_orig` = the badge with the original file type and size.
-pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs, card_min: f32, nav: Nav) -> Out {
+pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs, card_min: f32, nav: Nav, mouse: &mut Mouse) -> Out {
     if items.is_empty() {
+        *mouse = Mouse::default();
         return Out { action: None, cols: 1 };
+    }
+    if mouse.marquee.as_ref().is_some_and(|mq| mq.released) {
+        mouse.marquee = None;
     }
     let mut action = None;
     let avail = ui.available_width();
@@ -87,6 +99,14 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     let height = TOP + rows as f32 * step - GAP + BOTTOM;
     let (area, _) = ui.allocate_exact_size(vec2(avail, height), Sense::hover());
     let clip = ui.clip_rect();
+    // empty space between and below the cards: a drag there is a marquee, a click clears the selection
+    // (html `mousedown` on `main`). The cards are added after it, so they get the pointer first.
+    let ground = Rect::from_min_max(area.min, pos2(area.right(), area.bottom().max(clip.bottom())));
+    let bg = ui.interact(ground, ui.id().with("grid ground"), Sense::click_and_drag());
+    let from_drag = mouse.drag.as_ref().map(|d| d.from);
+    let block = from_drag.is_some_and(|from| edit::drags_block(items, from));
+    let idle = mouse.drag.is_none() && mouse.marquee.is_none();
+    let mut started = None;
     let first = (((clip.top() - area.top() - TOP) / step).floor().max(0.0)) as usize;
     let last = ((((clip.bottom() - area.top() - TOP) / step).ceil().max(0.0)) as usize).min(rows);
     for row in first..last {
@@ -99,13 +119,19 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
             let thumb = thumbs.get(item.page.id);
             let rect = Rect::from_min_size(min, vec2(m.card_w, m.card_h));
             let ring = nav.ring && nav.focus == Some(index);
-            card(ui, rect, &Cell { m: &m, index, last: items.len() - 1, show_orig, ring }, item, thumb, &mut action);
+            let faded = from_drag.is_some_and(|from| index == from || (block && item.sel));
+            let cell = Cell { m: &m, index, last: items.len() - 1, show_orig, ring, faded, idle };
+            card(ui, rect, &cell, item, thumb, &mut action, &mut started);
         }
     }
     if let Some(i) = nav.reveal.filter(|&i| i < items.len()) {
-        let (row, col) = (i / m.cols, i % m.cols);
-        let min = pos2(area.left() + col as f32 * (m.card_w + GAP), area.top() + TOP + row as f32 * step);
-        ui.scroll_to_rect(Rect::from_min_size(min, vec2(m.card_w, m.card_h)).expand(GAP), None);
+        ui.scroll_to_rect(card_rect(area.min, &m, i).expand(GAP), None);
+    }
+    let geo = Geo { area, clip, m: &m };
+    if let Some(pointer_action) = pointer(ui, items, mouse, &bg, started, &geo) {
+        if action.is_none() {
+            action = Some(pointer_action);
+        }
     }
 
     // pages to render: the rows in view and AHEAD px around them, the middle of the view first
@@ -122,6 +148,87 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     Out { action, cols: m.cols }
 }
 
+/// Where the grid is on screen.
+struct Geo<'a> {
+    area: Rect,
+    /// The part of the grid that is in view.
+    clip: Rect,
+    m: &'a Metrics,
+}
+
+/// Box of card `i`, `min` = top left of the grid.
+fn card_rect(min: egui::Pos2, m: &Metrics, i: usize) -> Rect {
+    let (row, col) = (i / m.cols, i % m.cols);
+    let at = min + vec2(col as f32 * (m.card_w + GAP), TOP + row as f32 * (m.card_h + GAP));
+    Rect::from_min_size(at, vec2(m.card_w, m.card_h))
+}
+
+/// The card under a point (`x`, `y` from the top left of the grid), none in the gaps.
+fn card_at(x: f32, y: f32, m: &Metrics, len: usize) -> Option<usize> {
+    let y = y - TOP;
+    if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 {
+        return None;
+    }
+    let (step_x, step_y) = (m.card_w + GAP, m.card_h + GAP);
+    let (col, row) = ((x / step_x).floor() as usize, (y / step_y).floor() as usize);
+    if col >= m.cols || x - col as f32 * step_x > m.card_w || y - row as f32 * step_y > m.card_h {
+        return None;
+    }
+    Some(row * m.cols + col).filter(|&i| i < len)
+}
+
+/// Card drag, marquee and click on empty space, once per frame. Draws the drop bar and the marquee box.
+fn pointer(ui: &egui::Ui, items: &[Item], mouse: &mut Mouse, bg: &Response, started: Option<usize>, geo: &Geo) -> Option<Action> {
+    let (area, m) = (geo.area, geo.m);
+    let (at, down, keys) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.modifiers));
+    let additive = keys.ctrl || keys.command || keys.shift;
+    if let Some(from) = started {
+        mouse.drag = Some(Drag { from, over: None });
+        mouse.marquee = None;
+    } else if mouse.drag.is_none() && mouse.marquee.is_none() && bg.drag_started_by(PointerButton::Primary) {
+        if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
+            let base = items.iter().map(|item| additive && item.sel).collect();
+            mouse.marquee = Some(Marquee { start: origin - area.min, base, released: false });
+        }
+    }
+
+    if let Some(d) = &mut mouse.drag {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if let Some(p) = at {
+            // the last card stays the target while the pointer is in a gap, none once it leaves the grid (html `dragleave`)
+            if area.intersect(geo.clip).contains(p) {
+                d.over = card_at(p.x - area.left(), p.y - area.top(), m, items.len()).or(d.over);
+            } else {
+                d.over = None;
+            }
+            drag::autoscroll(ui, p.y, geo.clip);
+        }
+        let (from, over) = (d.from, d.over);
+        if !down {
+            mouse.drag = None;
+            return over.filter(|&to| edit::drop_side(items, from, to).is_some()).map(|to| Action::Drop { from, to });
+        }
+        if let Some((to, side)) = over.and_then(|to| edit::drop_side(items, from, to).map(|side| (to, side))) {
+            drag::drop_bar(ui.painter(), card_rect(area.min, m, to), side);
+        }
+        return None;
+    }
+
+    if let Some(mq) = &mut mouse.marquee {
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        mq.released = !down;
+        let p = at?;
+        let boxed = Rect::from_two_pos(area.min + mq.start, p);
+        drag::marquee_box(ui.painter(), boxed);
+        drag::autoscroll(ui, p.y, geo.clip);
+        let r = boxed.translate(-area.min.to_vec2());
+        let hit = edit::cards_in((r.left(), r.top(), r.right(), r.bottom()), m.cols, m.card_w, m.card_h, GAP, TOP, items.len());
+        return Some(Action::Marquee { hit });
+    }
+
+    (bg.clicked() && !additive).then_some(Action::ClearSelection)
+}
+
 /// Where a card is in the list.
 struct Cell<'a> {
     m: &'a Metrics,
@@ -129,19 +236,32 @@ struct Cell<'a> {
     last: usize,
     show_orig: bool,
     ring: bool,
+    /// Part of what is being dragged (html `li.drag`).
+    faded: bool,
+    /// No drag or marquee running: hover buttons and the grab cursor show.
+    idle: bool,
 }
 
-fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Option<Thumb>, action: &mut Option<Action>) {
+fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Option<Thumb>, action: &mut Option<Action>, started: &mut Option<usize>) {
     let (m, index, show_orig) = (cell.m, cell.index, cell.show_orig);
     let page = &item.page;
     let id = Id::unique(("card", page.id));
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, Sense::click_and_drag());
     let hovered = ui.rect_contains_pointer(rect);
+    if response.drag_started_by(PointerButton::Primary) {
+        *started = Some(index);
+    }
+    if response.hovered() && cell.idle {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab); // html `li{cursor:grab}`
+    }
     if response.clicked() {
         let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
         *action = Some(Action::Click { index, ctrl, shift });
     }
-    let painter = ui.painter().clone();
+    let mut painter = ui.painter().clone();
+    if cell.faded {
+        painter.multiply_opacity(drag::DRAG_OPACITY);
+    }
     // html `li.sel`: 16 % blue over the card, blue border with a 1 px ring
     let (fill, line) = if item.sel {
         (theme::mix(theme::ACCENT, theme::SURF, 0.16), theme::ACCENT_TEXT)
@@ -234,7 +354,7 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     painter.galley(pos2(name_box.left(), name_box.center().y - galley.size().y / 2.0), galley, theme::TEXT);
     ui.interact(name_box, id.with("name"), Sense::hover()).on_hover_text(tip);
 
-    if hovered {
+    if hovered && cell.idle {
         buttons(ui, rect, id, cell, action);
     }
 }

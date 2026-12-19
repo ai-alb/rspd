@@ -286,3 +286,89 @@ pub fn sort_message(how: Sort, part: bool) -> String {
     let word = if how.interleaves() { "Interleaved" } else { "Sorted" };
     format!("{word}{}", if part { " the selected pages." } else { "." })
 }
+
+/// The selected pages move as one block, in their order, to the target card `to` (html `moveSel`).
+/// Same landing rule as a single move: dragging down (`from < to`) lands after the target, up lands before it.
+/// Returns how many pages moved; 0 when the target is itself selected (nothing happens).
+pub fn move_block(items: &mut Vec<Item>, from: usize, to: usize) -> usize {
+    if from >= items.len() || to >= items.len() || items[to].sel {
+        return 0;
+    }
+    let before = items[..to].iter().filter(|item| item.sel).count();
+    let at = to - before + usize::from(from < to);
+    let (group, mut rest): (Vec<Item>, Vec<Item>) = std::mem::take(items).into_iter().partition(|item| item.sel);
+    let moved = group.len();
+    let tail = rest.split_off(at);
+    rest.extend(group);
+    rest.extend(tail);
+    *items = rest;
+    moved
+}
+
+/// Which side of the card under the pointer the drop bar goes on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Before,
+    After,
+}
+
+/// True when dragging card `from` moves the whole selection (html: the card is selected and 2+ are selected).
+pub fn drags_block(items: &[Item], from: usize) -> bool {
+    items.get(from).is_some_and(|item| item.sel) && selected(items) > 1
+}
+
+/// Drop bar side for card `from` dragged over card `over` (html `ondragover`). `None` = a drop would do nothing,
+/// so no bar: over the dragged card itself, or over a card of the dragged block.
+pub fn drop_side(items: &[Item], from: usize, over: usize) -> Option<Side> {
+    let target = items.get(over)?;
+    items.get(from)?;
+    let nothing = if drags_block(items, from) { target.sel } else { from == over };
+    if nothing {
+        None
+    } else if from < over {
+        Some(Side::After)
+    } else {
+        Some(Side::Before)
+    }
+}
+
+/// Marquee result (html `upd`): a card is selected when the box meets it, or it was selected when the marquee
+/// began and the keys made it additive (`base`).
+pub fn marquee_apply(items: &mut [Item], base: &[bool], hit: &[usize]) {
+    for (i, item) in items.iter_mut().enumerate() {
+        item.sel = base.get(i).copied().unwrap_or(false);
+    }
+    for &i in hit {
+        if let Some(item) = items.get_mut(i) {
+            item.sel = true;
+        }
+    }
+}
+
+/// Indices of the cards that the box `(left, top, right, bottom)` meets (touching counts, as html `getBoundingClientRect`).
+/// Coordinates are relative to the top left of the grid. Cards are `card_w` x `card_h`, `gap` apart, `top` below the grid start.
+pub fn cards_in(boxed: (f32, f32, f32, f32), cols: usize, card_w: f32, card_h: f32, gap: f32, top: f32, len: usize) -> Vec<usize> {
+    let (l, t, r, b) = boxed;
+    let (step_x, step_y) = (card_w + gap, card_h + gap);
+    if cols == 0 || len == 0 || step_x <= 0.0 || step_y <= 0.0 || b < top || r < 0.0 {
+        return Vec::new();
+    }
+    let row0 = ((t - top - card_h) / step_y).floor().max(0.0) as usize;
+    let row1 = ((b - top) / step_y).floor().max(0.0) as usize;
+    let col0 = ((l - card_w) / step_x).floor().max(0.0) as usize;
+    let col1 = ((r / step_x).floor().max(0.0) as usize).min(cols - 1);
+    let mut hit = Vec::new();
+    for row in row0..=row1 {
+        for col in col0..=col1 {
+            let index = row * cols + col;
+            if index >= len {
+                break;
+            }
+            let (cl, ct) = (col as f32 * step_x, top + row as f32 * step_y);
+            if !(cl + card_w < l || cl > r || ct + card_h < t || ct > b) {
+                hit.push(index);
+            }
+        }
+    }
+    hit
+}
