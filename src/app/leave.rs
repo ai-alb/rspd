@@ -37,7 +37,7 @@ impl App {
             .shadow(shadow);
         let mut answer = None;
         egui::Window::new("Close")
-            .id(egui::Id::new("leave window"))
+            .id(egui::Id::unique("leave window"))
             .order(egui::Order::Foreground)
             .title_bar(false)
             .resizable(false)
