@@ -3,12 +3,14 @@
 //! blank pages are empty pages. Pages used twice share their data.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 
-use pdf_writer::{Content, Finish, Name, Pdf as Out, Rect, Ref, TextStr};
+use pdf_writer::{Content, Finish, Name, Rect, Ref, TextStr};
 
 use super::copier::{Alloc, Copier};
 use super::imgpage::{self, Img};
+use super::sink::Sink;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -85,13 +87,14 @@ pub fn page_dims(w: f32, h: f32, o: &Options) -> (f32, f32, f32) {
 /// `Err` text `Cancelled` when `progress` returned false.
 pub const CANCELLED: &str = "Cancelled";
 
-/// `progress(done, total)` is called before each page; return false to stop.
-pub fn build(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<Vec<u8>, String> {
-    crate::guard::run(|| build_pdf(list, o, progress)).unwrap_or_else(|_| Err("A page could not be copied (internal error). Nothing was saved.".to_owned()))
+/// Writes the PDF to `w` as it is made (R8: the file is never whole in memory) and returns its size.
+/// `progress(done, total)` is called before each page; return false to stop. On `Err` what `w` got is garbage.
+pub fn build(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
+    crate::guard::run(|| build_pdf(list, o, w, progress)).unwrap_or_else(|_| Err("A page could not be copied (internal error). Nothing was saved.".to_owned()))
 }
 
-fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<Vec<u8>, String> {
-    let mut out = Out::new();
+fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
+    let mut out = Sink::new(w);
     let mut alloc = Alloc::new();
     let catalog = alloc.next();
     let tree = alloc.next();
@@ -103,6 +106,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
         if !progress(n, list.len()) {
             return Err(CANCELLED.into());
         }
+        out.ok()?;
         let id = alloc.next();
         kids.push(id);
         match &page.src {
@@ -142,7 +146,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
         }
     }
     for copier in copiers.values_mut() {
-        copier.finish(&mut out, &mut alloc);
+        copier.finish(&mut out, &mut alloc)?;
     }
     // R10: a stream that did not decrypt would leave blank or broken pages with no word: nothing is saved instead
     if copiers.values().any(|c| c.unreadable() > 0) {
@@ -153,11 +157,11 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
     let mut doc = out.document_info(info);
     doc.title(TextStr(&o.title)).producer(TextStr("PDF Page Sorter")).creator(TextStr("PDF Page Sorter"));
     doc.finish();
-    Ok(out.finish())
+    out.finish()
 }
 
 /// A page with the picture centred and as large as the margins allow (html `drawImage`).
-fn image_page(out: &mut Out, alloc: &mut Alloc, id: Ref, tree: Ref, img: Img, own: u16, o: &Options) {
+fn image_page(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, tree: Ref, img: Img, own: u16, o: &Options) {
     // the page box is made for the picture as shown; a picture that is stored sideways (EXIF turn) gets the
     // box turned back, and the page turn shows it upright
     let sideways = img.turn == 90 || img.turn == 270;

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::imgest::jpg_bpp;
 use super::pdf::{self, Options};
+use super::sink::Count;
 use crate::io::imghead::ImgKind;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -20,8 +21,9 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn 
     let copied: Vec<(Arc<Page>, u16)> = list.iter().filter(|(page, _)| !matches!(page.src, PageSrc::Image { .. })).cloned().collect();
     let mut total = 0.0_f64;
     if !copied.is_empty() {
-        let out = pdf::build(&copied, &Options::default(), &mut |_, _| !stop()).ok()?;
-        total += out.len() as f64;
+        let mut size = Count(0);
+        pdf::build(&copied, &Options::default(), &mut size, &mut |_, _| !stop()).ok()?;
+        total += size.0 as f64;
     } else {
         // header, catalog and page tree of a file with only pictures
         total += 1500.0;

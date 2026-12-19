@@ -10,7 +10,9 @@ use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
 use pdf_writer::types::Predictor;
-use pdf_writer::{Filter, Finish, Name, Pdf as Out, Ref};
+use pdf_writer::{Filter, Finish, Name, Ref};
+
+use super::sink::Sink;
 
 use super::copier::Alloc;
 use super::pdf::Mode;
@@ -27,7 +29,7 @@ pub struct Img {
     pub turn: u16,
 }
 
-pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8) -> Result<Img, String> {
+pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8) -> Result<Img, String> {
     if mode == Mode::Jpeg {
         return recompressed(out, alloc, data, quality);
     }
@@ -90,7 +92,7 @@ pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode
 
 /// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
 /// encode as an RGB JPEG of `quality`.
-fn recompressed(out: &mut Out, alloc: &mut Alloc, data: &[u8], quality: u8) -> Result<Img, String> {
+fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], quality: u8) -> Result<Img, String> {
     let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
@@ -139,7 +141,7 @@ fn flate(d: &[u8]) -> Vec<u8> {
 }
 
 /// Decode, turn upright, store lossless.
-fn decoded(out: &mut Out, alloc: &mut Alloc, data: &[u8]) -> Result<Img, String> {
+fn decoded(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8]) -> Result<Img, String> {
     let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);

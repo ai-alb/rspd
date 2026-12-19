@@ -10,6 +10,7 @@ pub mod names;
 pub mod orig;
 pub mod pdf;
 pub mod render;
+pub mod sink;
 pub mod split;
 pub mod webp;
 pub mod zip;

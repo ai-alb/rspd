@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use hayro_syntax::object::{Array, Dict, MaybeRef, Number, Object, ObjectIdentifier, ObjRef, Stream};
 use hayro_syntax::page::{Page, Rotation};
 use hayro_syntax::Pdf;
-use pdf_writer::{Name, Null, Obj, Pdf as Out, Rect, Ref, Str};
+use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
+
+use super::sink::Sink;
 
 /// Deepest direct nesting copied (the parser itself stops at 512); deeper is written as null.
 /// 256 levels use well under 1 MB of the 2 MB worker stack.
@@ -55,7 +57,7 @@ impl<'a> Copier<'a> {
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    pub fn page(&mut self, out: &mut Out, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16) {
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16) {
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
@@ -104,8 +106,9 @@ impl<'a> Copier<'a> {
     }
 
     /// Writes every object the pages written so far point to (and the objects those point to).
-    pub fn finish(&mut self, out: &mut Out, alloc: &mut Alloc) {
+    pub fn finish(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc) -> Result<(), String> {
         while let Some((src, dst)) = self.queue.pop() {
+            out.ok()?;
             let id = ObjectIdentifier::new(src.obj_number, src.gen_number);
             match self.pdf.xref().get::<Object<'_>>(id) {
                 Some(Object::Stream(stream)) => self.stream(out, alloc, &stream, dst),
@@ -114,6 +117,7 @@ impl<'a> Copier<'a> {
                 None => out.indirect(dst).primitive(Null),
             }
         }
+        Ok(())
     }
 
     fn map_ref(&mut self, r: ObjRef, alloc: &mut Alloc) -> Ref {
@@ -173,7 +177,7 @@ impl<'a> Copier<'a> {
         }
     }
 
-    fn stream(&mut self, out: &mut Out, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {
+    fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {
         let data = s.raw_data();
         // an empty stream with a declared length above 32 bytes (an AES stream with no content is 32) did not decrypt
         if data.is_empty() && s.dict().get::<u32>(b"Length").is_some_and(|n| n > 32) {
