@@ -162,7 +162,7 @@ pub fn password(ctx: &egui::Context, ask: &mut PasswordAsk) -> PasswordAnswer {
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(14.0);
             let mut open = enter;
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            look::button_row(ui, |ui| {
                 open |= look::flow(ui, Role::Primary, None, "Open", "Open the PDF with this password", true);
                 if look::flow(ui, Role::Secondary, None, "Cancel", "Skip this file (Esc)", true) {
                     answer = PasswordAnswer::Cancelled;

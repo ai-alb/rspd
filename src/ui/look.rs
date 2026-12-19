@@ -95,6 +95,13 @@ pub fn button(ui: &mut egui::Ui, rect: Rect, role: Role, icon: Option<glyph::Gly
     response.clicked() && enabled
 }
 
+/// The button row of a dialog: right aligned, exactly one button high. A bare `with_layout` takes all the free height
+/// of a window, which stretched the Close box to a tall empty panel.
+pub fn button_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let size = vec2(ui.available_width(), 38.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add);
+}
+
 /// A dialog button (html `.dlg button`): at least 90 px wide, 38 px high.
 pub fn dialog_button(ui: &mut egui::Ui, role: Role, text: &str, tip: &str) -> bool {
     let size = vec2((width(ui, false, text) + 8.0).max(90.0), 38.0);

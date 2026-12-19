@@ -1,6 +1,6 @@
 //! The box shown while a job runs: the window below is locked, only Cancel works (S9, html `#progw`).
 
-use eframe::egui::{self, vec2, Align, Align2, Color32, Layout, Margin, Order, Pos2, ProgressBar, RichText, Sense, Stroke};
+use eframe::egui::{self, vec2, Align2, Color32, Margin, Order, Pos2, ProgressBar, RichText, Sense, Stroke};
 
 use super::look::{self, Role};
 use super::theme;
@@ -53,7 +53,7 @@ pub fn show(ctx: &egui::Context, busy: &Busy<'_>) -> bool {
             }
             if busy.can_cancel {
                 ui.add_space(14.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                look::button_row(ui, |ui| {
                     cancel = look::flow(ui, Role::Secondary, None, "Cancel", busy.cancel_tip, true);
                 });
             }

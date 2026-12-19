@@ -1,6 +1,6 @@
 //! Closing the window while pages are loaded asks first (html `beforeunload`, 1433). Child of `app.rs`.
 
-use eframe::egui::{self, vec2, Align, Align2, Layout, RichText};
+use eframe::egui::{self, vec2, Align2, RichText};
 
 use super::App;
 use crate::ui::look::{self, Role};
@@ -51,7 +51,7 @@ impl App {
                     ui.label(RichText::new("An export is running. If you close now, the file being written stays incomplete.").font(theme::regular(13.0)).color(theme::TEXT));
                 }
                 ui.add_space(16.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                look::button_row(ui, |ui| {
                     if look::dialog_button(ui, Role::Danger, "Close", "Close the window and lose the page list") {
                         answer = Some(Leave::Confirmed);
                     }
