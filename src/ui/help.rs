@@ -128,7 +128,11 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
         .corner_radius(12)
         .inner_margin(Margin::symmetric(18, 16))
         .shadow(shadow);
-    let tall = (ctx.content_rect().height() - 120.0).max(200.0);
+    // a box in the middle, not the whole window height: html `.help-pop` is max-height min(80vh, 640px); the header, the
+    // reset button and the frame margins take about 112 px of that, the rest scrolls
+    let screen = ctx.content_rect();
+    let tall = ((screen.height() * 0.8).min(640.0) - 112.0).max(160.0);
+    let wide = (screen.width() - 48.0).clamp(320.0, 600.0);
     let shown = egui::Window::new("Help")
         .id(egui::Id::unique("help window"))
         .title_bar(false)
@@ -137,7 +141,7 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(520.0);
+            ui.set_width(wide);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("How it works").font(theme::semibold(16.8)).color(theme::TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
