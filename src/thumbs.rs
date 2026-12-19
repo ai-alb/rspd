@@ -282,7 +282,7 @@ impl Drop for DecodeSlot {
 fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     // full decode + shrink copy: about 5 bytes a pixel
     let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * 5);
-    let mut img = image::load_from_memory(data).ok()?;
+    let mut img = crate::io::decode::load(data).ok()?;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return None;

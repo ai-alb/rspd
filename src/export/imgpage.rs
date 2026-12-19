@@ -5,11 +5,10 @@
 //! - a JPEG that cannot go in as it is (mirrored turn, 12 / 16 bit) is turned upright and encoded as JPEG again,
 //! - everything else is decoded and stored lossless (Flate), alpha as a soft mask.
 
-use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageReader};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
 use pdf_writer::types::Predictor;
 use pdf_writer::{Filter, Finish, Name, Pdf as Out, Ref};
 
@@ -92,7 +91,7 @@ pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode
 /// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
 /// encode as an RGB JPEG of `quality`.
 fn recompressed(out: &mut Out, alloc: &mut Alloc, data: &[u8], quality: u8) -> Result<Img, String> {
-    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
@@ -141,7 +140,7 @@ fn flate(d: &[u8]) -> Vec<u8> {
 
 /// Decode, turn upright, store lossless.
 fn decoded(out: &mut Out, alloc: &mut Alloc, data: &[u8]) -> Result<Img, String> {
-    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;

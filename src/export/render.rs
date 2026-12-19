@@ -193,7 +193,7 @@ fn on_white(img: DynamicImage) -> Result<RgbImage, String> {
 
 /// A picture: EXIF turn, own turn, shrunk to the limit of `dpi`, never enlarged (html `pageCanvas`, kind `img`).
 fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
-    let img = image::load_from_memory(data).map_err(|e| format!("Could not read the picture: {e}"))?;
+    let img = crate::io::decode::load(data).map_err(|e| format!("Could not read the picture: {e}"))?;
     let img = turn(on_white(orient::apply(img, exif))?, own);
     let (w, h) = img.dimensions();
     let k = imgs::pic_scale(dpi, f64::from(w), f64::from(h));
