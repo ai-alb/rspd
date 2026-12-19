@@ -1,6 +1,12 @@
 //! Facts read from a PDF page for the image export: how sharp its best picture is (html `nativeScale`, 1459-1575)
 //! and whether the page is one plain JPEG whose bytes can be saved untouched (html `rawOk` + `rawVerify`, 1172-1198).
 
+use hayro::hayro_interpret::font::GlyphRun;
+use hayro::hayro_interpret::kurbo::{BezPath, Rect};
+use hayro::hayro_interpret::{
+    interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache, InterpreterSettings,
+    SoftMask, TransformExt,
+};
 use hayro_syntax::content::ops::TypedInstruction;
 use hayro_syntax::content::TypedIter;
 use hayro_syntax::object::{Dict, Name, Stream};
@@ -139,16 +145,77 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, budge
     true
 }
 
+/// Device for the hayro interpreter that only reports what is drawn (R6). The interpreter follows forms, tiling patterns,
+/// Type3 glyphs and annotation appearances, which the operator walk does not see into (hayro-interpret 0.10.0
+/// `Device::draw_image`, `interpret_annotation`).
+struct Probe<'f> {
+    seen: &'f mut dyn FnMut(Seen),
+}
+
+impl<'a> Device<'a> for Probe<'_> {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {
+        (self.seen)(Seen::Paint);
+    }
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
+    fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, mode: &DrawMode) {
+        if !matches!(mode, DrawMode::Invisible) {
+            (self.seen)(Seen::Text);
+        }
+    }
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        let pic = match &image {
+            Image::Raster(r) => pic_of(r.stream()),
+            Image::Stencil(s) => pic_of(s.stream()),
+        };
+        // hayro hands over the matrix of the picture's pixel space; the walk's matrix is the unit square
+        let [a, b, c, d, e, f] = props.transform.as_coeffs();
+        let m = [a * pic.w, b * pic.w, c * pic.h, d * pic.h, e, f];
+        (self.seen)(Seen::Image { m, pic });
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// The operator walk cannot see pictures inside annotations or tiling patterns: those pages go through the interpreter.
+fn needs_probe(page: &Page<'_>) -> bool {
+    page.raw().contains_key(b"Annots") || page.resources().patterns.entries().next().is_some()
+}
+
+/// Reports what the page draws. `false` = the walk ran out of work budget, what was reported is incomplete. The probe
+/// has the same exposure to hostile PDFs as the page render itself.
+fn scan(page: &Page<'_>, seen: &mut dyn FnMut(Seen)) -> bool {
+    if needs_probe(page) {
+        let (w, h) = page.render_dimensions();
+        let cache = InterpreterCache::new();
+        let mut ctx = Context::new(
+            page.initial_transform(true).to_kurbo(),
+            Rect::new(0.0, 0.0, f64::from(w), f64::from(h)),
+            &cache,
+            page.xref(),
+            InterpreterSettings::default(),
+        );
+        interpret_page(page, &mut ctx, &mut Probe { seen });
+        return true;
+    }
+    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), seen)
+}
+
+/// Pixels per point of a drawn picture along its sharper axis (a stretched picture keeps its finer side).
+fn sharp(m: &Mat, pic: &Pic) -> f64 {
+    let (dx, dy) = (m[0].hypot(m[1]), m[2].hypot(m[3]));
+    let sx = if pic.w > 0.0 && dx > 0.0 { pic.w / dx } else { 0.0 };
+    let sy = if pic.h > 0.0 && dy > 0.0 { pic.h / dy } else { 0.0 };
+    sx.max(sy)
+}
+
 /// Pixels per point of the sharpest picture on the page, `None` when it draws none (html `nativeScale`).
 pub fn native_scale(page: &Page<'_>) -> Option<f64> {
     let mut best = 0.0_f64;
     // a walk cut short by the budget keeps what it saw
-    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), &mut |s| {
+    scan(page, &mut |s| {
         if let Seen::Image { m, pic } = s {
-            let d = m[0].hypot(m[1]);
-            if pic.w > 0.0 && d > 0.0 {
-                best = best.max(pic.w / d);
-            }
+            best = best.max(sharp(&m, &pic));
         }
     });
     (best > 0.0).then_some(best)
@@ -158,13 +225,10 @@ pub fn native_scale(page: &Page<'_>) -> Option<f64> {
 /// (html `analyzePdf` info + `nativeScale`, one walk for both). `None` for a page without pictures.
 pub fn picture_facts(page: &Page<'_>) -> (Option<Pic>, Option<f64>) {
     let (mut best, mut count, mut native) = (None::<Pic>, 0_usize, 0.0_f64);
-    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), &mut |s| {
+    scan(page, &mut |s| {
         if let Seen::Image { m, pic } = s {
             count += 1;
-            let d = m[0].hypot(m[1]);
-            if pic.w > 0.0 && d > 0.0 {
-                native = native.max(pic.w / d);
-            }
+            native = native.max(sharp(&m, &pic));
             if best.map_or(true, |b| pic.w * pic.h > b.w * b.h) {
                 best = Some(pic);
             }
@@ -226,7 +290,7 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     let (mut cover, mut text, mut paint) = (false, false, false);
     // R22: every picture drawn counts (inline ones too), and the one drawn must be this stream
     let (mut images, mut drawn) = (0_usize, 0_u64);
-    let complete = walk(page.typed_operations(), &res.x_objects, IDENTITY, 0, &mut WALK_BUDGET.clone(), &mut |s| match s {
+    let complete = scan(page, &mut |s| match s {
         Seen::Text => text = true,
         Seen::Paint => paint = true,
         Seen::Image { m, pic } => {
