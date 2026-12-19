@@ -1,6 +1,6 @@
 //! Size of the PDF the pages would give (html `estimate`, 1090-1266). Pages of PDFs and blank pages are counted
 //! by really copying them (the same code as the export, so shared fonts and repeated pages cost what they cost);
-//! pictures by the html figures: PNG and JPEG file size, GIF x 1.5, BMP x 0.4, the rest pixels x 0.4 bytes.
+//! pictures: PNG and JPEG file size, GIF x 1.5 (html figure), BMP x 0.8 and WebP / AVIF pixels x 2.5 (stored as Flate, measured).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,8 +12,11 @@ use crate::io::imghead::ImgKind;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
-/// Bytes per pixel of a typical photo as JPEG at quality 0.92 (html `jpgBpp(.92)`, table value 0.4).
-const PHOTO_BPP: f64 = 0.4;
+/// Bytes per pixel of a colour photo stored as Flate RGB. Measured s53 (zlib 6 on skimage astronaut / chelsea / coffee):
+/// 2.35 - 2.56; drawings and screenshots 1.0 - 1.2, so a flat WebP shows more than it takes. Over rather than under.
+const FLATE_PHOTO_BPP: f64 = 2.5;
+/// Flate of a BMP photo = 0.8 of the file (an uncompressed BMP is the raw pixels; same measurement, ratio 0.78 - 0.85).
+const FLATE_BMP: f64 = 0.8;
 
 /// The estimated size, `None` when stopped (`stop` returned true) or a page could not be copied. `jpeg` = the PDF option
 /// `Compressed JPEG` with `quality` 50 to 100: every picture counts by pixels x bytes per pixel (html `O.mode === 'jpeg'`).
@@ -45,9 +48,10 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn 
         } else {
             match info.kind {
                 ImgKind::Png | ImgKind::Jpeg => bytes,
+                // these kinds are stored decoded as Flate, not re-encoded as the html does (R57)
                 ImgKind::Gif => bytes * 1.5,
-                ImgKind::Bmp => bytes * 0.4,
-                ImgKind::Webp | ImgKind::Avif => pixels * PHOTO_BPP,
+                ImgKind::Bmp => bytes * FLATE_BMP,
+                ImgKind::Webp | ImgKind::Avif => pixels * FLATE_PHOTO_BPP,
             }
         };
         // one page dictionary and content stream per picture page

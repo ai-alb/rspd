@@ -26,7 +26,10 @@ pub struct PvSave {
 impl App {
     /// The eye button of card `i`.
     pub(super) fn open_preview(&mut self, i: usize) {
-        if i < self.items.len() && self.export.is_none() && self.split.is_none() && self.scan.is_none() {
+        if self.adder.busy() {
+            // pages land in the list when the adder is done and shift the index the preview holds (R45)
+            self.say("Wait until the files being added are done, then open the preview again.", true);
+        } else if i < self.items.len() && self.export.is_none() && self.split.is_none() && self.scan.is_none() {
             self.preview = Some(i);
             self.pv_view = PvView::default();
         }

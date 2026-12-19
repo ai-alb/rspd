@@ -264,7 +264,8 @@ impl App {
     /// Not while a text box has the keys (password, page box) or the password box is open.
     fn keys(&mut self, ui: &egui::Ui, ctx: &egui::Context) {
         use egui::Key;
-        let zoom_step = ui.input(|i| i.zoom_delta());
+        // the open preview zooms on the same Ctrl+wheel / pinch: the grid size stays (R46)
+        let zoom_step = if self.preview.is_some() { 1.0 } else { ui.input(|i| i.zoom_delta()) };
         if zoom_step > 1.0 {
             self.zoom = (self.zoom + 10.0).min(grid::ZOOM_MAX);
         } else if zoom_step < 1.0 {

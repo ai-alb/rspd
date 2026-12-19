@@ -283,11 +283,13 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     if filters.len() != 1 || filters[0] != Filter::DctDecode || !colour_ok(d) || !decode_plain(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
         return None;
     }
-    // no vector drawing may be on the page (R4); a page with fonts (a text layer, e.g. OCR): the picture must
-    // cover the page and no text may be visible
+    // no vector drawing may be on the page (R4); the picture must cover the page (R52), stand upright, and no text
+    // may be visible
     let (pw, ph) = page.render_dimensions();
     let (pw, ph) = (f64::from(pw), f64::from(ph));
-    let (mut cover, mut text, mut paint) = (false, false, false);
+    let (mut cover, mut text, mut paint, mut upright) = (false, false, false, false);
+    // the probe walk runs in device space (y flipped), the operator walk in user space (R52)
+    let flipped = needs_probe(page);
     // R22: every picture drawn counts (inline ones too), and the one drawn must be this stream
     let (mut images, mut drawn) = (0_usize, 0_u64);
     let complete = scan(page, &mut |s| match s {
@@ -296,13 +298,17 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
         Seen::Image { m, pic } => {
             images += 1;
             drawn = pic.bytes;
-            if m[0].hypot(m[1]) >= pw * 0.9 && m[2].hypot(m[3]) >= ph * 0.9 {
+            let (sw, sh) = (m[0].hypot(m[1]), m[2].hypot(m[3]));
+            // sides between 90 % and 110 % of the page: a small logo or a picture that shows only a part is no scan
+            if sw >= pw * 0.9 && sw <= pw * 1.1 && sh >= ph * 0.9 && sh <= ph * 1.1 {
                 cover = true;
             }
+            // no turn, no mirror: the bare JPEG would come out sideways or flipped
+            upright = m[0] > 0.0 && (m[3] > 0.0) != flipped && m[1].abs() <= m[0].abs() * 0.02 && m[2].abs() <= m[3].abs() * 0.02;
         }
     });
     // a cut walk may have missed vector drawing: render instead
-    if !complete || images != 1 || paint || (!res.fonts.is_empty() && (!cover || text)) {
+    if !complete || images != 1 || paint || !cover || !upright || text {
         return None;
     }
     let bytes = img.raw_data().into_owned();
