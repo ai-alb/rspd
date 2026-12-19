@@ -383,17 +383,21 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     if show_orig {
         let text = match &page.src {
             PageSrc::Image { source } => match &source.kind {
-                SourceKind::Image { info, .. } => Some(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))),
+                SourceKind::Image { info, .. } => {
+                    let tip = format!("Original picture: {} \u{b7} {} \u{d7} {} px \u{b7} {}", info.kind.label(), info.w, info.h, fmt_size(source.bytes));
+                    Some((format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes)), tip))
+                }
                 _ => None,
             },
             PageSrc::Pdf { .. } => page.badge.get().and_then(|b| b.clone()),
             PageSrc::Blank { .. } => None,
         };
-        if let Some(text) = text {
+        if let Some((text, tip)) = text {
             let g = painter.layout_no_wrap(text, theme::semibold(10.88), Color32::from_rgb(0xdb, 0xe3, 0xf0));
             let badge = Rect::from_min_size(pos2(thumb.left() + 6.0, thumb.bottom() - 6.0 - 22.0), vec2(g.size().x + 14.0, 22.0));
             painter.rect_filled(badge, 11.0, Color32::from_rgba_unmultiplied(15, 17, 21, 209));
             painter.galley(badge.center() - g.size() / 2.0, g, theme::TEXT);
+            ui.interact(badge, id.with("badge"), Sense::hover()).on_hover_text(tip);
         }
     }
 

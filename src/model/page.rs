@@ -25,8 +25,8 @@ pub struct Page {
     /// Size as shown before the own turn: points for a PDF page, pixels for a picture.
     pub w: f32,
     pub h: f32,
-    /// Card badge of a PDF page (biggest picture: `JPEG \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
-    pub badge: OnceLock<Option<String>>,
+    /// Card badge of a PDF page (biggest picture): `(text, tooltip)` = (`JPEG \u{b7} 1.2 MB`, `Original picture: JPEG \u{b7} 800 \u{d7} 600 px \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
+    pub badge: OnceLock<Option<(String, String)>>,
     badge_asked: AtomicBool,
 }
 
