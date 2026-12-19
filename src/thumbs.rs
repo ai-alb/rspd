@@ -252,16 +252,7 @@ fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Ve
         let th = ((f64::from(h) * k).round() as u32).max(1);
         img = img.thumbnail(tw, th);
     }
-    img = match info.orient {
-        2 => img.fliph(),
-        3 => img.rotate180(),
-        4 => img.flipv(),
-        5 => img.fliph().rotate270(),
-        6 => img.rotate90(),
-        7 => img.fliph().rotate90(),
-        8 => img.rotate270(),
-        _ => img,
-    };
+    img = crate::io::orient::apply(img, info.orient);
     let rgba = img.to_rgba8();
     let (rw, rh) = (rgba.width(), rgba.height());
     Some((rw, rh, rgba.into_raw()))

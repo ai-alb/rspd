@@ -1,0 +1,165 @@
+//! Facts read from a PDF page for the image export: how sharp its best picture is (html `nativeScale`, 1459-1575)
+//! and whether the page is one plain JPEG whose bytes can be saved untouched (html `rawOk` + `rawVerify`, 1172-1198).
+
+use hayro_syntax::content::ops::TypedInstruction;
+use hayro_syntax::content::TypedIter;
+use hayro_syntax::object::{Dict, Name, Stream};
+use hayro_syntax::page::{Page, Resources, Rotation};
+use hayro_syntax::Filter;
+
+use super::imgpage::jpeg_sof;
+
+/// A 2D matrix `[a b c d e f]` as in a PDF.
+type Mat = [f64; 6];
+const IDENTITY: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+/// Forms inside forms are followed this deep.
+const MAX_FORM_DEPTH: usize = 8;
+
+/// `a` applied first, then `b` (html `mul`).
+fn mul(a: &Mat, b: &Mat) -> Mat {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+/// What a content stream draws, as far as the export cares.
+enum Seen {
+    /// A picture of `w` pixels wide with the matrix it is drawn with.
+    Image { m: Mat, w: f64 },
+    /// Text that is not invisible (render mode other than 3).
+    Text,
+}
+
+fn is_name(d: &Dict<'_>, key: &[u8], want: &[u8]) -> bool {
+    d.get::<Name<'_>>(key).is_some_and(|n| &*n == want)
+}
+
+/// Walks the operators and reports pictures and visible text. Forms are followed with their own matrix.
+fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen: &mut dyn FnMut(Seen)) {
+    let mut m = base;
+    let mut mode = 0_i64;
+    let mut stack: Vec<(Mat, i64)> = Vec::new();
+    while let Some(op) = ops.next() {
+        match op {
+            TypedInstruction::SaveState(_) => stack.push((m, mode)),
+            TypedInstruction::RestoreState(_) => {
+                if let Some((pm, pmode)) = stack.pop() {
+                    m = pm;
+                    mode = pmode;
+                }
+            }
+            TypedInstruction::Transform(t) => {
+                let a = [t.0.as_f64(), t.1.as_f64(), t.2.as_f64(), t.3.as_f64(), t.4.as_f64(), t.5.as_f64()];
+                m = mul(&a, &m);
+            }
+            TypedInstruction::TextRenderingMode(t) => mode = t.0.as_i64(),
+            TypedInstruction::ShowText(_) | TypedInstruction::NextLineAndShowText(_) | TypedInstruction::ShowTextWithParameters(_) | TypedInstruction::ShowTexts(_) => {
+                if mode != 3 {
+                    seen(Seen::Text);
+                }
+            }
+            TypedInstruction::InlineImage(i) => {
+                let d = i.0.dict();
+                let w = d.get::<f64>(b"W").or_else(|| d.get::<f64>(b"Width")).unwrap_or(0.0);
+                seen(Seen::Image { m, w });
+            }
+            TypedInstruction::XObject(x) => {
+                let Some(stream) = xobjs.get::<Stream<'_>>(x.0) else { continue };
+                let d = stream.dict();
+                if is_name(d, b"Subtype", b"Image") {
+                    seen(Seen::Image { m, w: d.get::<f64>(b"Width").unwrap_or(0.0) });
+                } else if is_name(d, b"Subtype", b"Form") && depth < MAX_FORM_DEPTH {
+                    let Ok(data) = stream.decoded() else { continue };
+                    let own = d.get::<hayro_syntax::object::Array<'_>>(b"Matrix").map(|a| a.iter::<f64>().collect::<Vec<_>>());
+                    let fm = match own.as_deref() {
+                        Some([a, b, c, dd, e, f]) => [*a, *b, *c, *dd, *e, *f],
+                        _ => IDENTITY,
+                    };
+                    // the form's own resources, else the ones it sits in
+                    let inner = d.get::<Dict<'_>>(b"Resources").map(|r| Resources::new(r).x_objects);
+                    walk(TypedIter::new(&data), inner.as_ref().unwrap_or(xobjs), mul(&fm, &m), depth + 1, seen);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Pixels per point of the sharpest picture on the page, `None` when it draws none (html `nativeScale`).
+pub fn native_scale(page: &Page<'_>) -> Option<f64> {
+    let mut best = 0.0_f64;
+    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut |s| {
+        if let Seen::Image { m, w } = s {
+            let d = m[0].hypot(m[1]);
+            if w > 0.0 && d > 0.0 {
+                best = best.max(w / d);
+            }
+        }
+    });
+    (best > 0.0).then_some(best)
+}
+
+/// Gray or RGB, also as an ICC profile with 1 or 3 components; CMYK stays out (html `csOk`).
+fn colour_ok(d: &Dict<'_>) -> bool {
+    if let Some(n) = d.get::<Name<'_>>(b"ColorSpace") {
+        return &*n == &b"DeviceRGB"[..] || &*n == &b"DeviceGray"[..];
+    }
+    let Some(a) = d.get::<hayro_syntax::object::Array<'_>>(b"ColorSpace") else { return false };
+    let mut it = a.flex_iter();
+    let is_icc = it.next::<Name<'_>>().is_some_and(|n| &*n == &b"ICCBased"[..]);
+    let comps = it.next::<Stream<'_>>().and_then(|s| s.dict().get::<f64>(b"N"));
+    is_icc && matches!(comps, Some(n) if (n - 1.0).abs() < 0.5 || (n - 3.0).abs() < 0.5)
+}
+
+/// The picture's own bytes when the page is one plain JPEG and nothing else is visible (html `rawOk` + `rawVerify`).
+/// The caller has checked that the own turn is 0. `None` = render the page instead.
+pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
+    if !matches!(page.rotation(), Rotation::None) {
+        return None;
+    }
+    let res = page.resources();
+    // exactly one picture and no form (a form could hold more pictures)
+    let mut found: Option<Stream<'_>> = None;
+    for (name, _) in res.x_objects.entries() {
+        let Some(s) = res.x_objects.get::<Stream<'_>>(&name) else { continue };
+        if is_name(s.dict(), b"Subtype", b"Image") {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(s);
+        } else if is_name(s.dict(), b"Subtype", b"Form") {
+            return None;
+        }
+    }
+    let img = found?;
+    let d = img.dict();
+    let filters = img.filters();
+    if filters.len() != 1 || filters[0] != Filter::DctDecode || !colour_ok(d) || d.contains_key(b"SMask") || d.contains_key(b"Mask") {
+        return None;
+    }
+    // a page with fonts (a text layer, e.g. OCR): the picture must cover the page and no text may be visible
+    if !res.fonts.is_empty() {
+        let (pw, ph) = page.render_dimensions();
+        let (pw, ph) = (f64::from(pw), f64::from(ph));
+        let (mut cover, mut text) = (false, false);
+        walk(page.typed_operations(), &res.x_objects, IDENTITY, 0, &mut |s| match s {
+            Seen::Text => text = true,
+            Seen::Image { m, .. } => {
+                if m[0].hypot(m[1]) >= pw * 0.9 && m[2].hypot(m[3]) >= ph * 0.9 {
+                    cover = true;
+                }
+            }
+        });
+        if !cover || text {
+            return None;
+        }
+    }
+    let bytes = img.raw_data().into_owned();
+    jpeg_sof(&bytes)?;
+    Some(bytes)
+}
