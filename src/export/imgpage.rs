@@ -1,0 +1,260 @@
+//! A picture as an image object of the output PDF (html `embedImage`, 1024-1088).
+//! Nothing is re-encoded when it can be avoided (user: "no quality loss"):
+//! - JPEG (8 bit, baseline or progressive) goes in as the file is; an EXIF turn becomes a page turn (idea I6),
+//! - PNG without alpha, interlace or colour key goes in as its own compressed data (PNG predictor, idea I5),
+//! - everything else is decoded and stored lossless (Flate), alpha as a soft mask.
+
+use std::io::Cursor;
+
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader};
+use pdf_writer::types::Predictor;
+use pdf_writer::{Filter, Finish, Name, Pdf as Out, Ref};
+
+use super::copier::Alloc;
+use crate::io::imghead::{ImgInfo, ImgKind};
+
+/// A picture written into the output.
+#[derive(Clone, Copy)]
+pub struct Img {
+    pub id: Ref,
+    /// Size of the stored pixels (before the page turn).
+    pub w: u32,
+    pub h: u32,
+    /// Turn the page needs to show the picture upright (from EXIF): 0, 90, 180 or 270.
+    pub turn: u16,
+}
+
+pub fn embed(out: &mut Out, alloc: &mut Alloc, data: &[u8], info: &ImgInfo) -> Result<Img, String> {
+    match info.kind {
+        ImgKind::Jpeg => {
+            if let (Some(sof), Some(turn)) = (jpeg_sof(data), exif_turn(info.orient)) {
+                if matches!(sof.comps, 1 | 3 | 4) && sof.precision == 8 {
+                    let id = alloc.next();
+                    let mut x = out.image_xobject(id, data);
+                    x.width(sof.w as i32).height(sof.h as i32).bits_per_component(8);
+                    match sof.comps {
+                        1 => x.color_space().device_gray(),
+                        3 => x.color_space().device_rgb(),
+                        _ => {
+                            x.color_space().device_cmyk();
+                            // CMYK JPEGs store inverted values (what pdf-lib does for every 4 component JPEG)
+                            x.decode([1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
+                        }
+                    }
+                    x.filter(Filter::DctDecode);
+                    x.finish();
+                    return Ok(Img { id, w: sof.w, h: sof.h, turn });
+                }
+            }
+        }
+        ImgKind::Png => {
+            if let Some(p) = png_pass(data) {
+                let id = alloc.next();
+                let mut x = out.image_xobject(id, &p.idat);
+                x.width(p.w as i32).height(p.h as i32).bits_per_component(i32::from(p.depth));
+                let colors = match p.color {
+                    0 => {
+                        x.color_space().device_gray();
+                        1
+                    }
+                    2 => {
+                        x.color_space().device_rgb();
+                        3
+                    }
+                    _ => {
+                        let n = (p.palette.len() / 3).max(1);
+                        x.color_space().indexed(Name(b"DeviceRGB"), n as i32 - 1, &p.palette);
+                        1
+                    }
+                };
+                x.filter(Filter::FlateDecode);
+                x.decode_parms().predictor(Predictor::PngOptimum).colors(colors).bits_per_component(i32::from(p.depth)).columns(p.w as i32);
+                x.finish();
+                return Ok(Img { id, w: p.w, h: p.h, turn: 0 });
+            }
+        }
+        _ => {}
+    }
+    decoded(out, alloc, data)
+}
+
+/// Page turn for an EXIF orientation that is a pure turn; mirrored ones (2, 4, 5, 7) are decoded instead.
+fn exif_turn(orient: u8) -> Option<u16> {
+    match orient {
+        1 => Some(0),
+        3 => Some(180),
+        6 => Some(90),
+        8 => Some(270),
+        _ => None,
+    }
+}
+
+fn flate(d: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(d, 6)
+}
+
+/// Decode, turn upright, store lossless.
+fn decoded(out: &mut Out, alloc: &mut Alloc, data: &[u8]) -> Result<Img, String> {
+    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    img.apply_orientation(orient);
+    let (w, h) = (img.width(), img.height());
+    let gray = !img.color().has_color();
+    // split colour and alpha; an alpha that is 255 everywhere is dropped
+    let (pixels, alpha): (Vec<u8>, Option<Vec<u8>>) = if img.color().has_alpha() {
+        let rgba = img.to_rgba8();
+        if rgba.pixels().all(|p| p.0[3] == 255) {
+            (if gray { img.to_luma8().into_raw() } else { img.to_rgb8().into_raw() }, None)
+        } else {
+            let a: Vec<u8> = rgba.pixels().map(|p| p.0[3]).collect();
+            let c: Vec<u8> = if gray {
+                rgba.pixels().map(|p| p.0[0]).collect()
+            } else {
+                rgba.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]).collect()
+            };
+            (c, Some(a))
+        }
+    } else if gray {
+        (img.to_luma8().into_raw(), None)
+    } else {
+        (img.to_rgb8().into_raw(), None)
+    };
+    let mask = alpha.map(|a| {
+        let id = alloc.next();
+        let body = flate(&a);
+        let mut m = out.image_xobject(id, &body);
+        m.width(w as i32).height(h as i32).bits_per_component(8);
+        m.color_space().device_gray();
+        m.filter(Filter::FlateDecode);
+        m.finish();
+        id
+    });
+    let id = alloc.next();
+    let body = flate(&pixels);
+    let mut x = out.image_xobject(id, &body);
+    x.width(w as i32).height(h as i32).bits_per_component(8);
+    if gray {
+        x.color_space().device_gray();
+    } else {
+        x.color_space().device_rgb();
+    }
+    x.filter(Filter::FlateDecode);
+    if let Some(m) = mask {
+        x.s_mask(m);
+    }
+    x.finish();
+    Ok(Img { id, w, h, turn: 0 })
+}
+
+pub struct Sof {
+    pub precision: u8,
+    pub comps: u8,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Frame header of a JPEG that a PDF can hold as it is (baseline, extended or progressive Huffman).
+pub fn jpeg_sof(d: &[u8]) -> Option<Sof> {
+    if !d.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut at = 2;
+    loop {
+        while *d.get(at)? != 0xFF {
+            at += 1;
+        }
+        while *d.get(at)? == 0xFF {
+            at += 1;
+        }
+        let code = *d.get(at)?;
+        at += 1;
+        match code {
+            0x00 | 0x01 | 0xD0..=0xD8 => continue,
+            0xD9 | 0xDA => return None,
+            _ => {}
+        }
+        let len = usize::from(u16::from_be_bytes([*d.get(at)?, *d.get(at + 1)?]));
+        if len < 2 {
+            return None;
+        }
+        match code {
+            0xC0..=0xC2 => {
+                let b = d.get(at + 2..at + 8)?;
+                let h = u32::from(u16::from_be_bytes([b[1], b[2]]));
+                let w = u32::from(u16::from_be_bytes([b[3], b[4]]));
+                if w == 0 || h == 0 {
+                    return None;
+                }
+                return Some(Sof { precision: b[0], comps: b[5], w, h });
+            }
+            // other frame types (lossless, arithmetic) are not PDF JPEGs
+            0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return None,
+            _ => {}
+        }
+        at += len;
+    }
+}
+
+pub struct PngPass {
+    pub w: u32,
+    pub h: u32,
+    pub depth: u8,
+    /// 0 gray, 2 RGB, 3 palette.
+    pub color: u8,
+    pub palette: Vec<u8>,
+    /// The zlib stream of the file (all IDAT chunks joined).
+    pub idat: Vec<u8>,
+}
+
+/// A PNG whose compressed data a PDF can use unchanged: gray, RGB or palette, no interlace, no colour key.
+pub fn png_pass(d: &[u8]) -> Option<PngPass> {
+    if !d.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    let mut at = 8;
+    let (mut w, mut h, mut depth, mut color) = (0u32, 0u32, 0u8, 0u8);
+    let mut palette = Vec::new();
+    let mut idat = Vec::new();
+    let mut seen_header = false;
+    let mut ended = false;
+    while at + 8 <= d.len() {
+        let len = u32::from_be_bytes(d[at..at + 4].try_into().ok()?) as usize;
+        let kind = &d[at + 4..at + 8];
+        let body = d.get(at + 8..at + 8 + len)?;
+        match kind {
+            b"IHDR" => {
+                if len < 13 || body[10] != 0 || body[11] != 0 || body[12] != 0 {
+                    return None;
+                }
+                w = u32::from_be_bytes(body[0..4].try_into().ok()?);
+                h = u32::from_be_bytes(body[4..8].try_into().ok()?);
+                depth = body[8];
+                color = body[9];
+                seen_header = true;
+            }
+            b"PLTE" => palette = body.to_vec(),
+            b"tRNS" => return None,
+            b"IDAT" => idat.extend_from_slice(body),
+            b"IEND" => {
+                ended = true;
+                break;
+            }
+            _ => {}
+        }
+        at = at.checked_add(12 + len)?;
+    }
+    let depth_ok = match color {
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        2 => matches!(depth, 8 | 16),
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        _ => false,
+    };
+    let palette_ok = color != 3 || (!palette.is_empty() && palette.len() % 3 == 0 && palette.len() / 3 <= 256);
+    if !seen_header || !ended || w == 0 || h == 0 || !depth_ok || !palette_ok || idat.is_empty() {
+        return None;
+    }
+    Some(PngPass { w, h, depth, color, palette, idat })
+}
