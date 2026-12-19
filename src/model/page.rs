@@ -32,6 +32,16 @@ impl Page {
         Self { id, src, w, h, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
+    /// A copy for a duplicated card: same source, size and badge (when read already), new id.
+    pub fn copy_with_id(&self, id: u64) -> Self {
+        let copy = Self::new(id, self.src.clone(), self.w, self.h);
+        if let Some(badge) = self.badge.get() {
+            let _ = copy.badge.set(badge.clone());
+            copy.badge_asked.store(true, Ordering::Relaxed);
+        }
+        copy
+    }
+
     /// True once, for the caller that has to read the badge.
     pub fn ask_badge(&self) -> bool {
         self.badge_asked.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_ok()

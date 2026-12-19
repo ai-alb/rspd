@@ -67,7 +67,7 @@ pub fn duplicate(items: &mut Vec<Item>, i: usize, next_id: &mut u64) -> bool {
         return false;
     };
     let old = &item.page;
-    let page = Arc::new(Page::new(*next_id, old.src.clone(), old.w, old.h));
+    let page = Arc::new(old.copy_with_id(*next_id));
     *next_id += 1;
     let copy = Item { page, rot: item.rot, sel: false };
     items.insert(i + 1, copy);
@@ -158,7 +158,7 @@ pub fn duplicate_selected(items: &mut Vec<Item>, next_id: &mut u64) -> usize {
     for item in items.drain(..) {
         let copy = item.sel.then(|| {
             let old = &item.page;
-            let page = Arc::new(Page::new(*next_id, old.src.clone(), old.w, old.h));
+            let page = Arc::new(old.copy_with_id(*next_id));
             *next_id += 1;
             copies += 1;
             Item { page, rot: item.rot, sel: false }
