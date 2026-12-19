@@ -240,20 +240,6 @@ pub enum Sort {
 }
 
 impl Sort {
-    pub const ALL: [Sort; 7] = [Sort::NameAz, Sort::NameZa, Sort::Oldest, Sort::Newest, Sort::Reverse, Sort::Interleave, Sort::InterleaveRev];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Sort::NameAz => "Name A \u{2192} Z",
-            Sort::NameZa => "Name Z \u{2192} A",
-            Sort::Oldest => "Oldest first",
-            Sort::Newest => "Newest first",
-            Sort::Reverse => "Reverse order",
-            Sort::Interleave => "Interleave halves (A1, B1, A2, B2 \u{2026})",
-            Sort::InterleaveRev => "Interleave, 2nd half reversed (double-sided scans)",
-        }
-    }
-
     fn interleaves(self) -> bool {
         matches!(self, Sort::Interleave | Sort::InterleaveRev)
     }

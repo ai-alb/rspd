@@ -158,12 +158,31 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
 
 /// Html `#sort`: a list of orders; applies at once. Sorts only the selected pages when 2 or more are selected.
 fn sort_menu(ui: &mut egui::Ui, a: &mut BarAction) {
+    // (group, rows): html `#sort` options, grouped
+    const GROUPS: [(&str, &[(Sort, &str, &str)]); 3] = [
+        ("By name", &[(Sort::NameAz, "A \u{2192} Z", ""), (Sort::NameZa, "Z \u{2192} A", "")]),
+        ("By date", &[(Sort::Oldest, "Oldest first", ""), (Sort::Newest, "Newest first", "")]),
+        (
+            "Reorder",
+            &[
+                (Sort::Reverse, "Reverse order", ""),
+                (Sort::Interleave, "Interleave halves", "A1, B1, A2, B2 \u{2026}"),
+                (Sort::InterleaveRev, "Interleave, 2nd half reversed", "For double-sided scans"),
+            ],
+        ),
+    ];
     let response = look::menu_flow(ui, None, "Sort / reorder\u{2026}", "Sorts only the selected pages when 2 or more are selected");
-    egui::Popup::menu(&response).frame(look::pop_frame()).width(330.0).show(|ui| {
-        ui.set_min_width(330.0);
-        for how in Sort::ALL {
-            if look::menu_item(ui, None, how.label(), "", true) {
-                a.sort = Some(how);
+    egui::Popup::menu(&response).frame(look::pop_frame()).width(300.0).show(|ui| {
+        ui.set_min_width(300.0);
+        for (i, (caption, rows)) in GROUPS.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(4.0);
+            }
+            look::menu_caption(ui, caption);
+            for (how, title, sub) in rows.iter() {
+                if look::menu_row(ui, title, sub, false) {
+                    a.sort = Some(*how);
+                }
             }
         }
     });

@@ -21,9 +21,9 @@ const SIZES: [(Size, &str); 5] = [
     (Size::IndianLegal, "Indian Legal (215 \u{d7} 345 mm)"),
 ];
 
-const ORIENTS: [(Orient, &str); 3] = [(Orient::Auto, "Auto"), (Orient::Portrait, "Portrait"), (Orient::Landscape, "Landscape")];
+const ORIENTS: [(Orient, &str, &str); 3] = [(Orient::Auto, "Auto", "The page turns to fit the picture"), (Orient::Portrait, "Portrait", ""), (Orient::Landscape, "Landscape", "")];
 
-const MARGINS: [(u32, &str); 3] = [(0, "None"), (18, "Small"), (36, "Medium")];
+const MARGINS: [(u32, &str, &str); 3] = [(0, "None", ""), (18, "Small", ""), (36, "Medium", "")];
 
 /// Click-to-insert pieces of the file name pattern, with what each one stands for.
 const TOKENS: [(&str, &str); 4] = [
@@ -48,10 +48,25 @@ fn muted(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).font(theme::regular(13.0)).color(theme::MUTED));
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(text).font(theme::semibold(13.0)).color(theme::TEXT));
-    ui.add_space(3.0);
+/// A setting's title. Every one but the first gets a rule above it.
+fn heading(ui: &mut egui::Ui, first: &mut bool, text: &str) {
+    if *first {
+        ui.add_space(12.0);
+        *first = false;
+    } else {
+        look::divider(ui);
+    }
+    ui.label(RichText::new(text).font(theme::semibold(13.5)).color(theme::TEXT));
+    ui.add_space(6.0);
+}
+
+/// A row of choices in one box (html `.seg`). Sets `value` to the one clicked.
+fn choose<T: Copy + PartialEq>(ui: &mut egui::Ui, list: &[(T, &str, &str)], value: &mut T) {
+    let items: Vec<(&str, &str)> = list.iter().map(|(_, label, tip)| (*label, *tip)).collect();
+    let at = list.iter().position(|(v, _, _)| v == value).unwrap_or(0);
+    if let Some(i) = look::segmented(ui, &items, at) {
+        *value = list[i].0;
+    }
 }
 
 /// The muted chip after the `Export settings` button: what the settings are now.
@@ -170,93 +185,86 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, info: 
 
 /// PDF mode. Pages from PDFs keep their own size; these apply to picture pages.
 fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
+    let mut first = true;
     muted(ui, "These apply to picture pages only. Pages from PDFs keep their original size.");
 
-    heading(ui, "Image page size");
-    let label = SIZES.iter().find(|(s, _)| *s == prefs.pdf_size).map_or("", |(_, l)| *l);
-    egui::ComboBox::from_id_salt("xo pdf size").selected_text(label).width(300.0).show_ui(ui, |ui| {
-        for (s, l) in SIZES {
-            ui.selectable_value(&mut prefs.pdf_size, s, l);
-        }
-    });
-    ui.add_space(2.0);
+    heading(ui, &mut first, "Image page size");
+    let labels: Vec<&str> = SIZES.iter().map(|(_, l)| *l).collect();
+    let at = SIZES.iter().position(|(s, _)| *s == prefs.pdf_size).unwrap_or(0);
+    if let Some(i) = look::select(ui, "xo pdf size", 320.0, SIZES[at].1, &labels, at) {
+        prefs.pdf_size = SIZES[i].0;
+    }
+    ui.add_space(4.0);
     muted(ui, "Fit to image: each page takes its picture's size. Max A4 shrinks big scans so no page is larger than A4.");
 
-    heading(ui, "Image orientation");
+    heading(ui, &mut first, "Image orientation");
     let fit = matches!(prefs.pdf_size, Size::FitA4 | Size::Fit);
-    ui.add_enabled_ui(!fit, |ui| {
-        ui.horizontal(|ui| {
-            for (o, l) in ORIENTS {
-                ui.selectable_value(&mut prefs.pdf_orient, o, l);
-            }
-        });
-    });
-    ui.add_space(2.0);
+    ui.add_enabled_ui(!fit, |ui| choose(ui, &ORIENTS, &mut prefs.pdf_orient));
+    ui.add_space(4.0);
     muted(ui, if fit { "Not used with Fit to image: the page follows its picture." } else { "Auto turns the page to fit the picture." });
 
-    heading(ui, "Image margin");
-    ui.horizontal(|ui| {
-        for (m, l) in MARGINS {
-            ui.selectable_value(&mut prefs.pdf_margin, m, l);
-        }
-    });
+    heading(ui, &mut first, "Image margin");
+    choose(ui, &MARGINS, &mut prefs.pdf_margin);
 
-    heading(ui, "Image data");
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut prefs.pdf_mode, Mode::Original, "Original").on_hover_text("PNG and JPEG pictures are kept as they are");
-        ui.selectable_value(&mut prefs.pdf_mode, Mode::Jpeg, "Compressed JPEG").on_hover_text("Every picture is saved again as a JPEG: smaller file, some quality loss");
-    });
+    heading(ui, &mut first, "Image data");
+    choose(
+        ui,
+        &[
+            (Mode::Original, "Original", "PNG and JPEG pictures are kept as they are"),
+            (Mode::Jpeg, "Compressed JPEG", "Every picture is saved again as a JPEG: smaller file, some quality loss"),
+        ],
+        &mut prefs.pdf_mode,
+    );
     let jpeg = prefs.pdf_mode == Mode::Jpeg;
-    ui.add_enabled_ui(jpeg, |ui| {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            muted(ui, &format!("JPEG quality {}", prefs.pdf_quality.round()));
-            look::slider(ui, &mut prefs.pdf_quality, 50.0, 100.0, 180.0, "Used only with Compressed JPEG");
-        });
-    });
+    ui.add_space(6.0);
+    ui.add_enabled_ui(jpeg, |ui| quality_row(ui, "JPEG quality", &mut prefs.pdf_quality, "Used only with Compressed JPEG"));
     if !jpeg {
         muted(ui, "Quality is used only with Compressed JPEG.");
     }
 
-    heading(ui, "Cards");
-    ui.checkbox(&mut prefs.show_orig, "Show original file type and size on pages").on_hover_text("A badge on each card: the picture's file type and size");
+    heading(ui, &mut first, "Cards");
+    look::check(ui, &mut prefs.show_orig, "Show original file type and size on pages", "A badge on each card: the picture's file type and size");
 
-    ui.add_space(10.0);
-    ui.label(RichText::new("Links and bookmarks of source PDFs are kept when their page is in the file. Form fields are not carried over.").font(theme::regular(13.0)).color(theme::WARN));
+    ui.add_space(12.0);
+    look::note(ui, "Links and bookmarks of source PDFs are kept when their page is in the file. Form fields are not carried over.", true);
+}
+
+/// A slider with its figure after it.
+fn quality_row(ui: &mut egui::Ui, label: &str, value: &mut f32, tip: &str) {
+    ui.horizontal(|ui| {
+        look::slider(ui, value, 50.0, 100.0, 240.0, tip);
+        ui.label(RichText::new(format!("{} {}", label, value.round())).font(theme::semibold(13.0)).color(theme::TEXT));
+    });
 }
 
 /// Picture modes. True when Measure was pressed.
 fn pictures(ui: &mut egui::Ui, prefs: &mut Prefs, name: &str, info: &Info) -> bool {
     let mut measure = false;
+    let mut first = true;
     let png = prefs.format == Format::Png;
 
-    heading(ui, "Quality");
-    ui.add_enabled_ui(!png, |ui| {
-        ui.horizontal(|ui| {
-            let kind = if prefs.format == Format::Webp { "WebP" } else { "JPEG" };
-            muted(ui, &format!("{kind} quality {}", prefs.quality.round()));
-            look::slider(ui, &mut prefs.quality, 50.0, 100.0, 180.0, "Quality of rendered pages (a picture that is saved untouched keeps its own)");
-        });
-    });
+    heading(ui, &mut first, "Quality");
+    let kind = if prefs.format == Format::Webp { "WebP quality" } else { "JPEG quality" };
+    ui.add_enabled_ui(!png, |ui| quality_row(ui, kind, &mut prefs.quality, "Quality of rendered pages (a picture that is saved untouched keeps its own)"));
+    ui.add_space(4.0);
     if png {
         muted(ui, "PNG is lossless: there is no quality to set.");
     } else if prefs.format == Format::Originals {
         muted(ui, "Not greyed out: pages that are not a plain picture are rendered as JPEG with this quality.");
     }
 
-    heading(ui, "Sharpness");
-    let label = DPIS.iter().find(|(d, _)| *d == prefs.dpi).map_or("Full size", |(_, l)| *l);
-    egui::ComboBox::from_id_salt("xo dpi").selected_text(label).width(300.0).show_ui(ui, |ui| {
-        for (d, l) in DPIS {
-            ui.selectable_value(&mut prefs.dpi, d, l);
-        }
-    });
-    ui.add_space(2.0);
+    heading(ui, &mut first, "Sharpness");
+    let labels: Vec<&str> = DPIS.iter().map(|(_, l)| *l).collect();
+    let at = DPIS.iter().position(|(d, _)| *d == prefs.dpi).unwrap_or(0);
+    if let Some(i) = look::select(ui, "xo dpi", 320.0, DPIS[at].1, &labels, at) {
+        prefs.dpi = DPIS[i].0;
+    }
+    ui.add_space(4.0);
     muted(ui, "Pictures are never enlarged.");
 
-    heading(ui, "File names");
-    ui.add(egui::TextEdit::singleline(&mut prefs.pattern).desired_width(f32::INFINITY).char_limit(PATTERN_MAX).hint_text("{name}-{n}")).on_hover_text("Tokens: {name} {n} {page} {src}");
-    ui.add_space(4.0);
+    heading(ui, &mut first, "File names");
+    look::text_field(ui, "pattern", &mut prefs.pattern, f32::INFINITY, PATTERN_MAX, "{name}-{n}", false).on_hover_text("Tokens: {name} {n} {page} {src}");
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
         for (token, tip) in TOKENS {
             if ui.small_button(token).on_hover_text(tip).clicked() && prefs.pattern.chars().count() + token.len() <= PATTERN_MAX {
@@ -264,21 +272,26 @@ fn pictures(ui: &mut egui::Ui, prefs: &mut Prefs, name: &str, info: &Info) -> bo
             }
         }
     });
+    ui.add_space(4.0);
     let base = names::file_name(name);
     let example = imgs::image_name(&prefs.pattern, &base, 0, 12, "scan", 1, prefs.format.ext());
     muted(ui, &format!("Example: {example}. {{name}} is the Filename box."));
 
-    heading(ui, "Save to");
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut prefs.zip, false, "A folder").on_hover_text("Pick a folder. A name already there gets -2, -3 ...; nothing is overwritten");
-        ui.selectable_value(&mut prefs.zip, true, "One ZIP file").on_hover_text("All images in one ZIP");
-    });
+    heading(ui, &mut first, "Save to");
+    choose(
+        ui,
+        &[
+            (false, "A folder", "Pick a folder. A name already there gets -2, -3 ...; nothing is overwritten"),
+            (true, "One ZIP file", "All images in one ZIP"),
+        ],
+        &mut prefs.zip,
+    );
 
-    heading(ui, "Size");
+    heading(ui, &mut first, "Size");
     ui.horizontal(|ui| {
         let text = if info.size.is_empty() { "Counting\u{2026}" } else { info.size.as_str() };
         let tip = "Rough, upper-end estimate from page size, sharpness, format and quality. Pictures saved as they are count their exact size. Plain text pages usually come out much smaller";
-        ui.label(RichText::new(text).font(theme::regular(13.0)).color(theme::TEXT)).on_hover_text(tip);
+        ui.label(RichText::new(text).font(theme::semibold(13.0)).color(theme::TEXT)).on_hover_text(tip);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let label = if info.measured { "Re-measure" } else { "Measure" };
             let tip = "Make a few sample pages with these settings and use their real size to improve the estimate";
@@ -292,8 +305,8 @@ fn pictures(ui: &mut egui::Ui, prefs: &mut Prefs, name: &str, info: &Info) -> bo
         muted(ui, &format!("Measuring sample page {} of {}\u{2026}", (done + 1).min(total), total));
     }
     if !info.warn.is_empty() {
-        ui.add_space(2.0);
-        ui.label(RichText::new(info.warn.as_str()).font(theme::regular(13.0)).color(theme::WARN));
+        ui.add_space(8.0);
+        look::note(ui, info.warn.as_str(), true);
     }
     measure
 }

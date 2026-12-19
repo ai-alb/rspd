@@ -108,7 +108,8 @@ pub fn segmented(ui: &mut egui::Ui, items: &[(&str, &str)], chosen: usize) -> Op
     let mut clicked = None;
     for (i, ((text, tip), w)) in items.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, outer.top() + PAD), vec2(w, H));
-        let response = ui.interact(r, ui.make_persistent_id(("segmented", *text)), Sense::click());
+        let sense = if ui.is_enabled() { Sense::click() } else { Sense::hover() };
+        let response = ui.interact(r, ui.make_persistent_id(("segmented", *text)), sense);
         let on = i == chosen;
         let hover = response.hovered();
         let painter = ui.painter();
@@ -357,4 +358,110 @@ pub fn chip(ui: &mut egui::Ui, text: &str, tip: &str) {
         }
     }
     response.on_hover_text(tip);
+}
+
+/// A thin rule between two groups.
+pub fn divider(ui: &mut egui::Ui) {
+    ui.add_space(10.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, theme::LINE);
+    ui.add_space(10.0);
+}
+
+/// A drop-down box (html `select`): 36 px, shows `shown`, chevron right; the list opens under it as a menu with
+/// the chosen row marked. Returns the index picked.
+pub fn select(ui: &mut egui::Ui, salt: &str, width: f32, shown: &str, items: &[&str], chosen: usize) -> Option<usize> {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+    let enabled = ui.is_enabled();
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("select", salt)), sense);
+    let open = enabled && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    let fill = if open || (enabled && response.hovered()) { theme::SURF3 } else { theme::SURF2 };
+    let line = if open { theme::ACCENT_TEXT } else { theme::LINE2 };
+    let painter = ui.painter();
+    painter.rect(rect, 8.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    painter.text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, shown, theme::regular(14.0), theme::TEXT);
+    let down = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(12.0, 12.0));
+    glyph::draw(painter, down, glyph::Glyph::Down, theme::fade(theme::TEXT, 0.65));
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    let mut picked = None;
+    egui::Popup::menu(&response).frame(pop_frame()).width(width).show(|ui| {
+        ui.set_min_width(width - 12.0);
+        for (i, item) in items.iter().enumerate() {
+            if menu_row(ui, item, "", i == chosen) {
+                picked = Some(i);
+            }
+        }
+    });
+    picked
+}
+
+/// A small muted heading inside a menu popup.
+pub fn menu_caption(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, text, theme::semibold(11.5), theme::MUTED);
+}
+
+/// A menu row with an optional muted second line; the chosen one gets a blue dot. True when clicked.
+pub fn menu_row(ui: &mut egui::Ui, title: &str, sub: &str, chosen: bool) -> bool {
+    let height = if sub.is_empty() { 38.0 } else { 50.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let response = ui.interact(rect, ui.make_persistent_id(("row", title, sub)), Sense::click());
+    let painter = ui.painter();
+    if response.hovered() {
+        painter.rect_filled(rect, 8.0, theme::SURF3);
+    }
+    let colour = if chosen { theme::ACCENT_TEXT } else { theme::TEXT };
+    if sub.is_empty() {
+        painter.text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, title, theme::regular(14.4), colour);
+    } else {
+        painter.text(pos2(rect.left() + 10.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::regular(14.4), colour);
+        painter.text(pos2(rect.left() + 10.0, rect.top() + 35.0), Align2::LEFT_CENTER, sub, theme::regular(12.0), theme::MUTED);
+    }
+    if chosen {
+        painter.circle_filled(pos2(rect.right() - 14.0, rect.center().y), 3.5, theme::ACCENT_TEXT);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// A tick box with its text (html checkbox): 18 px, 5 px corners, blue when on. True when clicked.
+pub fn check(ui: &mut egui::Ui, on: &mut bool, text: &str, tip: &str) -> bool {
+    let width = ui.painter().layout_no_wrap(text.to_owned(), theme::regular(13.5), theme::TEXT).size().x + 30.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+    let sense = if ui.is_enabled() { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("check", text)), sense);
+    let clicked = response.clicked();
+    if clicked {
+        *on = !*on;
+    }
+    let boxr = Rect::from_min_size(pos2(rect.left(), rect.center().y - 9.0), vec2(18.0, 18.0));
+    let painter = ui.painter();
+    if *on {
+        painter.rect(boxr, 5.0, theme::ACCENT, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
+        let at = |x: f32, y: f32| pos2(boxr.left() + x, boxr.top() + y);
+        let stroke = Stroke::new(2.0, Color32::WHITE);
+        painter.line_segment([at(4.5, 9.5), at(7.5, 12.5)], stroke);
+        painter.line_segment([at(7.5, 12.5), at(13.5, 5.5)], stroke);
+    } else {
+        let line = if response.hovered() { theme::MUTED } else { theme::LINE2 };
+        painter.rect(boxr, 5.0, theme::SURF2, Stroke::new(1.0, line), StrokeKind::Inside);
+    }
+    painter.text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, text, theme::regular(13.5), theme::TEXT);
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
+    clicked
+}
+
+/// A framed note under a setting: amber for a warning, muted otherwise.
+pub fn note(ui: &mut egui::Ui, text: &str, warn: bool) {
+    let colour = if warn { theme::WARN } else { theme::MUTED };
+    egui::Frame::new()
+        .fill(theme::mix(colour, theme::SURF2, 0.10))
+        .stroke(Stroke::new(1.0, theme::mix(colour, theme::LINE2, 0.35)))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(text).font(theme::regular(12.5)).color(colour));
+        });
 }
