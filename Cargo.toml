@@ -1,0 +1,17 @@
+[package]
+name = "rspdf"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }
+wgpu = { version = "30", default-features = false, features = ["dx12", "parking_lot"] } # DX12 backend only (main.rs)
+rfd = { version = "0.18.0", default-features = false }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = true
