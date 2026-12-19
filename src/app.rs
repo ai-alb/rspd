@@ -1,4 +1,5 @@
 //! The window state and what happens on each frame.
+//! Over 500 lines on purpose: state, keys and the frame loop belong together; the export code is in `app/export.rs`.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -18,6 +19,8 @@ use crate::ui::grid::{self, Action, Nav};
 use crate::ui::help;
 use crate::ui::theme;
 use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
+
+mod export;
 
 pub struct App {
     items: Vec<Item>,
@@ -49,6 +52,8 @@ pub struct App {
     show_orig: bool,
     /// Card drag and marquee in progress.
     mouse: Mouse,
+    /// Create PDF in progress (Save window or worker); the window is locked meanwhile.
+    export: Option<export::Export>,
 }
 
 impl App {
@@ -73,6 +78,7 @@ impl App {
             help: false,
             show_orig: true,
             mouse: Mouse::default(),
+            export: None,
         }
     }
 
@@ -145,7 +151,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -157,6 +163,7 @@ impl App {
                 undo: cmd && !m.shift && p(Key::Z),
                 redo: cmd && ((m.shift && p(Key::Z)) || p(Key::Y)),
                 all: cmd && p(Key::A),
+                export: cmd && !m.shift && p(Key::S),
                 esc: p(Key::Escape),
                 delete: p(Key::Delete) || p(Key::Backspace),
                 rotate: (plain && p(Key::R)).then_some(m.shift),
@@ -181,6 +188,8 @@ impl App {
             self.undo();
         } else if k.redo {
             self.redo();
+        } else if k.export {
+            self.start_export(ctx);
         } else if k.all {
             edit::select_all(&mut self.items);
         } else if k.delete && selected {
@@ -409,12 +418,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame();
+        self.poll_export(&ctx);
         for event in self.adder.poll() {
             self.handle(event);
         }
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() {
-            if self.adder.busy() {
+            if self.export.is_some() {
+                self.say("Wait until the PDF is saved, then drop again.", true);
+            } else if self.adder.busy() {
                 self.say("Wait until the files being added are done, then drop again.", true);
             } else {
                 self.adder.add_dropped(&ctx, dropped);
@@ -437,7 +449,10 @@ impl eframe::App for App {
         };
         let pressed = toolbar::show(ui, bar);
         self.bar_action(pressed);
-        shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty());
+        let can_export = !self.items.is_empty() && self.export.is_none() && !self.adder.busy();
+        if shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), can_export) {
+            self.start_export(&ctx);
+        }
 
         let mut pick = Pick::Nothing;
         let mut act = None;
@@ -478,6 +493,7 @@ impl eframe::App for App {
         if self.help && help::show(&ctx) {
             self.help = false;
         }
+        self.export_overlay(&ctx);
         if hovering {
             shell::drop_overlay(&ctx);
         }
@@ -489,6 +505,8 @@ struct Pressed {
     undo: bool,
     redo: bool,
     all: bool,
+    /// Ctrl+S: Create PDF.
+    export: bool,
     esc: bool,
     delete: bool,
     /// R (false) or Shift+R (true) without Ctrl or Alt.

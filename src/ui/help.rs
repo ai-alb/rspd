@@ -95,7 +95,7 @@ fn steps(ui: &mut egui::Ui) {
     let set: [(Glyph, &str, &str); 3] = [
         (Glyph::Upload, "1 \u{b7} Add", "Drop or pick PDFs, images or a folder."),
         (Glyph::Grid, "2 \u{b7} Arrange", "Drag to reorder, rotate, delete, duplicate."),
-        (Glyph::FileP, "3 \u{b7} Save", "One PDF or images: coming in the next builds."),
+        (Glyph::FileP, "3 \u{b7} Save", "Create PDF (bottom right, or Ctrl+S) saves all pages as one PDF. Images and split: coming."),
     ];
     ui.columns(3, |columns| {
         for (column, (icon, title, text)) in columns.iter_mut().zip(set) {

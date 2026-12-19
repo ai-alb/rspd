@@ -12,7 +12,8 @@ use super::imgpage::{self, Img};
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
-/// Page size for picture pages (html `#size`).
+/// Page size for picture pages (html `#size`). Only the default is used until the export settings (v1.1).
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     /// Picture size at 96 dpi, longest side at most A4 (html default).
@@ -25,6 +26,7 @@ pub enum Size {
     IndianLegal,
 }
 
+#[allow(dead_code)] // set by the export settings (v1.1)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Orient {
     Auto,

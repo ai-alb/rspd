@@ -21,11 +21,9 @@ pub enum SourceKind {
 }
 
 pub struct Source {
-    #[allow(dead_code)] // read by the export (v0.6)
     pub id: u64,
     /// File name without folder.
     pub name: String,
-    #[allow(dead_code)] // read by export names (v0.6)
     pub path: PathBuf,
     /// Size of the file in bytes.
     pub bytes: u64,

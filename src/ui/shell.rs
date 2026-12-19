@@ -21,16 +21,24 @@ pub enum Pick {
     Folder,
 }
 
-/// The status line at the bottom, shown once there is something to say or there are pages.
-pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool) {
+/// The bottom bar, shown once there is something to say or there are pages: the status line on the left and
+/// the `Create PDF` button (html `#go`) on the right. True when the button was pressed.
+pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) -> bool {
     if !show {
-        return;
+        return false;
     }
+    let mut go = false;
     let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 12));
     egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
-        let colour = if status.bad { theme::ERR } else { theme::MUTED };
-        ui.label(RichText::new(if status.text.is_empty() { " " } else { &status.text }).font(theme::regular(13.0)).color(colour));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            go = look::flow(ui, Role::Primary, None, "Create PDF", "Save all pages as one PDF (Ctrl+S)", can_export);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let colour = if status.bad { theme::ERR } else { theme::MUTED };
+                ui.label(RichText::new(if status.text.is_empty() { " " } else { &status.text }).font(theme::regular(13.0)).color(colour));
+            });
+        });
     });
+    go
 }
 
 /// The drop row: a click picks files, a click on the link a folder. Html `#drop` in its slim form
