@@ -15,6 +15,7 @@ use crate::ui::shell::{self, PasswordAnswer, PasswordAsk, Pick, Status};
 use crate::thumbs::Thumbs;
 use crate::ui::drag::Mouse;
 use crate::ui::grid::{self, Action, Nav};
+use crate::ui::help;
 use crate::ui::theme;
 use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
 
@@ -42,6 +43,8 @@ pub struct App {
     status: Status,
     /// A password being asked for, and where the answer goes.
     password: Option<(PasswordAsk, Sender<Option<String>>)>,
+    /// The help window is open.
+    help: bool,
     /// Html "Show original file type and size on pages" (a setting later).
     show_orig: bool,
     /// Card drag and marquee in progress.
@@ -67,6 +70,7 @@ impl App {
             incoming: Vec::new(),
             status: Status::default(),
             password: None,
+            help: false,
             show_orig: true,
             mouse: Mouse::default(),
         }
@@ -141,7 +145,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -282,6 +286,9 @@ impl App {
 
     /// What was pressed in the bar.
     fn bar_action(&mut self, a: BarAction) {
+        if a.help {
+            self.help = !self.help;
+        }
         if a.clear {
             self.history.record(&self.items);
             self.items.clear();
@@ -416,6 +423,9 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
+        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
+            self.help = !self.help;
+        }
         let bar = Bar {
             pages: self.items.len(),
             selected: edit::selected(&self.items),
@@ -464,6 +474,9 @@ impl eframe::App for App {
                 let _ = reply.send(answer);
                 self.password = None;
             }
+        }
+        if self.help && help::show(&ctx) {
+            self.help = false;
         }
         if hovering {
             shell::drop_overlay(&ctx);

@@ -45,6 +45,8 @@ pub struct BarAction {
     pub duplicate: bool,
     pub delete: bool,
     pub clear: bool,
+    /// The Help button (opens or closes the help window).
+    pub help: bool,
 }
 
 fn separator(ui: &mut egui::Ui) {
@@ -71,9 +73,10 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             ui.add_enabled_ui(pages > 0, |ui| sort_menu(ui, &mut a));
             let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
-            let slider = egui::Slider::new(zoom, grid::ZOOM_MIN..=grid::ZOOM_MAX).show_value(false);
-            ui.add_sized(vec2(110.0, 20.0), slider).on_hover_text("Thumbnail size (Ctrl + mouse wheel)");
+            look::slider(ui, zoom, grid::ZOOM_MIN, grid::ZOOM_MAX, 110.0, "Thumbnail size (Ctrl + mouse wheel)");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // html header: Clear all, then Help at the right end
+                a.help = look::flow(ui, Role::Secondary, Some(Glyph::Help), "Help", "How it works and the shortcuts (? or F1)", true);
                 a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear && pages > 0);
                 if selected > 0 {
                     separator(ui);

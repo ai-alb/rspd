@@ -113,6 +113,40 @@ pub fn icon_flow(ui: &mut egui::Ui, icon: glyph::Glyph, tip: &str, enabled: bool
     response.clicked() && enabled
 }
 
+/// A slider (html `input[type=range]` in `.zoom`): 4 px track, blue up to the handle, round white handle with a blue ring.
+/// Whole numbers. Placed by the layout, `width` wide. Returns true when the value changed.
+pub fn slider(ui: &mut egui::Ui, value: &mut f32, min: f32, max: f32, width: f32, tip: &str) -> bool {
+    const R: f32 = 7.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+    let enabled = ui.is_enabled();
+    let sense = if enabled { Sense::click_and_drag() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("slider", tip)), sense);
+    let (left, right) = (rect.left() + R, rect.right() - R);
+    let mut changed = false;
+    if enabled && response.is_pointer_button_down_on() {
+        if let Some(p) = response.interact_pointer_pos() {
+            let t = ((p.x - left) / (right - left)).clamp(0.0, 1.0);
+            let v = (min + t * (max - min)).round();
+            if (v - *value).abs() > f32::EPSILON {
+                *value = v;
+                changed = true;
+            }
+        }
+    }
+    let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
+    let (x, y) = (left + t * (right - left), rect.center().y);
+    let hot = enabled && (response.hovered() || response.dragged());
+    let dim = |c: Color32| if enabled { c } else { theme::fade(c, 0.4) };
+    let painter = ui.painter();
+    painter.rect_filled(Rect::from_min_max(pos2(rect.left() + 2.0, y - 2.0), pos2(rect.right() - 2.0, y + 2.0)), 2.0, dim(theme::LINE2));
+    painter.rect_filled(Rect::from_min_max(pos2(rect.left() + 2.0, y - 2.0), pos2(x, y + 2.0)), 2.0, dim(theme::ACCENT));
+    let radius = if hot { R + 1.0 } else { R };
+    painter.circle(pos2(x, y), radius, dim(theme::mix(Color32::WHITE, theme::ACCENT, 0.9)), Stroke::new(2.0, dim(theme::ACCENT)));
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    response.on_hover_text(tip);
+    changed
+}
+
 /// A menu button (html `details.menu > summary.sm`): transparent in the bar, chevron after the text.
 /// Placed by the layout. The caller opens the popup with `egui::Popup::menu(&response)`.
 pub fn menu_flow(ui: &mut egui::Ui, icon: Option<glyph::Glyph>, text: &str, tip: &str) -> egui::Response {
