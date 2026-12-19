@@ -18,10 +18,11 @@ pub fn apply(img: DynamicImage, orient: u8) -> DynamicImage {
     }
 }
 
-/// The picture as it is shown, then `crop` cut out of it: the pixels outside are gone (a crop that does not fit the
-/// picture is ignored).
-pub fn shown(img: DynamicImage, orient: u8, crop: Option<Crop>) -> DynamicImage {
+/// The picture as it is shown, turned by `skew` degrees (clockwise, same canvas, 0 = not turned), then `crop` cut out of
+/// it: the pixels outside are gone (a crop that does not fit the picture is ignored).
+pub fn shown(img: DynamicImage, orient: u8, skew: f32, crop: Option<Crop>) -> DynamicImage {
     let img = apply(img, orient);
+    let img = if skew == 0.0 { img } else { super::skew::rotate(img, skew) };
     match crop {
         Some(c) if c.w > 0 && c.h > 0 && c.x.saturating_add(c.w) <= img.width() && c.y.saturating_add(c.h) <= img.height() => img.crop_imm(c.x, c.y, c.w, c.h),
         _ => img,

@@ -405,10 +405,21 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
             PageSrc::Image { source } => match &source.kind {
                 SourceKind::Image { info, .. } => {
                     let tip = format!("Original picture: {} \u{b7} {} \u{d7} {} px \u{b7} {}", info.kind.label(), info.w, info.h, fmt_size(source.bytes));
-                    match page.crop {
-                        // a crop: the badge says so, the file size is the whole picture's
-                        Some(c) => Some((Cow::Owned(format!("{} \u{b7} cropped", info.kind.label())), Cow::Owned(format!("{tip}. Cropped to {} \u{d7} {} px: the rest is cut away when you export", c.w, c.h)))),
-                        None => Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))), Cow::Owned(tip))),
+                    if page.crop.is_none() && page.skew == 0 {
+                        Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))), Cow::Owned(tip)))
+                    } else {
+                        // a crop or a straightening: the badge says so, the file size is the whole picture's
+                        let mut notes = Vec::new();
+                        let mut tip = tip;
+                        if let Some(c) = page.crop {
+                            notes.push("cropped");
+                            tip += &format!(". Cropped to {} \u{d7} {} px: the rest is cut away when you export", c.w, c.h);
+                        }
+                        if page.skew != 0 {
+                            notes.push("straightened");
+                            tip += &format!(". Turned {:.2}\u{b0} to straighten: the picture is resampled when you export", page.skew_deg().abs());
+                        }
+                        Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), notes.join(" \u{b7} "))), Cow::Owned(tip)))
                     }
                 }
                 _ => None,

@@ -1,0 +1,128 @@
+//! Straighten pages (deskew): finds the skew of picture pages on its own thread (`io::skew`). It only finds angles;
+//! turning the pages is the caller's job (nothing is changed here).
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::thread;
+
+use crate::io::skew::{self, Skew};
+use crate::model::page::{Page, PageSrc};
+use crate::model::source::SourceKind;
+use crate::thumbs::DecodeSlot;
+
+/// The finder looks at a grid of about 440 pixels on the long side, so a picture shrunk to this gives the same answer.
+const LOOK_SIDE: u32 = 1800;
+
+/// What a run found. Positions are in the list that was given.
+pub struct Outcome {
+    /// Pages to set to this angle (hundredths of a degree, clockwise); 0 takes an old angle off a page that is straight.
+    pub turns: Vec<(usize, i16)>,
+    /// Pages that are straight already.
+    pub straight: usize,
+    /// Pages with no clear text lines, or that could not be read: left as they are.
+    pub unsure: Vec<usize>,
+    /// Stopped by the person; the pages before that were checked.
+    pub stopped: bool,
+}
+
+/// A running search on its own thread.
+pub struct Run {
+    rx: Receiver<Outcome>,
+    done: Arc<AtomicUsize>,
+    cancel: Arc<AtomicBool>,
+    pub total: usize,
+}
+
+impl Run {
+    /// Starts looking at `pages` (position, page) in order, one at a time (a big picture is large in memory).
+    /// `repaint` is called after every page and at the end.
+    pub fn start(pages: Vec<(usize, Arc<Page>)>, repaint: Arc<dyn Fn() + Send + Sync>) -> Run {
+        let total = pages.len();
+        let (tx, rx) = channel();
+        let done = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (done_w, cancel_w) = (done.clone(), cancel.clone());
+        thread::spawn(move || {
+            let mut out = Outcome { turns: Vec::new(), straight: 0, unsure: Vec::new(), stopped: false };
+            for (pos, page) in &pages {
+                if cancel_w.load(Ordering::Relaxed) {
+                    out.stopped = true;
+                    break;
+                }
+                let verdict = crate::guard::run(|| look(page)).ok().flatten().unwrap_or(Skew::Unsure);
+                match verdict {
+                    Skew::Turn(angle) => out.turns.push((*pos, centi(angle))),
+                    Skew::Straight => {
+                        out.straight += 1;
+                        if page.skew != 0 {
+                            out.turns.push((*pos, 0));
+                        }
+                    }
+                    Skew::Unsure => out.unsure.push(*pos),
+                }
+                done_w.fetch_add(1, Ordering::Relaxed);
+                repaint();
+            }
+            let _ = tx.send(out);
+            repaint();
+        });
+        Run { rx, done, cancel, total }
+    }
+
+    pub fn done(&self) -> usize {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// The result once the thread is done. A thread that died gives an empty, stopped result.
+    pub fn poll(&self) -> Option<Outcome> {
+        match self.rx.try_recv() {
+            Ok(out) => Some(out),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Outcome { turns: Vec::new(), straight: 0, unsure: Vec::new(), stopped: true }),
+        }
+    }
+}
+
+/// An angle in degrees as hundredths of a degree, inside the range a person can set.
+pub fn centi(angle: f32) -> i16 {
+    (angle.clamp(-skew::MAX_MANUAL, skew::MAX_MANUAL) * 100.0).round() as i16
+}
+
+/// The skew of a picture page, measured on the picture as it is shown (EXIF turn applied) without any angle it has now.
+/// `None` for a page that is not a picture or cannot be read.
+fn look(page: &Page) -> Option<Skew> {
+    let PageSrc::Image { source } = &page.src else { return None };
+    let SourceKind::Image { data, info } = &source.kind else { return None };
+    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * if info.kind == crate::io::imghead::ImgKind::Avif { 13 } else { 9 });
+    let img = crate::io::decode::load(data).ok()?;
+    let mut img = crate::io::orient::apply(img, info.orient);
+    let (w, h) = (img.width(), img.height());
+    let long = w.max(h);
+    if long > LOOK_SIDE {
+        let k = f64::from(LOOK_SIDE) / f64::from(long);
+        img = img.thumbnail(((f64::from(w) * k).round() as u32).max(1), ((f64::from(h) * k).round() as u32).max(1));
+    }
+    Some(skew::detect(&img))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::centi;
+
+    #[test]
+    fn centi_rounds_and_clamps() {
+        assert_eq!(centi(1.234), 123);
+        assert_eq!(centi(-1.236), -124);
+        assert_eq!(centi(40.0), 1500);
+        assert_eq!(centi(-40.0), -1500);
+    }
+}

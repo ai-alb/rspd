@@ -232,7 +232,7 @@ fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
             SourceKind::Image { .. } => None,
         },
         PageSrc::Image { source } => match &source.kind {
-            SourceKind::Image { data, info } => image_thumb(data, info, bucket, page.crop),
+            SourceKind::Image { data, info } => image_thumb(data, info, bucket, page.skew_deg(), page.crop),
             SourceKind::Pdf { .. } => None,
         },
         PageSrc::Blank { .. } => None,
@@ -269,10 +269,10 @@ fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32) -> Option<(u32, u32, Vec<u8>)
 static DECODING: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 const DECODE_CAP: u64 = 1 << 30;
 
-struct DecodeSlot(u64);
+pub(crate) struct DecodeSlot(u64);
 
 impl DecodeSlot {
-    fn take(bytes: u64) -> Self {
+    pub(crate) fn take(bytes: u64) -> Self {
         let (used, wake) = &DECODING;
         let mut used = used.lock().unwrap_or_else(|e| e.into_inner());
         while *used > 0 && *used + bytes > DECODE_CAP {
@@ -316,13 +316,14 @@ fn scaled_jpeg(data: &[u8], info: &ImgInfo, bucket: u32, shown: u32) -> Option<D
     RgbImage::from_raw(sw, sh, image.data).map(DynamicImage::ImageRgb8)
 }
 
-/// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied, `crop` cut out.
-fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32, crop: Option<Crop>) -> Option<(u32, u32, Vec<u8>)> {
+/// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied, straightened by `skew` degrees,
+/// `crop` cut out.
+fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32, skew: f32, crop: Option<Crop>) -> Option<(u32, u32, Vec<u8>)> {
     if let Some(img) = scaled_jpeg(data, info, bucket, crop.map_or(info.w, |c| c.w)) {
-        return finish_thumb(img, info, bucket, crop);
+        return finish_thumb(img, info, bucket, skew, crop);
     }
     // full decode + shrink copy: about 5 bytes a pixel; a crop turns the full picture first: about 4 more
-    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * match (crop.is_some(), info.kind == ImgKind::Avif) {
+    let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * match (crop.is_some() || skew != 0.0, info.kind == ImgKind::Avif) {
         (false, false) => 5,
         (true, false) => 9,
         // rav1d keeps its YUV frames beside the RGB copy
@@ -330,20 +331,34 @@ fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32, crop: Option<Crop>) -> 
         (true, true) => 13,
     });
     let img = crate::io::decode::load(data).ok()?;
-    finish_thumb(img, info, bucket, crop)
+    finish_thumb(img, info, bucket, skew, crop)
 }
 
-/// `img` (full size or already scaled) shrunk to `bucket` pixels wide as shown, EXIF turn applied, `crop` cut out, as RGBA.
-fn finish_thumb(mut img: DynamicImage, info: &ImgInfo, bucket: u32, crop: Option<Crop>) -> Option<(u32, u32, Vec<u8>)> {
+/// `img` (full size or already scaled) shrunk to `bucket` pixels wide as shown, EXIF turn applied, straightened by `skew`
+/// degrees, `crop` cut out, as RGBA.
+fn finish_thumb(mut img: DynamicImage, info: &ImgInfo, bucket: u32, skew: f32, crop: Option<Crop>) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return None;
     }
-    if let Some(c) = crop {
+    if crop.is_some() || skew != 0.0 {
         // turn first, then cut: the crop is in pixels of the picture as shown. `img` may be a scaled decode, so the crop is scaled too.
         img = crate::io::orient::apply(img, info.orient);
-        let c = c.scaled((info.w, info.h), (img.width(), img.height()));
-        img = img.crop_imm(c.x, c.y, c.w, c.h);
+        let (iw, ih) = (img.width(), img.height());
+        let c = crop.map_or(Crop { x: 0, y: 0, w: iw, h: ih }, |c| c.scaled((info.w, info.h), (iw, ih)));
+        if skew != 0.0 {
+            // shrink the whole picture so that the kept part is `bucket` wide, straighten the small copy, then cut
+            if c.w > bucket {
+                let k = f64::from(bucket) / f64::from(c.w);
+                img = img.thumbnail(((f64::from(iw) * k).round() as u32).max(1), ((f64::from(ih) * k).round() as u32).max(1));
+            }
+            let (sw, sh) = (img.width(), img.height());
+            img = crate::io::skew::rotate(img, skew);
+            let c = c.scaled((iw, ih), (sw, sh));
+            img = img.crop_imm(c.x, c.y, c.w, c.h);
+        } else {
+            img = img.crop_imm(c.x, c.y, c.w, c.h);
+        }
         if img.width() > bucket {
             let k = f64::from(bucket) / f64::from(img.width());
             let tw = bucket.max(1);

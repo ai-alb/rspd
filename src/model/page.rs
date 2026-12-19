@@ -28,6 +28,9 @@ pub struct Page {
     pub h: f32,
     /// The part of a picture that is kept (a picture page only). A crop is a new page: a `Page` never changes.
     pub crop: Option<Crop>,
+    /// Turn that straightens a scanned picture, in hundredths of a degree, clockwise, 0 = none (a picture page only).
+    /// It is applied to the whole picture (same canvas size) before the crop, so a crop stays valid. A new angle is a new page.
+    pub skew: i16,
     /// Card badge of a PDF page (biggest picture): `(text, tooltip)` = (`JPEG \u{b7} 1.2 MB`, `Original picture: JPEG \u{b7} 800 \u{d7} 600 px \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
     pub badge: OnceLock<Option<(String, String)>>,
     badge_asked: AtomicBool,
@@ -35,7 +38,7 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
-        Self { id, key: id, src, w, h, crop: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+        Self { id, key: id, src, w, h, crop: None, skew: 0, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
     /// A copy for a duplicated card: same source, size, thumbnail key and badge (when read already), new id.
@@ -43,6 +46,7 @@ impl Page {
         let mut copy = Self::new(id, self.src.clone(), self.w, self.h);
         copy.key = self.key;
         copy.crop = self.crop;
+        copy.skew = self.skew;
         if let Some(badge) = self.badge.get() {
             let _ = copy.badge.set(badge.clone());
             copy.badge_asked.store(true, Ordering::Relaxed);
@@ -74,6 +78,22 @@ impl Page {
         let (w, h) = crop.map_or((fw, fh), |c| (c.w, c.h));
         let mut page = Self::new(id, self.src.clone(), w as f32, h as f32);
         page.crop = crop;
+        page.skew = self.skew;
+        Some(page)
+    }
+
+    /// The straightening turn in degrees (clockwise), 0 for none.
+    pub fn skew_deg(&self) -> f32 {
+        f32::from(self.skew) / 100.0
+    }
+
+    /// A new page of the same picture and crop, straightened by `skew` hundredths of a degree (0 = not turned), new id and
+    /// own thumbnail key. `None` when this is not a picture page.
+    pub fn straightened(&self, id: u64, skew: i16) -> Option<Self> {
+        self.full_size()?;
+        let mut page = Self::new(id, self.src.clone(), self.w, self.h);
+        page.crop = self.crop;
+        page.skew = skew;
         Some(page)
     }
 

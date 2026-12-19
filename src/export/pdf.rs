@@ -111,8 +111,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let tree = alloc.next();
     let info = alloc.next();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
-    // a picture is embedded once per source and crop
-    let mut images: HashMap<(u64, Option<Crop>), Img> = HashMap::new();
+    // a picture is embedded once per source, crop and skew
+    let mut images: HashMap<(u64, Option<Crop>, i16), Img> = HashMap::new();
     // every output page gets its number first, so a link can point to a page that comes later (I2)
     let kids: Vec<Ref> = list.iter().map(|_| alloc.next()).collect();
     let mut targets = Targets::new();
@@ -166,15 +166,16 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let SourceKind::Image { data, info } = &source.kind else {
                     return Err(format!("\"{}\" is not a picture.", source.name));
                 };
-                let img = match images.get(&(source.id, page.crop)) {
+                let img = match images.get(&(source.id, page.crop, page.skew)) {
                     Some(img) => *img,
                     None => {
-                        let made = match page.crop {
-                            Some(crop) => imgpage::embed_crop(&mut out, &mut alloc, data, info, crop, o.mode, o.quality),
-                            None => imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality),
+                        let made = if page.crop.is_some() || page.skew != 0 {
+                            imgpage::embed_shown(&mut out, &mut alloc, data, info, page.skew_deg(), page.crop, o.mode, o.quality)
+                        } else {
+                            imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality)
                         };
                         let img = made.map_err(|e| format!("\"{}\": {e}", source.name))?;
-                        images.insert((source.id, page.crop), img);
+                        images.insert((source.id, page.crop, page.skew), img);
                         img
                     }
                 };

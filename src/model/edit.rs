@@ -92,6 +92,23 @@ pub fn set_crop(items: &mut [Item], i: usize, crop: Option<Crop>, next_id: &mut 
     true
 }
 
+/// Card `i` is turned by `skew` hundredths of a degree to straighten it (0 = not turned): the card gets a new page, turn,
+/// crop and selection stay. False when the card is not a picture page or has that angle already.
+pub fn set_skew(items: &mut [Item], i: usize, skew: i16, next_id: &mut u64) -> bool {
+    let Some(item) = items.get_mut(i) else {
+        return false;
+    };
+    if item.page.skew == skew {
+        return false;
+    }
+    let Some(page) = item.page.straightened(*next_id, skew) else {
+        return false;
+    };
+    *next_id += 1;
+    item.page = Arc::new(page);
+    true
+}
+
 /// Card `i` becomes two cards, `first` then `second` (parts of its picture, I12 split): same turn, same selection.
 /// False when the card is not a picture page.
 pub fn split_in_two(items: &mut Vec<Item>, i: usize, first: Crop, second: Crop, next_id: &mut u64) -> bool {

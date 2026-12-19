@@ -112,10 +112,12 @@ fn upright(data: &[u8]) -> Result<DynamicImage, String> {
     Ok(img)
 }
 
-/// A cropped picture (I12): decoded, turned upright, `crop` cut out, stored as a new picture. A JPEG (or `Compressed JPEG`
-/// mode) is encoded as a JPEG of `quality` once; every other type is stored lossless. The pixels outside the crop are not in the file.
-pub fn embed_crop(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, crop: Crop, mode: Mode, quality: u8) -> Result<Img, String> {
-    let img = crate::io::orient::shown(upright(data)?, 1, Some(crop));
+/// A reshaped picture (I12 crop, deskew): decoded, turned upright, straightened by `skew` degrees, `crop` cut out, stored as a
+/// new picture. A JPEG (or `Compressed JPEG` mode) is encoded as a JPEG of `quality` once; every other type is stored
+/// lossless. The pixels outside the crop are not in the file.
+#[allow(clippy::too_many_arguments)]
+pub fn embed_shown(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, skew: f32, crop: Option<Crop>, mode: Mode, quality: u8) -> Result<Img, String> {
+    let img = crate::io::orient::shown(upright(data)?, 1, skew, crop);
     if mode == Mode::Jpeg || info.kind == ImgKind::Jpeg {
         store_jpeg(out, alloc, img, quality)
     } else {

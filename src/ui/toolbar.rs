@@ -43,6 +43,8 @@ pub struct BarAction {
     pub blank: bool,
     /// `Select blank pages` in the Select menu.
     pub scan_blank: bool,
+    /// `Straighten pages` in the Select menu.
+    pub straighten: bool,
     pub sort: Option<Sort>,
     pub rot_left: bool,
     pub rot_right: bool,
@@ -119,6 +121,10 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
         }
         if look::menu_item(ui, Some(Glyph::FileP), "Select blank pages", "Finds PDF pages that look empty and selects them (nothing is deleted)", can_scan) {
             a.scan_blank = true;
+            ui.close();
+        }
+        if look::menu_item(ui, Some(Glyph::RotR), "Straighten pages", "Finds the tilt of scanned pictures (selected pages, or all) and turns them straight", can_scan) {
+            a.straighten = true;
             ui.close();
         }
         ui.add_space(4.0);

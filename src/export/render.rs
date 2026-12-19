@@ -51,7 +51,7 @@ fn kind_ext(kind: ImgKind) -> &'static str {
 
 /// Extension of the file the page will give (html `origExt` / `ext`), known before anything is made.
 pub fn ext_of(page: &Page, own: u16, format: Format) -> &'static str {
-    if format == Format::Originals && own % 360 == 0 && page.crop.is_none() {
+    if format == Format::Originals && own % 360 == 0 && page.crop.is_none() && page.skew == 0 {
         if let PageSrc::Image { source } = &page.src {
             if let SourceKind::Image { info, .. } = &source.kind {
                 return kind_ext(info.kind);
@@ -68,8 +68,8 @@ pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
 
 fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
     let turned = own % 360 != 0;
-    // a cropped picture is never the file as it is: the pixels outside the crop are cut
-    let cropped = page.crop.is_some();
+    // a cropped or straightened picture is never the file as it is: the pixels outside the crop are cut, the rest is resampled
+    let cropped = page.crop.is_some() || page.skew != 0;
     // a picture already in the wanted shape is saved as it is: no re-encoding, no size growth
     if let (PageSrc::Image { source }, false) = (&page.src, turned || cropped) {
         if let SourceKind::Image { data, info } = &source.kind {
@@ -109,7 +109,7 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
             SourceKind::Image { .. } => return Err("The page has no source.".to_owned()),
         },
         PageSrc::Image { source } => match &source.kind {
-            SourceKind::Image { data, info } => pic_image(data, info.orient, own, st.dpi, page.crop)?,
+            SourceKind::Image { data, info } => pic_image(data, info.orient, own, st.dpi, page.skew_deg(), page.crop)?,
             SourceKind::Pdf { .. } => return Err("The page has no source.".to_owned()),
         },
     };
@@ -214,11 +214,11 @@ fn on_white(img: DynamicImage) -> Result<RgbImage, String> {
 /// A picture: EXIF turn, own turn, shrunk to the limit of `dpi`, never enlarged (html `pageCanvas`, kind `img`).
 /// R19: the picture is shrunk first, the turns run on the small copy (resize and turn commute), so no full-size
 /// oriented or turned copy exists.
-fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi, crop: Option<Crop>) -> Result<RgbImage, String> {
+fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi, skew: f32, crop: Option<Crop>) -> Result<RgbImage, String> {
     let img = crate::io::decode::load(data).map_err(|e| format!("Could not read the picture: {e}"))?;
-    if crop.is_some() {
-        // a crop turns the full picture first (the crop is in pixels as shown), then cuts, shrinks and turns the part
-        let img = orient::shown(img, exif, crop);
+    if crop.is_some() || skew != 0.0 {
+        // a crop or a skew turns the full picture first (the crop is in pixels as shown), then cuts, shrinks and turns the part
+        let img = orient::shown(img, exif, skew, crop);
         let (fw, fh) = if own % 180 != 0 { (img.height(), img.width()) } else { (img.width(), img.height()) };
         let k = imgs::pic_scale(dpi, f64::from(fw), f64::from(fh));
         let mut rgb = on_white(img)?;

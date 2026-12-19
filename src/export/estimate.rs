@@ -35,7 +35,7 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn 
     let mut seen = HashSet::new();
     for (page, _) in list {
         let PageSrc::Image { source } = &page.src else { continue };
-        if !seen.insert((source.id, page.crop)) {
+        if !seen.insert((source.id, page.crop, page.skew)) {
             continue;
         }
         let SourceKind::Image { data, info } = &source.kind else { continue };

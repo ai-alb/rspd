@@ -8,6 +8,7 @@ mod io;
 mod keys;
 mod model;
 mod settings;
+mod straighten;
 mod thumbs;
 mod ui;
 

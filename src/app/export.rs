@@ -108,7 +108,7 @@ impl App {
 
     /// Nothing is running and there are pages.
     pub(super) fn can_export(&self) -> bool {
-        !self.items.is_empty() && self.export.is_none() && self.split.is_none() && self.scan.is_none() && !self.adder.busy()
+        !self.items.is_empty() && self.export.is_none() && self.split.is_none() && self.scan.is_none() && self.straighten.is_none() && !self.adder.busy()
     }
 
     /// Opens the Save window in a thread (S8: starts in the folder of the first file).
