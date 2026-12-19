@@ -98,16 +98,21 @@ fn recompressed(out: &mut Out, alloc: &mut Alloc, data: &[u8], quality: u8) -> R
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orient);
     let (w, h) = (img.width(), img.height());
-    let rgba = img.to_rgba8();
-    drop(img);
-    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
-    for p in rgba.pixels() {
-        let a = u32::from(p.0[3]);
-        for c in &p.0[..3] {
-            rgb.push(((u32::from(*c) * a + 255 * (255 - a) + 127) / 255) as u8);
+    // an opaque picture needs no alpha pass (R23: no RGBA copy, 4 bytes a pixel less at the peak)
+    let rgb: Vec<u8> = if img.color().has_alpha() {
+        let rgba = img.to_rgba8();
+        drop(img);
+        let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+        for p in rgba.pixels() {
+            let a = u32::from(p.0[3]);
+            for c in &p.0[..3] {
+                rgb.push(((u32::from(*c) * a + 255 * (255 - a) + 127) / 255) as u8);
+            }
         }
-    }
-    drop(rgba);
+        rgb
+    } else {
+        img.into_rgb8().into_raw()
+    };
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, quality.clamp(1, 100)).write_image(&rgb, w, h, ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
     let id = alloc.next();
@@ -293,7 +298,9 @@ pub fn png_pass(d: &[u8]) -> Option<PngPass> {
         _ => false,
     };
     let palette_ok = color != 3 || (!palette.is_empty() && palette.len() % 3 == 0 && palette.len() / 3 <= 256);
-    if !seen_header || !ended || w == 0 || h == 0 || !depth_ok || !palette_ok || idat.is_empty() {
+    // sides go into the PDF as i32 (R24)
+    let dims_ok = w > 0 && h > 0 && w <= i32::MAX as u32 && h <= i32::MAX as u32;
+    if !seen_header || !ended || !dims_ok || !depth_ok || !palette_ok || idat.is_empty() {
         return None;
     }
     Some(PngPass { w, h, depth, color, palette, idat })
