@@ -134,64 +134,129 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     create_new(path, bytes).map_err(|e| save_error(path, &e))
 }
 
-/// Builds every part, then saves them as the target says.
+/// Builds the parts one by one and saves each as soon as it is built (R15): a ZIP is written entry by entry, so only
+/// one part is in memory at a time. A ZIP that is full spills into a folder named like it (as the image export does).
 fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
-    let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(parts.len());
-    let mut base = 0;
-    for part in parts {
-        let stem = part.name.rfind('.').map_or(part.name.as_str(), |i| &part.name[..i]);
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut zipw: Option<zip::Writer> = None;
+    let mut folder: Option<PathBuf> = None;
+    match target {
+        Target::Pdf(_) => {}
+        Target::Zip(path) if parts.len() > 65_535 => match make_folder(path) {
+            Ok(dir) => folder = Some(dir),
+            Err(e) => return Outcome::Failed(e),
+        },
+        Target::Zip(path) => match OpenOptions::new().read(true).write(true).create_new(true).open(path) {
+            Ok(file) => zipw = Some(zip::Writer::new(file, secs)),
+            Err(e) => return Outcome::Failed(save_error(path, &e)),
+        },
+    }
+    let (mut base, mut bytes) = (0, 0);
+    for (i, part) in parts.iter().enumerate() {
+        let stem = part.name.rfind('.').map_or(part.name.as_str(), |at| &part.name[..at]);
         let options = Options { title: names::file_name(stem), ..base_options.clone() };
         let mut progress = |n: usize, _total: usize| {
             done.store(base + n, Ordering::Relaxed);
             repaint();
             !cancel.load(Ordering::Relaxed)
         };
-        match pdf::build(&part.list, &options, &mut progress) {
-            Ok(bytes) => files.push((part.name.clone(), bytes)),
-            Err(e) if e == pdf::CANCELLED => return Outcome::Cancelled,
-            Err(e) => return Outcome::Failed(e),
-        }
+        let data = match pdf::build(&part.list, &options, &mut progress) {
+            Ok(data) => data,
+            Err(e) if e == pdf::CANCELLED => {
+                abandon(&mut zipw, target, folder.as_deref(), &parts[..i]);
+                return Outcome::Cancelled;
+            }
+            Err(e) => {
+                abandon(&mut zipw, target, None, &[]);
+                return Outcome::Failed(e);
+            }
+        };
         base += part.list.len();
-    }
-    let pages = base;
-    let bytes = files.iter().map(|(_, b)| b.len()).sum();
-    let saved = |path: PathBuf, made: Made| Outcome::Saved { path, pages, files: files.len(), bytes, made };
-    match target {
-        Target::Pdf(path) => match files.first() {
-            Some((_, data)) => match write_new(path, data) {
-                Ok(()) => saved(path.clone(), Made::Pdf),
-                Err(e) => Outcome::Failed(e),
-            },
-            None => Outcome::Failed("There is nothing to save.".into()),
-        },
-        Target::Zip(path) => {
-            let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            match zip::write(&files, secs) {
-                Some(data) => match write_new(path, &data) {
-                    Ok(()) => saved(path.clone(), Made::Zip),
+        bytes += data.len();
+        let zip_path = match target {
+            Target::Pdf(path) => {
+                return match write_new(path, &data) {
+                    Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: 1, bytes, made: Made::Pdf },
                     Err(e) => Outcome::Failed(e),
-                },
-                None => match write_folder(path, &files) {
-                    Ok(dir) => saved(dir, Made::Folder),
-                    Err(e) => Outcome::Failed(e),
-                },
+                };
+            }
+            Target::Zip(path) => path,
+        };
+        let mut in_zip = false;
+        if let Some(w) = zipw.as_mut() {
+            match w.add(&part.name, &data) {
+                Ok(added) => in_zip = added,
+                Err(e) => {
+                    discard(&mut zipw, zip_path);
+                    return Outcome::Failed(save_error(zip_path, &e));
+                }
+            }
+        }
+        if !in_zip {
+            // no room in a plain ZIP: the parts so far, and the rest, go into a folder
+            if let Some(w) = zipw.take() {
+                match spill(w, zip_path) {
+                    Ok((dir, _)) => folder = Some(dir),
+                    Err(e) => return Outcome::Failed(e),
+                }
+            }
+            let Some(dir) = &folder else { return Outcome::Failed("No folder to save into.".to_owned()) };
+            if let Err(e) = write_new(&dir.join(&part.name), &data) {
+                return Outcome::Failed(e);
             }
         }
     }
+    match (target, zipw.take()) {
+        (Target::Zip(path), Some(w)) => match w.finish() {
+            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip },
+            Err(e) => {
+                let _ = std::fs::remove_file(path);
+                Outcome::Failed(save_error(path, &e))
+            }
+        },
+        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder },
+        (Target::Pdf(_), _) => Outcome::Failed("There is nothing to save.".into()),
+    }
+}
+
+/// Throws the half-written ZIP away.
+pub(super) fn discard(zipw: &mut Option<zip::Writer>, path: &Path) {
+    if zipw.take().is_some() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The export stops (cancel or error): the half-written ZIP goes; on cancel the folder a full ZIP spilled into loses
+/// the files this job wrote (`done` = the parts saved so far) and goes too, if nothing else is in it.
+fn abandon(zipw: &mut Option<zip::Writer>, target: &Target, folder: Option<&Path>, done: &[Part]) {
+    if let Target::Zip(path) = target {
+        discard(zipw, path);
+    }
+    if let Some(dir) = folder {
+        for part in done {
+            let _ = std::fs::remove_file(dir.join(&part.name));
+        }
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// The ZIP is full (65535 files or 4 GB): its entries move into a new folder named like the ZIP and the ZIP goes.
+/// Returns the folder and the number of files moved.
+pub(super) fn spill(mut w: zip::Writer, path: &Path) -> Result<(PathBuf, usize), String> {
+    let dir = make_folder(path)?;
+    let entries = w.entries().to_vec();
+    for e in &entries {
+        let data = w.read_back(e).map_err(|err| format!("Could not read \"{}\" back: {err}", path.display()))?;
+        write_new(&dir.join(&e.name), &data)?;
+    }
+    drop(w);
+    let _ = std::fs::remove_file(path);
+    Ok((dir, entries.len()))
 }
 
 /// The new folder named like the ZIP, for files that are too many or too big for a plain ZIP.
 pub(super) fn make_folder(zip_path: &Path) -> Result<PathBuf, String> {
     let dir = zip_path.with_extension("");
     std::fs::create_dir(&dir).map_err(|e| format!("Too big for one ZIP, and the folder \"{}\" could not be made: {e}", dir.display()))?;
-    Ok(dir)
-}
-
-/// Too many or too big for a plain ZIP: the files go into a new folder named like the ZIP.
-pub(super) fn write_folder(zip_path: &Path, files: &[(String, Vec<u8>)]) -> Result<PathBuf, String> {
-    let dir = make_folder(zip_path)?;
-    for (name, data) in files {
-        write_new(&dir.join(name), data)?;
-    }
     Ok(dir)
 }

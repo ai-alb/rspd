@@ -121,34 +121,6 @@ fn end_record(count: usize, cd_len: u32, cd_at: u32) -> Vec<u8> {
 const MAX_FILES: usize = 65_535;
 const MAX_BYTES: u64 = 0xFFFF_FFFF;
 
-pub fn write(files: &[(String, Vec<u8>)], secs: u64) -> Option<Vec<u8>> {
-    if files.len() > MAX_FILES {
-        return None;
-    }
-    let (date, time) = dos_time(secs);
-    let table = crc_table();
-    let mut body: Vec<u8> = Vec::new();
-    let mut central_dir: Vec<u8> = Vec::new();
-    for (name, data) in files {
-        let size = u32::try_from(data.len()).ok()?;
-        let nm = name.as_bytes();
-        u16::try_from(nm.len()).ok()?;
-        let crc = crc32(&table, data);
-        let off = u32::try_from(body.len()).ok()?;
-        body.extend_from_slice(&local(nm, crc, size, time, date));
-        body.extend_from_slice(data);
-        central_dir.extend_from_slice(&central(nm, crc, size, off, time, date));
-    }
-    let cd_at = u32::try_from(body.len()).ok()?;
-    let cd_len = u32::try_from(central_dir.len()).ok()?;
-    if u64::from(cd_at) + u64::from(cd_len) + 22 >= MAX_BYTES {
-        return None;
-    }
-    body.extend_from_slice(&central_dir);
-    body.extend_from_slice(&end_record(files.len(), cd_len, cd_at));
-    Some(body)
-}
-
 /// One entry already written by a `Writer`: where its data starts in the file.
 #[derive(Clone)]
 pub struct Entry {

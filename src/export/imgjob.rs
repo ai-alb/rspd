@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::job::{create_new, make_folder, save_error, write_new, Job, Outcome};
+use super::job::{create_new, discard, make_folder, save_error, spill, Job, Outcome};
 use super::render::{self, Settings};
 use super::zip;
 use crate::model::page::Page;
@@ -65,27 +65,6 @@ pub struct Saved {
 pub fn start(plan: Plan, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
     let total = plan.items.len();
     Job::spawn(total, "Creating images", repaint, move |done, cancel, repaint| run(&plan, done, cancel, repaint))
-}
-
-/// Throws the half-written ZIP away.
-fn discard(zipw: &mut Option<zip::Writer>, path: &Path) {
-    if zipw.take().is_some() {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-/// The ZIP is full (65535 files or 4 GB): its entries move into a new folder named like the ZIP and the ZIP goes.
-/// Returns the folder and the number of files moved.
-fn spill(mut w: zip::Writer, path: &Path) -> Result<(PathBuf, usize), String> {
-    let dir = make_folder(path)?;
-    let entries = w.entries().to_vec();
-    for e in &entries {
-        let data = w.read_back(e).map_err(|err| format!("Could not read \"{}\" back: {err}", path.display()))?;
-        write_new(&dir.join(&e.name), &data)?;
-    }
-    drop(w);
-    let _ = std::fs::remove_file(path);
-    Ok((dir, entries.len()))
 }
 
 /// Finished pages that wait for the writer may hold this many bytes (R14); the page the writer waits for always runs.
