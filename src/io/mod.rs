@@ -5,3 +5,4 @@ pub mod decode;
 pub mod imghead;
 pub mod open;
 pub mod orient;
+pub mod skew;
