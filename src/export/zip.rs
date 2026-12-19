@@ -163,6 +163,8 @@ impl Writer {
             return Ok(false);
         }
         let crc = crc32(&self.table, data);
+        // `read_back` moves the cursor: always write at the end of the entries
+        self.file.seek(SeekFrom::Start(self.pos))?;
         self.file.write_all(&local(nm, crc, size, self.time, self.date))?;
         self.file.write_all(data)?;
         self.central_dir.extend_from_slice(&central(nm, crc, size, self.pos as u32, self.time, self.date));

@@ -11,7 +11,8 @@ use hayro_syntax::Pdf;
 use pdf_writer::{Name, Null, Obj, Pdf as Out, Rect, Ref, Str};
 
 /// Deepest direct nesting copied (the parser itself stops at 512); deeper is written as null.
-const MAX_DEPTH: usize = 64;
+/// 256 levels use well under 1 MB of the 2 MB worker stack.
+const MAX_DEPTH: usize = 256;
 
 pub struct Copier<'a> {
     pdf: &'a Pdf,

@@ -130,6 +130,9 @@ pub fn build(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(us
                         img
                     }
                 };
+                if img.w == 0 || img.h == 0 {
+                    return Err(format!("\"{}\" is a picture without pixels.", source.name));
+                }
                 image_page(&mut out, &mut alloc, id, tree, img, *own, o);
             }
         }
