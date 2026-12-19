@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use hayro::hayro_interpret::InterpreterSettings;
@@ -109,28 +109,63 @@ impl Scan {
     }
 }
 
+/// What one page gave.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Todo,
+    Blank,
+    Full,
+    Skipped,
+}
+
+/// Checks the pages on all cores but one (R7). Each worker takes the next page number. A cancel stops every worker
+/// after its page; pages not reached stay `Todo` and are neither hits nor skipped.
 fn run(pages: &[Arc<Page>], done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Found {
-    // a page used twice (duplicated) is rendered once
-    let mut seen: HashMap<(u64, usize), Option<f64>> = HashMap::new();
-    let (mut hits, mut skipped, mut stopped) = (Vec::new(), 0, false);
-    for (i, page) in pages.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            stopped = true;
-            break;
+    let workers = thread::available_parallelism().map_or(2, |n| n.get()).saturating_sub(1).clamp(1, pages.len().max(1));
+    let next = AtomicUsize::new(0);
+    let marks = Mutex::new(vec![Mark::Todo; pages.len()]);
+    // a page used twice (duplicated) is rendered once (two workers may meet the same page at once: both render, same result)
+    let seen: Mutex<HashMap<(u64, usize), Option<f64>>> = Mutex::new(HashMap::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(page) = pages.get(i) else { break };
+                let mark = match &page.src {
+                    PageSrc::Blank { .. } => Mark::Blank,
+                    PageSrc::Image { .. } => Mark::Skipped,
+                    PageSrc::Pdf { source, index } => {
+                        let key = (source.id, *index);
+                        let known = lock(&seen).get(&key).copied();
+                        let ink = known.unwrap_or_else(|| {
+                            let ink = ink_of(source, *index);
+                            lock(&seen).insert(key, ink);
+                            ink
+                        });
+                        match ink {
+                            Some(f) if f < BLANK_INK => Mark::Blank,
+                            Some(_) => Mark::Full,
+                            None => Mark::Skipped,
+                        }
+                    }
+                };
+                lock(&marks)[i] = mark;
+                done.fetch_add(1, Ordering::Relaxed);
+                repaint();
+            });
         }
-        match &page.src {
-            PageSrc::Blank { .. } => hits.push(i),
-            PageSrc::Image { .. } => skipped += 1,
-            PageSrc::Pdf { source, index } => match *seen.entry((source.id, *index)).or_insert_with(|| ink_of(source, *index)) {
-                Some(f) if f < BLANK_INK => hits.push(i),
-                Some(_) => {}
-                None => skipped += 1,
-            },
-        }
-        done.store(i + 1, Ordering::Relaxed);
-        repaint();
-    }
-    Found { hits, skipped, stopped }
+    });
+    let marks = marks.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let hits = marks.iter().enumerate().filter(|(_, m)| **m == Mark::Blank).map(|(i, _)| i).collect();
+    let skipped = marks.iter().filter(|m| **m == Mark::Skipped).count();
+    Found { hits, skipped, stopped: marks.contains(&Mark::Todo) }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Ink share of page `index` of a PDF source, `None` when it cannot be rendered.

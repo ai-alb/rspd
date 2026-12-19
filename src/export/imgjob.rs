@@ -3,10 +3,13 @@
 
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::job::{create_new, make_folder, save_error, write_new, Job, Outcome};
 use super::render::{self, Settings};
@@ -85,8 +88,64 @@ fn spill(mut w: zip::Writer, path: &Path) -> Result<(PathBuf, usize), String> {
     Ok((dir, entries.len()))
 }
 
+/// Pages are made on up to 6 cores (R3) and written here in page order. A worker stays at most `2 x workers` pages
+/// ahead of the writer, so big pages do not pile up in memory.
 fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync)) -> Outcome {
     let n = plan.items.len();
+    let workers = thread::available_parallelism().map_or(2, |c| c.get()).saturating_sub(1).clamp(1, 6.min(n.max(1)));
+    let (next, written, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
+    let (tx, rx) = channel::<(usize, Result<render::Made, String>)>();
+    thread::scope(|scope| {
+        let (next, written, stop) = (&next, &written, &stop);
+        for _ in 0..workers {
+            let tx = tx.clone();
+            scope.spawn(move || loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some((page, own)) = plan.items.get(i) else { return };
+                while i >= written.load(Ordering::Relaxed) + workers * 2 {
+                    if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(2));
+                }
+                if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                if tx.send((i, render::make(page, *own, &plan.settings))).is_err() {
+                    return;
+                }
+            });
+        }
+        drop(tx);
+        let outcome = write_all(plan, done, cancel, repaint, &rx, written);
+        stop.store(true, Ordering::Relaxed);
+        outcome
+    })
+}
+
+/// The page `i` from the workers (they finish out of order). `None` = cancelled, or the workers are gone.
+fn take(rx: &Receiver<(usize, Result<render::Made, String>)>, pending: &mut HashMap<usize, Result<render::Made, String>>, i: usize, cancel: &AtomicBool) -> Option<Result<render::Made, String>> {
+    loop {
+        if let Some(made) = pending.remove(&i) {
+            return Some(made);
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok((j, made)) => {
+                pending.insert(j, made);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => return None,
+        }
+    }
+}
+
+fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn() + Send + Sync), rx: &Receiver<(usize, Result<render::Made, String>)>, written: &AtomicUsize) -> Outcome {
+    let n = plan.items.len();
+    let mut pending = HashMap::new();
     let (first, last) = (plan.names.first().cloned().unwrap_or_default(), plan.names.last().cloned().unwrap_or_default());
     let (mut bytes, mut rendered, mut renamed, mut saved) = (0, 0, 0, 0);
     // a ZIP is written entry by entry (review R2); `folder` is the folder of a folder export, or of a ZIP that did not fit
@@ -108,7 +167,9 @@ fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn()
             Err(e) => return Outcome::Failed(save_error(path, &e)),
         },
     }
-    for (i, ((page, own), name)) in plan.items.iter().zip(&plan.names).enumerate() {
+    let mut i = 0;
+    while i < n {
+        let Some(name) = plan.names.get(i) else { break };
         if cancel.load(Ordering::Relaxed) {
             if let Some(path) = zip_path {
                 discard(&mut zipw, path);
@@ -118,7 +179,16 @@ fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn()
                 None => Outcome::Cancelled,
             };
         }
-        let made = match render::make(page, *own, &plan.settings) {
+        let Some(made) = take(rx, &mut pending, i, cancel) else {
+            if cancel.load(Ordering::Relaxed) {
+                continue; // the cancel branch above answers
+            }
+            if let Some(path) = zip_path {
+                discard(&mut zipw, path);
+            }
+            return Outcome::Failed("The image workers stopped.".to_owned());
+        };
+        let made = match made {
             Ok(made) => made,
             Err(e) => {
                 if let Some(path) = zip_path {
@@ -157,7 +227,9 @@ fn run(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dyn Fn()
             }
         }
         saved += 1;
-        done.store(i + 1, Ordering::Relaxed);
+        i += 1;
+        written.store(i, Ordering::Relaxed);
+        done.store(i, Ordering::Relaxed);
         repaint();
     }
     let result = |path: PathBuf, place: Place| Outcome::Images(Saved { path, files: n, bytes, place, rendered, renamed, cancelled: false, first: first.clone(), last: last.clone() });
