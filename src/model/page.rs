@@ -18,6 +18,9 @@ pub enum PageSrc {
 
 pub struct Page {
     pub id: u64,
+    /// Id of the page this one was copied from (own id for an original): the thumbnail cache is keyed by it, so
+    /// copies share the picture of the original and do not render again (R31).
+    pub key: u64,
     pub src: PageSrc,
     /// Size as shown before the own turn: points for a PDF page, pixels for a picture.
     pub w: f32,
@@ -29,12 +32,13 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
-        Self { id, src, w, h, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+        Self { id, key: id, src, w, h, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
-    /// A copy for a duplicated card: same source, size and badge (when read already), new id.
+    /// A copy for a duplicated card: same source, size, thumbnail key and badge (when read already), new id.
     pub fn copy_with_id(&self, id: u64) -> Self {
-        let copy = Self::new(id, self.src.clone(), self.w, self.h);
+        let mut copy = Self::new(id, self.src.clone(), self.w, self.h);
+        copy.key = self.key;
         if let Some(badge) = self.badge.get() {
             let _ = copy.badge.set(badge.clone());
             copy.badge_asked.store(true, Ordering::Relaxed);

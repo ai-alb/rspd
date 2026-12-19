@@ -45,11 +45,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let blank = matches!(page.src, PageSrc::Blank { .. });
     if !blank {
         let unturned_w = if turned { image.height() } else { image.width() };
-        thumbs.keep_only(page.id);
+        thumbs.keep_only(page.key);
         thumbs.want(&[(page.clone(), bucket(unturned_w * ctx.pixels_per_point()))]);
     }
-    let thumb = if blank { None } else { thumbs.get(page.id) };
-    let failed = !blank && thumbs.failed(page.id);
+    let thumb = if blank { None } else { thumbs.get(page.key) };
+    let failed = !blank && thumbs.failed(page.key);
 
     let mut answer = Answer::Waiting;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {

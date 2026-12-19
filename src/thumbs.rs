@@ -46,7 +46,7 @@ struct Done {
 #[derive(Default)]
 struct Queue {
     jobs: VecDeque<Job>,
-    /// Page ids a worker is busy with; removed when the UI takes the result.
+    /// Page keys a worker is busy with; removed when the UI takes the result.
     inflight: HashSet<u64>,
 }
 
@@ -145,11 +145,13 @@ impl Thumbs {
         let mut jobs = VecDeque::new();
         {
             let mut queue = lock(&self.shared.queue);
+            // copies of a page share one key (R31): one job for all of them
+            let mut queued = HashSet::new();
             for (page, bucket) in wanted {
-                if queue.inflight.contains(&page.id) {
+                if queue.inflight.contains(&page.key) || !queued.insert(page.key) {
                     continue;
                 }
-                let have = match self.entries.get(&page.id) {
+                let have = match self.entries.get(&page.key) {
                     Some(Entry::Ready { bucket: b, .. } | Entry::Failed { bucket: b }) => *b >= *bucket,
                     None => false,
                 };
@@ -198,14 +200,14 @@ fn worker(shared: &Shared, tx: &Sender<Done>, ctx: &egui::Context) {
             let mut queue = lock(&shared.queue);
             loop {
                 if let Some(job) = queue.jobs.pop_front() {
-                    queue.inflight.insert(job.page.id);
+                    queue.inflight.insert(job.page.key);
                     break job;
                 }
                 queue = shared.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
             }
         };
         let image = make(&job.page, job.bucket);
-        if tx.send(Done { id: job.page.id, bucket: job.bucket, image }).is_err() {
+        if tx.send(Done { id: job.page.key, bucket: job.bucket, image }).is_err() {
             return;
         }
         ctx.request_repaint();

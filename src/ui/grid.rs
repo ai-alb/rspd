@@ -139,7 +139,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
                 }
                 None => target,
             };
-            let thumb = thumbs.get(item.page.id);
+            let thumb = thumbs.get(item.page.key);
             let ring = nav.ring && nav.focus == Some(index);
             let faded = from_drag.is_some_and(|from| index == from || (block && item.sel));
             let cell = Cell { m: &m, index, number: place, last: items.len() - 1, show_orig, ring, faded, idle };
@@ -279,7 +279,7 @@ fn ghost(ui: &egui::Ui, items: &[Item], d: &Drag, pointer: egui::Pos2, m: &Metri
     painter.rect(rect, 12.0, theme::mix(theme::ACCENT, theme::SURF, 0.16), Stroke::new(2.0, theme::ACCENT_TEXT), StrokeKind::Inside);
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     painter.rect_filled(thumb, 8.0, theme::BG);
-    if let Some(img) = thumbs.get(item.page.id) {
+    if let Some(img) = thumbs.get(item.page.key) {
         draw_thumb(&painter, thumb, img, item.rot);
     } else if matches!(item.page.src, PageSrc::Blank { .. }) {
         painter.text(thumb.center(), Align2::CENTER_CENTER, "Blank", theme::regular(22.4), theme::MUTED);
