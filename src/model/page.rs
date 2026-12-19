@@ -1,0 +1,60 @@
+//! One page in the grid. A `Page` never changes; the turn and the selection live in `Item`.
+
+use std::sync::Arc;
+
+use super::source::{Source, SourceKind};
+
+pub enum PageSrc {
+    /// Page `index` (0 based) of a PDF source.
+    Pdf { source: Arc<Source>, index: usize },
+    /// The one page of a picture source.
+    Image { source: Arc<Source> },
+}
+
+pub struct Page {
+    pub id: u64,
+    pub src: PageSrc,
+    /// Size as shown before the own turn: points for a PDF page, pixels for a picture.
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Page {
+    pub fn source(&self) -> &Arc<Source> {
+        match &self.src {
+            PageSrc::Pdf { source, .. } | PageSrc::Image { source } => source,
+        }
+    }
+
+    /// 1 based page number inside its PDF, `None` for a picture.
+    pub fn pdf_page_no(&self) -> Option<usize> {
+        match &self.src {
+            PageSrc::Pdf { index, .. } => Some(index + 1),
+            PageSrc::Image { .. } => None,
+        }
+    }
+}
+
+/// A page in the list, with what the person can change on it.
+pub struct Item {
+    pub page: Arc<Page>,
+    /// Own turn in degrees: 0, 90, 180 or 270.
+    #[allow(dead_code)] // drawn and changed from v0.3 / v0.4
+    pub rot: u16,
+    pub sel: bool,
+}
+
+/// The pages of a new source, in order. `next_id` hands out page ids.
+pub fn pages_of(source: &Arc<Source>, next_id: &mut u64) -> Vec<Item> {
+    let mut make = |src: PageSrc, w: f32, h: f32| {
+        let id = *next_id;
+        *next_id += 1;
+        Item { page: Arc::new(Page { id, src, w, h }), rot: 0, sel: false }
+    };
+    match &source.kind {
+        SourceKind::Pdf { pages, .. } => {
+            pages.iter().enumerate().map(|(index, &(w, h))| make(PageSrc::Pdf { source: source.clone(), index }, w, h)).collect()
+        }
+        SourceKind::Image { info, .. } => vec![make(PageSrc::Image { source: source.clone() }, info.w as f32, info.h as f32)],
+    }
+}

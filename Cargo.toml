@@ -8,6 +8,8 @@ rust-version = "1.92"
 eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }
 wgpu = { version = "30", default-features = false, features = ["dx12", "parking_lot"] } # DX12 backend only (main.rs)
 rfd = { version = "0.18.0", default-features = false }
+# PDF reader (render comes with v0.3). std only: the image codecs are not needed to read pages
+hayro-syntax = { version = "=0.10.0", default-features = false, features = ["std"] }
 
 [profile.release]
 lto = "fat"

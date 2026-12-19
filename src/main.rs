@@ -1,5 +1,10 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod app;
+mod io;
+mod model;
+mod ui;
+
 use eframe::egui;
 
 const NAME: &str = "PDF Page Sorter";
@@ -24,15 +29,6 @@ fn crash_hook() {
     }));
 }
 
-struct App;
-
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        ui.heading(NAME);
-        ui.label("Skeleton build. Nothing here yet.");
-    }
-}
-
 fn main() -> eframe::Result {
     crash_hook();
     let vb = egui::ViewportBuilder::default()
@@ -46,7 +42,7 @@ fn main() -> eframe::Result {
         c.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
     }
     let opts = eframe::NativeOptions { viewport: vb, wgpu_options: wgpu_cfg, ..Default::default() };
-    let result = eframe::run_native(NAME, opts, Box::new(|_cc| Ok(Box::new(App))));
+    let result = eframe::run_native(NAME, opts, Box::new(|cc| Ok(Box::new(app::App::new(cc)))));
     // no console in the release build: without this a failed start (no DirectX 12 card) shows nothing
     if let Err(e) = &result {
         rfd::MessageDialog::new()
