@@ -1,5 +1,6 @@
 //! Dark theme: the colours and fonts of the html version.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke};
@@ -43,7 +44,7 @@ pub fn semibold(size: f32) -> FontId {
 
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
-    fonts(ctx);
+    build_fonts(ctx, 0);
     ctx.all_styles_mut(|s| {
         s.interaction.selectable_labels = false;
         let v = &mut s.visuals;
@@ -57,8 +58,62 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// Segoe UI from the Windows fonts folder; egui's own fonts stay as the fallback.
-fn fonts(ctx: &egui::Context) {
+// Scripts that Segoe UI and egui's fonts have no glyphs for (R60). Segoe UI itself covers Latin, Greek, Cyrillic,
+// Armenian, Georgian, Hebrew and Arabic (Arabic letters stay unjoined: egui does no shaping).
+const INDIC: u8 = 1;
+const THAI: u8 = 2;
+const CJK: u8 = 4;
+const HANGUL: u8 = 8;
+
+/// Scripts a source name asked for, and the ones whose fonts are loaded.
+static WANT: AtomicU8 = AtomicU8::new(0);
+static LOADED: AtomicU8 = AtomicU8::new(0);
+
+/// The scripts of `text` that need a system font (bit set of `INDIC`, `THAI`, `CJK`, `HANGUL`).
+fn scripts_of(text: &str) -> u8 {
+    let mut s = 0;
+    for c in text.chars() {
+        s |= match c as u32 {
+            0..=0x08ff => 0,
+            0x0900..=0x0dff => INDIC,
+            0x0e00..=0x0eff => THAI,
+            0x1100..=0x11ff | 0x3130..=0x318f | 0xac00..=0xd7af => HANGUL,
+            0x2e80..=0x30ff | 0x3100..=0x312f | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x2fa1f => CJK,
+            _ => 0,
+        };
+    }
+    s
+}
+
+/// A new source name is coming: its scripts get their fonts at the next `sync_fonts`.
+pub fn want_scripts(name: &str) {
+    WANT.fetch_or(scripts_of(name), Ordering::Relaxed);
+}
+
+/// Once a frame: loads the system font of a script that a file name (`want_scripts`) or `typed` (the file name box)
+/// needs and no loaded font has. Costs one pass over `typed` a frame; the fonts are read once per script.
+pub fn sync_fonts(ctx: &egui::Context, typed: &str) {
+    let want = WANT.load(Ordering::Relaxed) | scripts_of(typed);
+    let have = LOADED.load(Ordering::Relaxed);
+    if want & !have != 0 {
+        // stored before the load: a missing font file is not tried again every frame
+        LOADED.store(have | want, Ordering::Relaxed);
+        build_fonts(ctx, have | want);
+    }
+}
+
+/// The Windows fonts of a script, first file that is whole wins (the TrueType collections hold their first font).
+fn script_files(bit: u8) -> &'static [&'static str] {
+    match bit {
+        INDIC => &["nirmala.ttf"],
+        THAI => &["leelawui.ttf"],
+        CJK => &["yugothr.ttc", "msyh.ttc", "msjh.ttc", "simsun.ttc", "meiryo.ttc"],
+        _ => &["malgun.ttf"],
+    }
+}
+
+/// Segoe UI from the Windows fonts folder, then egui's own fonts, then the system fonts of the scripts in `extra`.
+fn build_fonts(ctx: &egui::Context, extra: u8) {
     let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
     let dir = std::path::PathBuf::from(windows).join("Fonts");
     let mut defs = FontDefinitions::default();
@@ -74,6 +129,23 @@ fn fonts(ctx: &egui::Context) {
     let regular = add("segoe", "segoeui.ttf");
     let bold = add("segoe-semibold", "seguisb.ttf");
 
+    let mut tail: Vec<String> = Vec::new();
+    for bit in [INDIC, THAI, CJK, HANGUL] {
+        if extra & bit == 0 {
+            continue;
+        }
+        for file in script_files(bit) {
+            if let Ok(bytes) = std::fs::read(dir.join(file)) {
+                if sfnt_ok(&bytes) {
+                    let name = format!("system-{bit}");
+                    defs.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+                    tail.push(name);
+                    break;
+                }
+            }
+        }
+    }
+
     let mut plain = fallback.clone();
     if regular {
         plain.insert(0, "segoe".to_owned());
@@ -82,23 +154,37 @@ fn fonts(ctx: &egui::Context) {
     if bold {
         strong.insert(0, "segoe-semibold".to_owned());
     }
+    plain.extend(tail.iter().cloned());
+    strong.extend(tail);
     defs.families.insert(FontFamily::Proportional, plain);
     // always registered: using an unknown family would panic
     defs.families.insert(FontFamily::Name(SEMIBOLD.into()), strong);
     ctx.set_fonts(defs);
 }
 
-/// A cheap check of a TrueType / OpenType file: known start, and every table the directory lists lies inside the file.
+/// A cheap check of a TrueType / OpenType file, or of the first font of a collection (`ttcf`): known start, and every
+/// table the directory lists lies inside the file.
 fn sfnt_ok(b: &[u8]) -> bool {
-    if b.len() < 12 || !(b[..4] == [0, 1, 0, 0] || &b[..4] == b"OTTO" || &b[..4] == b"true") {
+    if b.len() >= 16 && &b[..4] == b"ttcf" {
+        let count = u32::from_be_bytes([b[8], b[9], b[10], b[11]]);
+        let first = u32::from_be_bytes([b[12], b[13], b[14], b[15]]) as usize;
+        return count > 0 && sfnt_ok_at(b, first);
+    }
+    sfnt_ok_at(b, 0)
+}
+
+/// The font whose table directory starts at `start`.
+fn sfnt_ok_at(b: &[u8], start: usize) -> bool {
+    let Some(h) = start.checked_add(12).filter(|end| *end <= b.len()).map(|_| &b[start..]) else { return false };
+    if !(h[..4] == [0, 1, 0, 0] || &h[..4] == b"OTTO" || &h[..4] == b"true") {
         return false;
     }
-    let tables = usize::from(u16::from_be_bytes([b[4], b[5]]));
-    if tables == 0 || b.len() < 12 + 16 * tables {
+    let tables = usize::from(u16::from_be_bytes([h[4], h[5]]));
+    if tables == 0 || h.len() < 12 + 16 * tables {
         return false;
     }
     (0..tables).all(|i| {
-        let r = &b[12 + 16 * i..28 + 16 * i];
+        let r = &h[12 + 16 * i..28 + 16 * i];
         let offset = u32::from_be_bytes([r[8], r[9], r[10], r[11]]) as usize;
         let length = u32::from_be_bytes([r[12], r[13], r[14], r[15]]) as usize;
         offset.checked_add(length).is_some_and(|end| end <= b.len())

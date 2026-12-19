@@ -221,6 +221,7 @@ impl App {
     fn finish_add(&mut self, problems: Vec<String>) {
         let mut new = Vec::new();
         for source in self.incoming.drain(..) {
+            theme::want_scripts(&source.name);
             new.extend(pages_of(&source, &mut self.next_page_id));
         }
         let last = self.items.iter().rposition(|item| item.sel);
@@ -553,6 +554,7 @@ impl eframe::App for App {
         self.poll_export(&ctx);
         self.poll_scan();
         self.poll_pv_save();
+        theme::sync_fonts(&ctx, &self.fname);
         self.update_estimate(&ctx);
         self.update_badges(&ctx);
         for event in self.adder.poll() {
