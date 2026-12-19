@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::imgest::jpg_bpp;
-use super::pdf::{self, Mode, Options};
+use super::pdf::{self, Options};
 use crate::io::imghead::ImgKind;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
