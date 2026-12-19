@@ -1,7 +1,7 @@
 //! The crop tool of the page preview (I12): the whole picture with a rectangle on it. Drag an edge, a corner or the
 //! inside. Apply cuts the pixels outside the rectangle: the page gets a new, smaller picture, nothing is only hidden.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
@@ -41,6 +41,18 @@ impl Grab {
     }
 }
 
+/// The answer of the auto trim thread.
+enum Trim {
+    Idle,
+    Running,
+    /// The box around the content as fractions of the picture, `None` = no clear content.
+    Done(Option<[f32; 4]>),
+}
+
+fn lock(m: &Mutex<Trim>) -> MutexGuard<'_, Trim> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The rectangle being edited, in pixels of the whole picture as shown.
 #[derive(Clone)]
 pub struct CropEdit {
@@ -51,6 +63,8 @@ pub struct CropEdit {
     x1: f32,
     y1: f32,
     grab: Option<Grab>,
+    trim: Arc<Mutex<Trim>>,
+    note: Option<&'static str>,
 }
 
 /// `v` inside `lo` to `hi` (never panics, whatever the order).
@@ -67,7 +81,7 @@ impl CropEdit {
             Some(c) => (c.x as f32, c.y as f32, (c.x + c.w) as f32, (c.y + c.h) as f32),
             None => (fw * 0.1, fh * 0.1, fw * 0.9, fh * 0.9),
         };
-        Some(Self { full: Some(stage::full_page(page)?), x0, y0, x1, y1, grab: None })
+        Some(Self { full: Some(stage::full_page(page)?), x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
     }
 
     fn whole(&mut self, fw: f32, fh: f32) {
@@ -151,6 +165,24 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
 
     let (thumb, failed) = stage::want_full(ctx, thumbs, &full, fit);
 
+    // the answer of the auto trim, once
+    let answer = std::mem::replace(&mut *lock(&edit.trim), Trim::Idle);
+    match answer {
+        Trim::Done(Some(b)) => {
+            let min_w = MIN_SIDE.min(fwf);
+            let min_h = MIN_SIDE.min(fhf);
+            edit.x0 = within(b[0] * fwf, 0.0, fwf - min_w);
+            edit.y0 = within(b[1] * fhf, 0.0, fhf - min_h);
+            edit.x1 = within(b[2] * fwf, edit.x0 + min_w, fwf);
+            edit.y1 = within(b[3] * fhf, edit.y0 + min_h, fhf);
+            edit.note = None;
+        }
+        Trim::Done(None) => edit.note = Some(" No clear content found: set the rectangle by hand."),
+        Trim::Running => *lock(&edit.trim) = Trim::Running,
+        Trim::Idle => {}
+    }
+    let running = matches!(*lock(&edit.trim), Trim::Running);
+    let mut start_trim = false;
     let mut outcome = Outcome::Stay;
     egui::Area::new(Id::unique("crop area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -188,21 +220,33 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
 
         let crop = edit.crop(fw, fh);
         let (cw, ch) = crop.map_or((fw, fh), |c| (c.w, c.h));
-        let caption = format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.");
+        let caption = format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.{}", edit.note.unwrap_or(""));
         stage::caption(&painter, screen, cap_y, caption);
 
         let row = [
             Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Cut away everything outside the rectangle (Enter). The pixels outside are gone from the page.", role: Role::Primary, enabled: true },
+            Btn { label: if running { "Finding\u{2026}" } else { "Auto trim" }, icon: None, tip: "Put the rectangle around the text or picture on the page and leave out dark scanner edges", role: Role::Secondary, enabled: !running },
             Btn { label: "Whole picture", icon: None, tip: "Put the rectangle on the whole picture; Apply then removes the crop", role: Role::Secondary, enabled: true },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the crop tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         match stage::button_row(ui, screen, cap_y, &row) {
             Some(0) => outcome = Outcome::Apply(crop),
-            Some(1) => edit.whole(fwf, fhf),
+            Some(1) => start_trim = true,
+            Some(2) => edit.whole(fwf, fhf),
             Some(_) => outcome = Outcome::Cancel,
             None => {}
         }
     });
+    if start_trim && !running {
+        edit.note = None;
+        *lock(&edit.trim) = Trim::Running;
+        let (trim, again, target) = (edit.trim.clone(), ctx.clone(), page.clone());
+        std::thread::spawn(move || {
+            let found = crate::guard::run(|| crate::straighten::look_content(&target)).ok().flatten();
+            *lock(&trim) = Trim::Done(found);
+            again.request_repaint();
+        });
+    }
     if matches!(outcome, Outcome::Stay) {
         let (esc, enter) = ctx.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Enter)));
         if esc {
@@ -232,7 +276,7 @@ mod tests {
 
     #[test]
     fn drag_stays_inside_and_keeps_size() {
-        let mut e = CropEdit { full: None, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None };
+        let mut e = CropEdit { full: None, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
         e.drag(Grab::Move, vec2(1000.0, 1000.0), 100.0, 80.0);
         assert_eq!((e.x0, e.y0, e.x1, e.y1), (50.0, 50.0, 100.0, 80.0));
         e.drag(Grab::Edges { left: true, top: false, right: false, bottom: false }, vec2(1000.0, 0.0), 100.0, 80.0);

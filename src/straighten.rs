@@ -110,6 +110,22 @@ pub(crate) fn look(page: &Page) -> Option<Skew> {
         let SourceKind::Pdf { pdf, .. } = &source.kind else { return None };
         return Some(skew::detect(&render_look(pdf, *index)?));
     }
+    Some(skew::detect(&look_picture(page)?))
+}
+
+/// The box around the content of a picture page (auto trim for the crop tool) as fractions `[x0, y0, x1, y1]` of the picture
+/// as it is shown: EXIF turn and the straightening angle of the page applied, the crop not. `None` for a page that is not a
+/// picture, cannot be read, or has no clear content.
+pub(crate) fn look_content(page: &Page) -> Option<[f32; 4]> {
+    let mut img = look_picture(page)?;
+    if page.skew != 0 {
+        img = skew::rotate(img, page.skew_deg());
+    }
+    crate::io::trim::content_box(&img)
+}
+
+/// A picture page shrunk to about `LOOK_SIDE` pixels on the long side, EXIF turn applied, no angle or crop.
+fn look_picture(page: &Page) -> Option<DynamicImage> {
     let PageSrc::Image { source } = &page.src else { return None };
     let SourceKind::Image { data, info } = &source.kind else { return None };
     let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * if info.kind == crate::io::imghead::ImgKind::Avif { 13 } else { 9 });
@@ -121,7 +137,7 @@ pub(crate) fn look(page: &Page) -> Option<Skew> {
         let k = f64::from(LOOK_SIDE) / f64::from(long);
         img = img.thumbnail(((f64::from(w) * k).round() as u32).max(1), ((f64::from(h) * k).round() as u32).max(1));
     }
-    Some(skew::detect(&img))
+    Some(img)
 }
 
 /// A PDF page on white, about `LOOK_SIDE` pixels on the long side (never a larger scale than 1 pixel a point doubled).
