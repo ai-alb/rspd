@@ -1,6 +1,6 @@
 //! The Split window (html `ask`, 1596-1600): what to split by. The rules are in `export/split.rs`.
 
-use eframe::egui::{self, vec2, Align, Align2, Color32, Layout, Margin, RichText, Stroke};
+use eframe::egui::{self, vec2, Align2, RichText};
 
 use super::look::{self, Role};
 use super::{busy, theme};
@@ -28,13 +28,7 @@ pub enum SplitAnswer {
 pub fn show(ctx: &egui::Context, ask: &mut SplitAsk) -> SplitAnswer {
     busy::block(ctx);
     let mut answer = SplitAnswer::Waiting;
-    let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
-    let frame = egui::Frame::new()
-        .fill(theme::SURF2)
-        .stroke(Stroke::new(1.0, theme::LINE2))
-        .corner_radius(12)
-        .inner_margin(Margin::symmetric(22, 18))
-        .shadow(shadow);
+    let frame = look::dialog_frame();
     egui::Window::new("Split")
         .id(egui::Id::unique("split window"))
         .order(egui::Order::Foreground)
@@ -44,7 +38,7 @@ pub fn show(ctx: &egui::Context, ask: &mut SplitAsk) -> SplitAnswer {
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(440.0);
+            ui.set_width(400.0);
             ui.label(RichText::new("Split into several PDFs").font(theme::semibold(16.0)).color(theme::TEXT));
             ui.add_space(8.0);
             for line in [
@@ -57,8 +51,7 @@ pub fn show(ctx: &egui::Context, ask: &mut SplitAsk) -> SplitAnswer {
             ui.add_space(4.0);
             ui.label(RichText::new("More than one PDF is saved together as a single ZIP.").font(theme::regular(13.0)).color(theme::MUTED));
             ui.add_space(10.0);
-            let edit = egui::TextEdit::singleline(&mut ask.text).desired_width(f32::INFINITY).hint_text("10, file, or 1-3, 5, 8-10");
-            let response = ui.add(edit);
+            let response = look::text_field(ui, "split", &mut ask.text, f32::INFINITY, 0, "10, file, or 1-3, 5, 8-10", false);
             if response.changed() {
                 ask.error = None;
             }
@@ -72,7 +65,7 @@ pub fn show(ctx: &egui::Context, ask: &mut SplitAsk) -> SplitAnswer {
             }
             ui.add_space(14.0);
             let mut go = enter;
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            look::button_row(ui, |ui| {
                 go |= look::flow(ui, Role::Primary, None, "Split", "Choose the file and save (Enter)", true);
                 if look::flow(ui, Role::Secondary, None, "Cancel", "Close without saving (Esc)", true) {
                     answer = SplitAnswer::Cancel;

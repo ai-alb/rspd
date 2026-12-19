@@ -2,7 +2,7 @@
 //! Primary = solid blue, one per card. Secondary = neutral box.
 //! Danger = red, removes or resets.
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CursorIcon, Layout, Margin, Rect, Sense, Stroke, StrokeKind};
 
 use super::{glyph, theme};
 
@@ -281,4 +281,80 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Option<glyph::Glyph>, text: &str, tip:
     let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
     let response = if tip.is_empty() { response } else { response.on_hover_text(tip) };
     response.clicked() && enabled
+}
+
+/// A one-line text box (html `input[type=text]`): 36 px high, 8 px corners, 10 px side padding, blue edge while
+/// typing. `width` may be `f32::INFINITY` for the free width. `salt` tells boxes apart.
+pub fn text_field(ui: &mut egui::Ui, salt: &str, text: &mut String, width: f32, limit: usize, hint: &str, password: bool) -> egui::Response {
+    let width = if width.is_finite() { width } else { ui.available_width() };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+    let id = ui.make_persistent_id(("text field", salt));
+    let focus = ui.memory(|m| m.has_focus(id));
+    let hover = ui.rect_contains_pointer(rect);
+    let line = if focus {
+        theme::ACCENT_TEXT
+    } else if hover {
+        theme::mix(theme::TEXT, theme::LINE2, 0.12)
+    } else {
+        theme::LINE2
+    };
+    ui.painter().rect(rect, 8.0, theme::SURF2, Stroke::new(1.0, line), StrokeKind::Inside);
+    let inner = rect.shrink2(vec2(10.0, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
+    let mut edit = egui::TextEdit::singleline(text)
+        .id(id)
+        .frame(egui::Frame::new())
+        .margin(Margin::ZERO)
+        .desired_width(inner.width())
+        .min_size(vec2(inner.width(), HEIGHT - 2.0))
+        .vertical_align(Align::Center)
+        .font(theme::regular(14.0))
+        .hint_text(hint)
+        .password(password);
+    if limit > 0 {
+        edit = edit.char_limit(limit);
+    }
+    child.add(edit)
+}
+
+const CHIP_H: f32 = 28.0;
+const CHIP_SEP: f32 = 16.0;
+
+fn chip_galleys(ui: &egui::Ui, text: &str) -> Vec<std::sync::Arc<egui::Galley>> {
+    text.split(" \u{b7} ")
+        .enumerate()
+        .map(|(i, part)| {
+            let (font, colour) = if i == 0 { (theme::semibold(12.5), theme::TEXT) } else { (theme::regular(12.5), theme::MUTED) };
+            ui.painter().layout_no_wrap(part.to_owned(), font, colour)
+        })
+        .collect()
+}
+
+/// The width of `chip` for this text.
+pub fn chip_width(ui: &egui::Ui, text: &str) -> f32 {
+    let parts = chip_galleys(ui, text);
+    parts.iter().map(|g| g.size().x).sum::<f32>() + CHIP_SEP * parts.len().saturating_sub(1) as f32 + 24.0
+}
+
+/// A quiet read-only box for the settings now in force: parts split at ` \u{b7} `, the first one strongest,
+/// a dot between parts, 1 px edge, 8 px corners.
+pub fn chip(ui: &mut egui::Ui, text: &str, tip: &str) {
+    let parts = chip_galleys(ui, text);
+    let width = chip_width(ui, text);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CHIP_H), Sense::hover());
+    let painter = ui.painter();
+    painter.rect(rect, 8.0, theme::SURF, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+    let mut x = rect.left() + 12.0;
+    let last = parts.len().saturating_sub(1);
+    for (i, g) in parts.into_iter().enumerate() {
+        let w = g.size().x;
+        let top = rect.center().y - g.size().y / 2.0;
+        painter.galley(pos2(x, top), g, theme::TEXT);
+        x += w;
+        if i < last {
+            painter.circle_filled(pos2(x + CHIP_SEP / 2.0, rect.center().y), 1.5, theme::LINE2);
+            x += CHIP_SEP;
+        }
+    }
+    response.on_hover_text(tip);
 }

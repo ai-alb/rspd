@@ -133,8 +133,7 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new("Filename").font(theme::regular(12.8)).color(theme::MUTED));
-                let edit = egui::TextEdit::singleline(&mut *name).desired_width(130.0).char_limit(80).font(theme::regular(13.0));
-                ui.add(edit).on_hover_text("Name of the file (a PDF), of the ZIP, or the {name} of the picture names. Characters Windows does not allow are removed");
+                look::text_field(ui, "filename", &mut *name, 130.0, 80, "", false).on_hover_text("Name of the file (a PDF), of the ZIP, or the {name} of the picture names. Characters Windows does not allow are removed");
                 ui.label(RichText::new(ext).font(theme::regular(13.0)).color(theme::MUTED));
                 ui.add_space(4.0);
                 let size = vec2(look::width(ui, true, "Export settings"), look::HEIGHT);
@@ -147,11 +146,8 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
                     ui.painter().rect(rect, 8.0, Color32::TRANSPARENT, Stroke::new(1.5, theme::ACCENT_TEXT), egui::StrokeKind::Inside);
                 }
                 ui.add_space(6.0);
-                if !summary.is_empty() {
-                    let wide = ui.painter().layout_no_wrap(summary.to_owned(), theme::regular(12.5), theme::MUTED).size().x;
-                    if ui.available_width() > wide + 8.0 {
-                        ui.label(RichText::new(summary).font(theme::regular(12.5)).color(theme::MUTED));
-                    }
+                if !summary.is_empty() && ui.available_width() > look::chip_width(ui, summary) + 8.0 {
+                    look::chip(ui, summary, "The export settings now (open Export settings to change them)");
                 }
             });
         });
@@ -246,8 +242,7 @@ pub fn password(ctx: &egui::Context, ask: &mut PasswordAsk) -> PasswordAnswer {
                 ui.label(RichText::new("That password did not work. Try again.").font(theme::regular(13.0)).color(theme::ERR));
             }
             ui.add_space(10.0);
-            let edit = egui::TextEdit::singleline(&mut ask.text).password(true).desired_width(f32::INFINITY).hint_text("Password");
-            let response = ui.add(edit);
+            let response = look::text_field(ui, "password", &mut ask.text, f32::INFINITY, 0, "Password", true);
             if !response.has_focus() {
                 response.request_focus();
             }
