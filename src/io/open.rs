@@ -12,9 +12,15 @@ use crate::model::source::{Source, SourceKind};
 /// Asks the person for a password: the file name, and whether the last one was wrong. `None` = cancelled.
 pub type AskPassword<'a> = &'a mut dyn FnMut(&str, bool) -> Option<String>;
 
+/// A file is read whole and kept for the session; above this size it is refused with a line (R27).
+const MAX_FILE: u64 = 2 << 30;
+
 pub fn open(path: &Path, id: u64, ask: AskPassword) -> Result<Source, String> {
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let meta = std::fs::metadata(path).map_err(|_| "the file could not be read.".to_string())?;
+    if meta.len() > MAX_FILE {
+        return Err("the file is bigger than 2 GB.".into());
+    }
     let data = std::fs::read(path).map_err(|_| "the file could not be read.".to_string())?;
     from_bytes(data, name, path.to_path_buf(), meta.modified().ok(), id, ask)
 }

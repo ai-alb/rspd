@@ -2,6 +2,7 @@
 //! A list or selection change starts a new run 0.3 s later on a thread; a newer change stops the older run.
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -18,6 +19,9 @@ use crate::model::page::{Item, Page};
 use crate::ui::grid::fmt_size;
 
 const WAIT: Duration = Duration::from_millis(300);
+
+/// Above this many bytes of source files no figure is made: the run copies the whole output in memory (R34).
+const MAX_SOURCE_BYTES: u64 = 512 << 20;
 
 /// What a run sends: the list signature it was made for, the size of all pages, the size of the selected ones.
 type Answer = (u64, Option<u64>, Option<u64>);
@@ -93,6 +97,19 @@ impl App {
             return;
         }
         e.started = true;
+        let (mut seen, mut total) = (HashSet::new(), 0_u64);
+        for item in &self.items {
+            if let Some(source) = item.page.source() {
+                if seen.insert(source.id) {
+                    total += source.bytes;
+                }
+            }
+        }
+        if total > MAX_SOURCE_BYTES {
+            e.all = None;
+            e.sel = None;
+            return;
+        }
         let all: Vec<(Arc<Page>, u16)> = self.items.iter().map(|item| (item.page.clone(), item.rot)).collect();
         let sel: Vec<(Arc<Page>, u16)> = self.items.iter().filter(|item| item.sel).map(|item| (item.page.clone(), item.rot)).collect();
         let cancel = Arc::new(AtomicBool::new(false));
