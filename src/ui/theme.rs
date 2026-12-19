@@ -15,6 +15,8 @@ pub const ACCENT: Color32 = Color32::from_rgb(0x25, 0x63, 0xeb);
 pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x7a, 0xa7, 0xff);
 pub const SURF3: Color32 = Color32::from_rgb(0x24, 0x2d, 0x38);
 pub const ERR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x85);
+/// Amber of the html `--warn`.
+pub const WARN: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x55);
 
 const SEMIBOLD: &str = "semibold";
 

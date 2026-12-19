@@ -7,6 +7,7 @@ use hayro_syntax::object::{Dict, Name, Stream};
 use hayro_syntax::page::{Page, Resources, Rotation};
 use hayro_syntax::Filter;
 
+use super::imgest::Pic;
 use super::imgpage::jpeg_sof;
 
 /// A 2D matrix `[a b c d e f]` as in a PDF.
@@ -29,14 +30,34 @@ fn mul(a: &Mat, b: &Mat) -> Mat {
 
 /// What a content stream draws, as far as the export cares.
 enum Seen {
-    /// A picture of `w` pixels wide with the matrix it is drawn with.
-    Image { m: Mat, w: f64 },
+    /// A picture with the matrix it is drawn with.
+    Image { m: Mat, pic: Pic },
     /// Text that is not invisible (render mode other than 3).
     Text,
 }
 
 fn is_name(d: &Dict<'_>, key: &[u8], want: &[u8]) -> bool {
     d.get::<Name<'_>>(key).is_some_and(|n| &*n == want)
+}
+
+/// A number under its long or its inline-image short key.
+fn num(d: &Dict<'_>, long: &[u8], short: &[u8]) -> f64 {
+    d.get::<f64>(long).or_else(|| d.get::<f64>(short)).unwrap_or(0.0)
+}
+
+/// What the estimate needs to know of a picture stream.
+fn pic_of(stream: &Stream<'_>) -> Pic {
+    let d = stream.dict();
+    let filters = stream.filters();
+    let dct = filters.last() == Some(&Filter::DctDecode);
+    Pic {
+        w: num(d, b"Width", b"W"),
+        h: num(d, b"Height", b"H"),
+        bytes: stream.raw_data().len() as u64,
+        jpeg: dct || filters.last() == Some(&Filter::JpxDecode),
+        dct,
+        one: false,
+    }
 }
 
 /// Walks the operators and reports pictures and visible text. Forms are followed with their own matrix.
@@ -63,16 +84,12 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen:
                     seen(Seen::Text);
                 }
             }
-            TypedInstruction::InlineImage(i) => {
-                let d = i.0.dict();
-                let w = d.get::<f64>(b"W").or_else(|| d.get::<f64>(b"Width")).unwrap_or(0.0);
-                seen(Seen::Image { m, w });
-            }
+            TypedInstruction::InlineImage(i) => seen(Seen::Image { m, pic: pic_of(i.0) }),
             TypedInstruction::XObject(x) => {
                 let Some(stream) = xobjs.get::<Stream<'_>>(x.0) else { continue };
                 let d = stream.dict();
                 if is_name(d, b"Subtype", b"Image") {
-                    seen(Seen::Image { m, w: d.get::<f64>(b"Width").unwrap_or(0.0) });
+                    seen(Seen::Image { m, pic: pic_of(&stream) });
                 } else if is_name(d, b"Subtype", b"Form") && depth < MAX_FORM_DEPTH {
                     let Ok(data) = stream.decoded() else { continue };
                     let own = d.get::<hayro_syntax::object::Array<'_>>(b"Matrix").map(|a| a.iter::<f64>().collect::<Vec<_>>());
@@ -94,14 +111,33 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, seen:
 pub fn native_scale(page: &Page<'_>) -> Option<f64> {
     let mut best = 0.0_f64;
     walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut |s| {
-        if let Seen::Image { m, w } = s {
+        if let Seen::Image { m, pic } = s {
             let d = m[0].hypot(m[1]);
-            if w > 0.0 && d > 0.0 {
-                best = best.max(w / d);
+            if pic.w > 0.0 && d > 0.0 {
+                best = best.max(pic.w / d);
             }
         }
     });
     (best > 0.0).then_some(best)
+}
+
+/// The biggest picture the page draws (`one` = it is the only one), and the pixels per point of the sharpest one
+/// (html `analyzePdf` info + `nativeScale`, one walk for both). `None` for a page without pictures.
+pub fn picture_facts(page: &Page<'_>) -> (Option<Pic>, Option<f64>) {
+    let (mut best, mut count, mut native) = (None::<Pic>, 0_usize, 0.0_f64);
+    walk(page.typed_operations(), &page.resources().x_objects, IDENTITY, 0, &mut |s| {
+        if let Seen::Image { m, pic } = s {
+            count += 1;
+            let d = m[0].hypot(m[1]);
+            if pic.w > 0.0 && d > 0.0 {
+                native = native.max(pic.w / d);
+            }
+            if best.map_or(true, |b| pic.w * pic.h > b.w * b.h) {
+                best = Some(pic);
+            }
+        }
+    });
+    (best.map(|b| Pic { one: count == 1, ..b }), (native > 0.0).then_some(native))
 }
 
 /// Gray or RGB, also as an ICC profile with 1 or 3 components; CMYK stays out (html `csOk`).

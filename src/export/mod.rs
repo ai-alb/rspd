@@ -1,5 +1,7 @@
 pub mod copier;
 pub mod estimate;
+pub mod imgest;
+pub mod imgfacts;
 pub mod imgjob;
 pub mod imgpage;
 pub mod imgs;

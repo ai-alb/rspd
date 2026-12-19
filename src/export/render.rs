@@ -32,6 +32,8 @@ pub struct Made {
     pub bytes: Vec<u8>,
     /// `Originals` was asked but the page had to be rendered as JPEG (html `fell`).
     pub rendered: bool,
+    /// Pixels of the picture made; 0 when the original was saved as it is.
+    pub pixels: u64,
 }
 
 fn kind_ext(kind: ImgKind) -> &'static str {
@@ -69,14 +71,14 @@ pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
                 Format::Webp => info.kind == ImgKind::Webp && imgs::pic_as_is(st.dpi, info.w, info.h),
             };
             if wanted {
-                return Ok(Made { bytes: data.clone(), rendered: false });
+                return Ok(Made { bytes: data.clone(), rendered: false, pixels: 0 });
             }
         }
     }
     // a PDF page that is one plain JPEG: the picture's own bytes
     if st.format == Format::Originals && !turned {
         if let Some(bytes) = raw_jpeg(page) {
-            return Ok(Made { bytes, rendered: false });
+            return Ok(Made { bytes, rendered: false, pixels: 0 });
         }
     }
     let img = match &page.src {
@@ -91,7 +93,7 @@ pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
         },
     };
     let bytes = encode(&img, st.format, st.quality)?;
-    Ok(Made { bytes, rendered: st.format == Format::Originals })
+    Ok(Made { bytes, rendered: st.format == Format::Originals, pixels: u64::from(img.width()) * u64::from(img.height()) })
 }
 
 fn raw_jpeg(page: &Page) -> Option<Vec<u8>> {
