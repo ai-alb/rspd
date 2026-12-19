@@ -36,6 +36,8 @@ impl App {
             .inner_margin(Margin::symmetric(22, 18))
             .shadow(shadow);
         let mut answer = None;
+        // a close in the middle of a write leaves a cut file under its final name
+        let running = matches!(self.export, Some(super::export::Export::Running(_)));
         egui::Window::new("Close")
             .id(egui::Id::unique("leave window"))
             .order(egui::Order::Foreground)
@@ -49,6 +51,10 @@ impl App {
                 ui.label(RichText::new("Close the window?").font(theme::semibold(16.0)).color(theme::TEXT));
                 ui.add_space(6.0);
                 ui.label(RichText::new("The page list and its order are lost. Your PDFs and images are not changed.").font(theme::regular(13.0)).color(theme::MUTED));
+                if running {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("An export is running. If you close now, the file being written stays incomplete.").font(theme::regular(13.0)).color(theme::TEXT));
+                }
                 ui.add_space(14.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if look::flow(ui, Role::Danger, None, "Close", "Close the window and lose the page list", true) {
