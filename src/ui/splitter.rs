@@ -1,7 +1,7 @@
 //! The split tool of the page preview (I12): one line across a picture cuts it into two pages, for a scan of two
 //! book pages. Apply gives the card two cropped pages: the pixels outside each half are cut, nothing is only hidden.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{self, pos2, Align2, Color32, CursorIcon, Id, Key, Order, Rect, Sense, Stroke, StrokeKind};
 
@@ -18,6 +18,17 @@ const MIN_SIDE: f32 = 8.0;
 /// How far from the line the pointer still shows the resize cursor.
 const TOL: f32 = 10.0;
 
+/// The answer of the fold finder thread: a fraction of the kept part, `None` = no clear fold.
+enum Fold {
+    Idle,
+    Running,
+    Done(Option<f32>),
+}
+
+fn lock(m: &Mutex<Fold>) -> MutexGuard<'_, Fold> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The line being edited. `at` = distance in picture pixels from the left (vertical line) or top of the kept part.
 #[derive(Clone)]
 pub struct SplitEdit {
@@ -28,6 +39,8 @@ pub struct SplitEdit {
     /// The right (or lower) half becomes the earlier page.
     reverse: bool,
     holding: bool,
+    fold: Arc<Mutex<Fold>>,
+    note: Option<&'static str>,
 }
 
 fn axis_len(r: Crop, vertical: bool) -> f32 {
@@ -49,7 +62,7 @@ impl SplitEdit {
     pub fn start(page: &Page) -> Option<Self> {
         let r = page.region()?;
         let vertical = r.w >= r.h;
-        Some(Self { full: Some(stage::full_page(page)?), vertical, at: axis_len(r, vertical) / 2.0, reverse: false, holding: false })
+        Some(Self { full: Some(stage::full_page(page)?), vertical, at: axis_len(r, vertical) / 2.0, reverse: false, holding: false, fold: Arc::new(Mutex::new(Fold::Idle)), note: None })
     }
 
     fn flip(&mut self, r: Crop) {
@@ -89,6 +102,20 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
     let to_screen = |x: f32, y: f32| pos2(fit.left() + x * scale, fit.top() + y * scale);
     let kept = Rect::from_min_max(to_screen(region.x as f32, region.y as f32), to_screen((region.x + region.w) as f32, (region.y + region.h) as f32));
 
+    // the answer of the fold finder, once
+    let answer = std::mem::replace(&mut *lock(&edit.fold), Fold::Idle);
+    match answer {
+        Fold::Done(Some(f)) => {
+            let at = f * axis_len(region, edit.vertical);
+            edit.put(at, region);
+            edit.note = None;
+        }
+        Fold::Done(None) => edit.note = Some(" No clear fold found: put the line by hand."),
+        Fold::Running => *lock(&edit.fold) = Fold::Running,
+        Fold::Idle => {}
+    }
+    let running = matches!(*lock(&edit.fold), Fold::Running);
+    let mut start_fold = false;
     let mut outcome = Outcome::Stay;
     let mut flip = false;
     egui::Area::new(Id::unique("split area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -149,7 +176,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
 
         let split = parts(region, edit.vertical, edit.at, edit.reverse);
         let caption = match split {
-            Some((a, b)) => format!("Split: page 1 is {} \u{d7} {} px, page 2 is {} \u{d7} {} px. Press or drag to move the line.", a.w, a.h, b.w, b.h),
+            Some((a, b)) => format!("Split: page 1 is {} \u{d7} {} px, page 2 is {} \u{d7} {} px. Press or drag to move the line.{}", a.w, a.h, b.w, b.h, edit.note.unwrap_or("")),
             None => "This picture is too small to split.".to_owned(),
         };
         stage::caption(&painter, screen, cap_y, caption);
@@ -162,13 +189,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
         let row = [
             Btn { label: cut, icon: None, tip: "Switch between a vertical and a horizontal line", role: Role::Secondary, enabled: true },
             Btn { label: first_label, icon: None, tip: "Which half becomes the earlier page (right to left books: the other one)", role: Role::Secondary, enabled: true },
+            Btn { label: if running { "Finding\u{2026}" } else { "Auto fold" }, icon: None, tip: "Put the line on the fold between the two pages, where the scan is emptiest", role: Role::Secondary, enabled: !running },
             Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Cut the picture in two pages (Enter). The pixels outside each half are gone from that page.", role: Role::Primary, enabled: split.is_some() },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the split tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         match stage::button_row(ui, screen, cap_y, &row) {
             Some(0) => flip = true,
             Some(1) => edit.reverse = !edit.reverse,
-            Some(2) => {
+            Some(2) => start_fold = true,
+            Some(3) => {
                 if let Some((a, b)) = split {
                     outcome = Outcome::Apply(a, b);
                 }
@@ -179,6 +208,17 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
     });
     if flip {
         edit.flip(region);
+        edit.note = None;
+    }
+    if start_fold && !running {
+        edit.note = None;
+        *lock(&edit.fold) = Fold::Running;
+        let (fold, again, target, vertical) = (edit.fold.clone(), ctx.clone(), page.clone(), edit.vertical);
+        std::thread::spawn(move || {
+            let found = crate::guard::run(|| crate::straighten::look_gutter(&target, vertical)).ok().flatten();
+            *lock(&fold) = Fold::Done(found);
+            again.request_repaint();
+        });
     }
     if matches!(outcome, Outcome::Stay) {
         let (esc, enter) = ctx.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Enter)));
@@ -209,7 +249,7 @@ mod tests {
     #[test]
     fn line_stays_inside() {
         let r = Crop { x: 0, y: 0, w: 100, h: 6 };
-        let mut e = SplitEdit { full: None, vertical: true, at: 50.0, reverse: false, holding: false };
+        let mut e = SplitEdit { full: None, vertical: true, at: 50.0, reverse: false, holding: false, fold: Arc::new(Mutex::new(Fold::Idle)), note: None };
         e.put(-5.0, r);
         assert_eq!(e.at, MIN_SIDE);
         e.put(500.0, r);

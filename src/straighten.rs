@@ -124,6 +124,28 @@ pub(crate) fn look_content(page: &Page) -> Option<[f32; 4]> {
     crate::io::trim::content_box(&img)
 }
 
+/// Where a two-page scan folds, for the split tool: a fraction (0 to 1) of the kept part of the picture (the crop, else the
+/// whole), along its width for a `vertical` line, else its height. EXIF turn and the straightening angle applied. `None` for
+/// a page that is not a picture, cannot be read, or has no clear fold.
+pub(crate) fn look_gutter(page: &Page, vertical: bool) -> Option<f32> {
+    let (fw, fh) = page.full_size()?;
+    let region = page.region()?;
+    let mut img = look_picture(page)?;
+    if page.skew != 0 {
+        img = skew::rotate(img, page.skew_deg());
+    }
+    // the look copy is smaller: the kept part in its pixels
+    let (sx, sy) = (img.width() as f32 / fw.max(1) as f32, img.height() as f32 / fh.max(1) as f32);
+    let x = (region.x as f32 * sx).round() as u32;
+    let y = (region.y as f32 * sy).round() as u32;
+    let w = ((region.w as f32 * sx).round() as u32).min(img.width().saturating_sub(x));
+    let h = ((region.h as f32 * sy).round() as u32).min(img.height().saturating_sub(y));
+    if w == 0 || h == 0 {
+        return None;
+    }
+    crate::io::trim::gutter(&img.crop_imm(x, y, w, h), vertical)
+}
+
 /// A picture page shrunk to about `LOOK_SIDE` pixels on the long side, EXIF turn applied, no angle or crop.
 fn look_picture(page: &Page) -> Option<DynamicImage> {
     let PageSrc::Image { source } = &page.src else { return None };

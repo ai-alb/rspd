@@ -1,4 +1,5 @@
-//! Auto trim (crop helper): finds the part of a scanned page that holds ink, so the crop tool can start on it.
+//! Auto trim and auto fold (crop and split helpers): finds the part of a scanned page that holds ink, or the fold of a
+//! two-page scan, so the tools can start on it.
 //! Pure: a picture in, the box out as fractions of its sides. Dark scanner edges (rows or columns that are mostly dark)
 //! are not content.
 
@@ -22,24 +23,7 @@ pub fn content_box(img: &DynamicImage) -> Option<[f32; 4]> {
         return None;
     }
     let px = gray.as_raw();
-    // paper level = the 95th percentile of the grays; ink = darker than 3/4 of it
-    let mut hist = [0usize; 256];
-    for &v in px {
-        hist[usize::from(v)] += 1;
-    }
-    let target = px.len() * 95 / 100;
-    let (mut seen, mut paper) = (0, 255usize);
-    for (v, &n) in hist.iter().enumerate() {
-        seen += n;
-        if seen >= target {
-            paper = v;
-            break;
-        }
-    }
-    if paper < 100 {
-        return None;
-    }
-    let limit = (paper * 3 / 4) as u8;
+    let limit = ink_limit(px)?;
     let mut rows = vec![0u32; h];
     let mut cols = vec![0u32; w];
     for (y, line) in px.chunks_exact(w).enumerate() {
@@ -74,6 +58,71 @@ pub fn content_box(img: &DynamicImage) -> Option<[f32; 4]> {
     let y0 = ((top as f32 - m) / h as f32).clamp(0.0, 1.0);
     let y1 = (((bottom + 1) as f32 + m) / h as f32).clamp(0.0, 1.0);
     Some([x0, y0, x1, y1])
+}
+
+/// Grays darker than this are ink: 3/4 of the paper level (the 95th percentile). `None` when the picture is too dark
+/// (a photo, not paper).
+fn ink_limit(px: &[u8]) -> Option<u8> {
+    let mut hist = [0usize; 256];
+    for &v in px {
+        hist[usize::from(v)] += 1;
+    }
+    let target = px.len() * 95 / 100;
+    let (mut seen, mut paper) = (0, 255usize);
+    for (v, &n) in hist.iter().enumerate() {
+        seen += n;
+        if seen >= target {
+            paper = v;
+            break;
+        }
+    }
+    (paper >= 100).then_some((paper * 3 / 4) as u8)
+}
+
+/// Where a two-page scan folds: the emptiest band of the middle (35 % to 65 %) of the picture, as a fraction of its width
+/// (`vertical` line) or height. A band darker than 90 % (the shadow of the fold) counts as empty. `None` when the page has no
+/// clear text, or no band is clearly emptier than the text around it.
+pub fn gutter(img: &DynamicImage, vertical: bool) -> Option<f32> {
+    let gray = img.to_luma8();
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    if w < MIN_SIDE || h < MIN_SIDE {
+        return None;
+    }
+    let px = gray.as_raw();
+    let limit = ink_limit(px)?;
+    let (n, across) = if vertical { (w, h) } else { (h, w) };
+    let mut ink = vec![0u32; n];
+    for (y, line) in px.chunks_exact(w).enumerate() {
+        for (x, &v) in line.iter().enumerate() {
+            if v < limit {
+                ink[if vertical { x } else { y }] += 1;
+            }
+        }
+    }
+    for c in &mut ink {
+        if *c as f32 > EDGE_SHARE * across as f32 {
+            *c = 0;
+        }
+    }
+    // mean ink of the columns that have some (text), and a smoothed profile (window = 2 % of the length)
+    let busy: Vec<u32> = ink.iter().copied().filter(|&c| c > 0).collect();
+    if busy.len() < n / 4 {
+        return None;
+    }
+    let mean = busy.iter().map(|&c| c as f32).sum::<f32>() / busy.len() as f32;
+    let win = (n / 50).max(1);
+    let (lo, hi) = (n * 35 / 100, n * 65 / 100);
+    let mut best: Option<(f32, usize)> = None;
+    for start in lo..hi.saturating_sub(win) {
+        let sum: u32 = ink[start..start + win].iter().sum();
+        let avg = sum as f32 / win as f32;
+        if best.is_none_or(|(b, _)| avg < b) {
+            best = Some((avg, start));
+        }
+    }
+    let (avg, start) = best?;
+    // clearly emptier than the text around it
+    (avg < mean * 0.25).then(|| (start as f32 + win as f32 / 2.0) / n as f32)
 }
 
 /// First and last index that start a run of two lines with at least `need` ink; `None` when there is none.
@@ -126,6 +175,23 @@ mod tests {
     fn dark_scanner_edge_is_not_content() {
         let b = content_box(&DynamicImage::ImageLuma8(page(400, 300, 12))).expect("box");
         assert!(b[0] > 0.2 && b[2] < 0.85 && b[1] > 0.2 && b[3] < 0.8, "{b:?}");
+    }
+
+    #[test]
+    fn finds_the_fold_of_two_pages() {
+        let mut img = GrayImage::from_pixel(400, 300, Luma([240]));
+        // text on both halves, a gap at x 195..205
+        for y in 40..260 {
+            for x in 30..370 {
+                if !(195..205).contains(&x) && (y / 4) % 2 == 0 && (x / 3) % 2 == 0 {
+                    img.put_pixel(x, y, Luma([10]));
+                }
+            }
+        }
+        let g = gutter(&DynamicImage::ImageLuma8(img.clone()), true).expect("fold");
+        assert!((g - 0.5).abs() < 0.03, "{g}");
+        // no gap across the lines: no clear fold for a horizontal line either
+        assert!(gutter(&DynamicImage::ImageLuma8(img), false).is_none());
     }
 
     #[test]
