@@ -13,16 +13,16 @@ use crate::model::crop::Crop;
 use crate::model::page::{Item, Page};
 use crate::thumbs::{bucket, Thumbs};
 
-const CAPTION_H: f32 = 20.0;
-const BUTTON_H: f32 = 30.0;
-const GAP: f32 = 12.0;
+pub(super) const CAPTION_H: f32 = 20.0;
+pub(super) const BUTTON_H: f32 = 30.0;
+pub(super) const GAP: f32 = 12.0;
 /// How far from an edge the pointer still holds it.
 const TOL: f32 = 10.0;
 /// Smallest side of the rectangle in picture pixels.
 const MIN_SIDE: f32 = 8.0;
 const HANDLE: f32 = 9.0;
 /// Bit set in the thumbnail key of the whole picture, so it never meets the key of the cropped page.
-const FULL_KEY: u64 = 1 << 63;
+pub(super) const FULL_KEY: u64 = 1 << 63;
 
 /// What the pointer holds.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -120,6 +120,19 @@ pub enum Outcome {
     Apply(Option<Crop>),
 }
 
+/// Where a picture of `w` x `h` px sits in the window, as large as fits in 92 % x 78 % of it with the caption and the
+/// buttons below (the layout of the page preview). Returns the picture box and the y of the caption.
+pub(super) fn stage(ctx: &egui::Context, w: f32, h: f32) -> (Rect, f32) {
+    let screen = ctx.content_rect();
+    let avail = vec2(screen.width() * 0.92, screen.height() * 0.78);
+    let k = (avail.x / w.max(1.0)).min(avail.y / h.max(1.0));
+    let size = vec2((w * k).max(1.0), (h * k).max(1.0));
+    let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;
+    let top = (screen.center().y - block / 2.0).max(screen.top() + 4.0);
+    let fit = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
+    (fit, fit.bottom() + GAP)
+}
+
 /// What the pointer at `p` would hold on the rectangle `r` (screen points).
 fn hit(r: Rect, p: Pos2) -> Option<Grab> {
     if !r.expand(TOL).contains(p) {
@@ -151,13 +164,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
     let (fwf, fhf) = (fw as f32, fh as f32);
     let screen = ctx.content_rect();
     // the picture as it is stored, not turned: the crop is in its pixels
-    let avail = vec2(screen.width() * 0.92, screen.height() * 0.78);
-    let k = (avail.x / fwf.max(1.0)).min(avail.y / fhf.max(1.0));
-    let size = vec2((fwf * k).max(1.0), (fhf * k).max(1.0));
-    let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;
-    let top = (screen.center().y - block / 2.0).max(screen.top() + 4.0);
-    let fit = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
-    let cap_y = fit.bottom() + GAP;
+    let (fit, cap_y) = stage(ctx, fwf, fhf);
     let scale = fit.width() / fwf.max(1.0);
 
     thumbs.keep_only(full.key);

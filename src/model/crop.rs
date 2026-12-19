@@ -31,6 +31,20 @@ impl Crop {
         (crop.w < full_w || crop.h < full_h).then_some(crop)
     }
 
+    /// This part cut in two by a line `at` pixels from its left (`vertical` line) or its top: the left / top piece first.
+    /// `None` when the line is not strictly inside.
+    pub fn halves(self, vertical: bool, at: u32) -> Option<(Self, Self)> {
+        let len = if vertical { self.w } else { self.h };
+        if at == 0 || at >= len {
+            return None;
+        }
+        Some(if vertical {
+            (Self { w: at, ..self }, Self { x: self.x + at, w: self.w - at, ..self })
+        } else {
+            (Self { h: at, ..self }, Self { y: self.y + at, h: self.h - at, ..self })
+        })
+    }
+
     /// The same part of a picture seen at another size: `from` and `to` are the pixel sizes of the whole picture
     /// (both sides at least 1). Stays inside `to`, at least 1 x 1.
     pub fn scaled(self, from: (u32, u32), to: (u32, u32)) -> Self {
@@ -70,6 +84,16 @@ mod tests {
         assert_eq!(c.scaled((100, 50), (100, 50)), c);
         let edge = Crop { x: 99, y: 49, w: 1, h: 1 }.scaled((100, 50), (10, 5));
         assert!(edge.x + edge.w <= 10 && edge.y + edge.h <= 5 && edge.w >= 1 && edge.h >= 1);
+    }
+
+    #[test]
+    fn halves_cover_the_part() {
+        let c = Crop { x: 10, y: 20, w: 100, h: 60 };
+        assert_eq!(c.halves(true, 40), Some((Crop { x: 10, y: 20, w: 40, h: 60 }, Crop { x: 50, y: 20, w: 60, h: 60 })));
+        assert_eq!(c.halves(false, 25), Some((Crop { x: 10, y: 20, w: 100, h: 25 }, Crop { x: 10, y: 45, w: 100, h: 35 })));
+        assert_eq!(c.halves(true, 0), None);
+        assert_eq!(c.halves(true, 100), None);
+        assert_eq!(c.halves(false, 61), None);
     }
 
     #[test]

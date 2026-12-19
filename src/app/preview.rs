@@ -59,6 +59,7 @@ impl App {
             }
             Answer::Save => self.save_preview(ctx, i),
             Answer::Crop(crop) => self.apply_crop(i, crop),
+            Answer::Split(first, second) => self.apply_split(i, first, second),
         }
     }
 
@@ -76,6 +77,19 @@ impl App {
                 None => format!("Page {} shows the whole picture again.", i + 1),
             };
             self.say(text, false);
+        }
+    }
+
+    /// The split tool was applied on card `i` (I12): the card becomes two cards, the parts of its picture, the earlier
+    /// page first. One undo step.
+    fn apply_split(&mut self, i: usize, first: Crop, second: Crop) {
+        let Some(item) = self.items.get(i) else { return };
+        if item.page.full_size().is_none() {
+            return;
+        }
+        self.history.record(&self.items);
+        if edit::split_in_two(&mut self.items, i, first, second, &mut self.next_page_id) {
+            self.say(format!("Split page {} into two.", i + 1), false);
         }
     }
 

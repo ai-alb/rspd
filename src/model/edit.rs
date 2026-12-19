@@ -92,6 +92,22 @@ pub fn set_crop(items: &mut [Item], i: usize, crop: Option<Crop>, next_id: &mut 
     true
 }
 
+/// Card `i` becomes two cards, `first` then `second` (parts of its picture, I12 split): same turn, same selection.
+/// False when the card is not a picture page.
+pub fn split_in_two(items: &mut Vec<Item>, i: usize, first: Crop, second: Crop, next_id: &mut u64) -> bool {
+    let Some(item) = items.get(i) else {
+        return false;
+    };
+    let (rot, sel) = (item.rot, item.sel);
+    let (Some(a), Some(b)) = (item.page.cropped(*next_id, Some(first)), item.page.cropped(*next_id + 1, Some(second))) else {
+        return false;
+    };
+    *next_id += 2;
+    items[i] = Item { page: Arc::new(a), rot, sel };
+    items.insert(i + 1, Item { page: Arc::new(b), rot, sel });
+    true
+}
+
 pub fn remove(items: &mut Vec<Item>, i: usize) -> bool {
     if i >= items.len() {
         return false;

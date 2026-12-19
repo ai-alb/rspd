@@ -61,6 +61,12 @@ impl Page {
         }
     }
 
+    /// The part of the picture this page shows: its crop, else the whole picture. `None` for a page that is not a picture.
+    pub fn region(&self) -> Option<Crop> {
+        let (w, h) = self.full_size()?;
+        Some(self.crop.unwrap_or(Crop { x: 0, y: 0, w, h }))
+    }
+
     /// A new page of the same picture with `crop` kept (`None` = the whole picture), new id and own thumbnail key.
     /// `None` when this is not a picture page.
     pub fn cropped(&self, id: u64, crop: Option<Crop>) -> Option<Self> {

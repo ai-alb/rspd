@@ -1,5 +1,6 @@
 pub mod busy;
 pub mod cropper;
+pub mod splitter;
 pub mod drag;
 pub mod expopts;
 pub mod glyph;
