@@ -13,8 +13,9 @@ use crate::model::page::{pages_of, Item};
 use crate::model::source::Source;
 use crate::ui::shell::{self, PasswordAnswer, PasswordAsk, Pick, Status};
 use crate::thumbs::Thumbs;
-use crate::ui::grid::{self, Action};
+use crate::ui::grid::{self, Action, Nav};
 use crate::ui::theme;
+use crate::ui::toolbar::{self, Bar, BarAction, RangeBox};
 
 pub struct App {
     items: Vec<Item>,
@@ -24,6 +25,15 @@ pub struct App {
     history: History,
     /// The card clicked last, start of a Shift+click range.
     anchor: Option<usize>,
+    /// The card the arrow keys work from, and whether its focus ring shows (html `:focus-visible`).
+    focus: Option<usize>,
+    ring: bool,
+    /// Scroll this card into view on the next frame.
+    reveal: Option<usize>,
+    /// Cards per row at the last frame, for the Up and Down keys.
+    cols: usize,
+    /// The page box of the Select menu.
+    range: RangeBox,
     /// Thumbnail card width (html zoom slider).
     zoom: f32,
     /// Files read by the add that is running; their pages go into the list when it is done.
@@ -45,6 +55,11 @@ impl App {
             thumbs: Thumbs::new(&cc.egui_ctx),
             history: History::default(),
             anchor: None,
+            focus: None,
+            ring: false,
+            reveal: None,
+            cols: 1,
+            range: RangeBox::default(),
             zoom: grid::ZOOM_DEFAULT,
             incoming: Vec::new(),
             status: Status::default(),
@@ -110,36 +125,198 @@ impl App {
         }
     }
 
-    /// Keyboard and wheel: Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, Ctrl+A, Esc, Ctrl+wheel for the thumbnail size.
-    /// Not while a text box has the keys (the password box).
+    /// Keyboard and wheel (html `keydown`, 674-690 and 946-955): Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, Ctrl+A, Esc,
+    /// Delete / Backspace, R / Shift+R, D, arrows, Space / Enter, Alt+arrows, Ctrl+wheel for the thumbnail size.
+    /// Not while a text box has the keys (password, page box) or the password box is open.
     fn keys(&mut self, ui: &egui::Ui, ctx: &egui::Context) {
+        use egui::Key;
         let zoom_step = ui.input(|i| i.zoom_delta());
         if zoom_step > 1.0 {
             self.zoom = (self.zoom + 10.0).min(grid::ZOOM_MAX);
         } else if zoom_step < 1.0 {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
-        if ctx.egui_wants_keyboard_input() {
+        // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
-        let (undo, redo, all, esc) = ui.input(|i| {
-            let cmd = i.modifiers.command;
-            let z = i.key_pressed(egui::Key::Z);
-            (
-                cmd && !i.modifiers.shift && z,
-                cmd && ((i.modifiers.shift && z) || i.key_pressed(egui::Key::Y)),
-                cmd && i.key_pressed(egui::Key::A),
-                i.key_pressed(egui::Key::Escape),
-            )
+        let k = ui.input(|i| {
+            let m = i.modifiers;
+            let cmd = m.command;
+            let plain = !cmd && !m.alt;
+            let p = |key| i.key_pressed(key);
+            Pressed {
+                undo: cmd && !m.shift && p(Key::Z),
+                redo: cmd && ((m.shift && p(Key::Z)) || p(Key::Y)),
+                all: cmd && p(Key::A),
+                esc: p(Key::Escape),
+                delete: p(Key::Delete) || p(Key::Backspace),
+                rotate: (plain && p(Key::R)).then_some(m.shift),
+                duplicate: plain && p(Key::D),
+                select: p(Key::Space) || p(Key::Enter),
+                alt: m.alt,
+                step: if p(Key::ArrowLeft) {
+                    -1
+                } else if p(Key::ArrowRight) {
+                    1
+                } else if p(Key::ArrowUp) {
+                    -(self.cols as i64)
+                } else if p(Key::ArrowDown) {
+                    self.cols as i64
+                } else {
+                    0
+                },
+            }
         });
-        if undo {
+        let selected = edit::selected(&self.items) > 0;
+        if k.undo {
             self.undo();
-        } else if redo {
+        } else if k.redo {
             self.redo();
-        } else if all {
+        } else if k.all {
             edit::select_all(&mut self.items);
-        } else if esc {
+        } else if k.delete && selected {
+            self.delete_selected();
+        } else if let (Some(left), true) = (k.rotate, selected) {
+            self.rotate_selected(if left { 3 } else { 1 });
+        } else if k.duplicate && selected {
+            self.duplicate_selected();
+        } else if k.esc {
             edit::select_none(&mut self.items);
+        } else if k.step != 0 {
+            self.step_focus(k.step, k.alt);
+        } else if k.select {
+            if let Some(i) = self.focus.filter(|&i| i < self.items.len()) {
+                self.items[i].sel = !self.items[i].sel;
+                self.anchor = Some(i);
+            }
+        }
+    }
+
+    /// Arrow keys: focus moves by `step` cards (a row for Up and Down). With Alt and Left or Right the
+    /// page moves instead and the focus goes with it (html: `Alt+arrows move the page`).
+    fn step_focus(&mut self, step: i64, alt: bool) {
+        let len = self.items.len() as i64;
+        if len == 0 {
+            return;
+        }
+        self.ring = true;
+        let Some(from) = self.focus.filter(|&i| (i as i64) < len) else {
+            // nothing focused yet: the first press only focuses (the last clicked card, else the first)
+            let at = self.anchor.filter(|&i| (i as i64) < len).unwrap_or(0);
+            self.focus = Some(at);
+            self.reveal = Some(at);
+            return;
+        };
+        let to = from as i64 + step;
+        if to < 0 || to >= len {
+            return;
+        }
+        let to = to as usize;
+        if alt && step.abs() == 1 {
+            self.move_page(from, to);
+        }
+        self.focus = Some(to);
+        self.reveal = Some(to);
+    }
+
+    fn rotate_selected(&mut self, quarters: u16) {
+        if edit::selected(&self.items) == 0 {
+            return;
+        }
+        self.history.record(&self.items);
+        edit::rotate_selected(&mut self.items, quarters);
+        self.say("Rotated selected pages.", false);
+    }
+
+    fn duplicate_selected(&mut self) {
+        if edit::selected(&self.items) == 0 {
+            return;
+        }
+        self.history.record(&self.items);
+        edit::duplicate_selected(&mut self.items, &mut self.next_page_id);
+        self.anchor = None;
+        self.say("Duplicated selected pages.", false);
+    }
+
+    fn delete_selected(&mut self) {
+        let n = edit::selected(&self.items);
+        if n == 0 {
+            return;
+        }
+        self.history.record(&self.items);
+        edit::delete_selected(&mut self.items);
+        self.anchor = None;
+        let s = if n == 1 { "" } else { "s" };
+        self.say(format!("Removed {n} page{s}."), false);
+    }
+
+    /// Select by the numbers typed in the Select menu (html `doRange`).
+    fn select_range(&mut self) {
+        let text = self.range.text.trim().to_owned();
+        let len = self.items.len();
+        if text.is_empty() || len == 0 {
+            return;
+        }
+        match edit::parse_ranges(&text, len) {
+            None => {
+                self.range.bad = true;
+                self.say(format!("Type page numbers like 3-7, 10 (this list has pages 1 to {len})."), true);
+            }
+            Some(at) => {
+                self.range.bad = false;
+                let first = edit::select_at(&mut self.items, &at);
+                self.anchor = first;
+                self.reveal = first;
+                let s = if at.len() == 1 { "" } else { "s" };
+                self.say(format!("Selected {} page{s}.", at.len()), false);
+            }
+        }
+    }
+
+    /// What was pressed in the bar.
+    fn bar_action(&mut self, a: BarAction) {
+        if a.undo {
+            self.undo();
+        }
+        if a.redo {
+            self.redo();
+        }
+        if a.toggle_all {
+            edit::toggle_all(&mut self.items);
+        }
+        if a.odd {
+            edit::select_parity(&mut self.items, true);
+        }
+        if a.even {
+            edit::select_parity(&mut self.items, false);
+        }
+        if a.range {
+            self.select_range();
+        }
+        if a.blank {
+            self.history.record(&self.items);
+            edit::add_blank(&mut self.items, &mut self.next_page_id);
+            self.anchor = None;
+            self.say("Blank page added.", false);
+        }
+        if let Some(how) = a.sort {
+            self.history.record(&self.items);
+            let part = edit::sort(&mut self.items, how);
+            self.anchor = None;
+            self.say(edit::sort_message(how, part), false);
+        }
+        if a.rot_left {
+            self.rotate_selected(3);
+        }
+        if a.rot_right {
+            self.rotate_selected(1);
+        }
+        if a.duplicate {
+            self.duplicate_selected();
+        }
+        if a.delete {
+            self.delete_selected();
         }
     }
 
@@ -147,7 +324,11 @@ impl App {
     fn apply(&mut self, action: Action) {
         let len = self.items.len();
         match action {
-            Action::Click { index, ctrl, shift } => edit::click(&mut self.items, index, ctrl, shift, &mut self.anchor),
+            Action::Click { index, ctrl, shift } => {
+                edit::click(&mut self.items, index, ctrl, shift, &mut self.anchor);
+                self.focus = Some(index);
+                self.ring = false;
+            }
             Action::Earlier(i) if i > 0 && i < len => self.move_page(i, i - 1),
             Action::Later(i) if i + 1 < len => self.move_page(i, i + 1),
             Action::Rotate(i, quarters) if i < len => {
@@ -203,27 +384,35 @@ impl eframe::App for App {
             self.say("Cleared all pages.", false);
         }
         if !self.items.is_empty() {
-            let bar = shell::count_bar(ui, self.items.len(), self.history.can_undo(), self.history.can_redo(), &mut self.zoom);
-            if bar.undo {
-                self.undo();
-            }
-            if bar.redo {
-                self.redo();
-            }
+            let bar = Bar {
+                pages: self.items.len(),
+                selected: edit::selected(&self.items),
+                can_undo: self.history.can_undo(),
+                can_redo: self.history.can_redo(),
+                zoom: &mut self.zoom,
+                range: &mut self.range,
+            };
+            let pressed = toolbar::show(ui, bar);
+            self.bar_action(pressed);
         }
         shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty());
 
         let mut pick = Pick::Nothing;
         let mut act = None;
+        let mut cols = self.cols;
+        let nav = Nav { focus: self.focus, ring: self.ring, reveal: self.reveal.take() };
         let frame = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(20, 0));
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(if self.items.is_empty() { 0.0 } else { 16.0 });
                 pick = shell::drop_zone(ui, !self.items.is_empty(), self.adder.busy());
                 ui.add_space(16.0);
-                act = grid::show(ui, &self.items, self.show_orig, &mut self.thumbs, self.zoom);
+                let out = grid::show(ui, &self.items, self.show_orig, &mut self.thumbs, self.zoom, nav);
+                act = out.action;
+                cols = out.cols;
             });
         });
+        self.cols = cols;
         if let Some(action) = act {
             self.apply(action);
         }
@@ -248,4 +437,20 @@ impl eframe::App for App {
             shell::drop_overlay(&ctx);
         }
     }
+}
+
+/// Keys pressed this frame.
+struct Pressed {
+    undo: bool,
+    redo: bool,
+    all: bool,
+    esc: bool,
+    delete: bool,
+    /// R (false) or Shift+R (true) without Ctrl or Alt.
+    rotate: Option<bool>,
+    duplicate: bool,
+    select: bool,
+    alt: bool,
+    /// Arrow key as a step in the list: -1, 1, or a row up or down.
+    step: i64,
 }

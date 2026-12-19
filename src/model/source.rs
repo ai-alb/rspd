@@ -30,7 +30,6 @@ pub struct Source {
     /// Size of the file in bytes.
     pub bytes: u64,
     /// Last change of the file, for the sort by file time.
-    #[allow(dead_code)] // read by the sort by file time (v0.5)
     pub time: Option<SystemTime>,
     pub kind: SourceKind,
 }

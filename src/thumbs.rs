@@ -208,6 +208,7 @@ fn make(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
             SourceKind::Image { data, info } => image_thumb(data, info, bucket),
             SourceKind::Pdf { .. } => None,
         },
+        PageSrc::Blank { .. } => None,
     }
 }
 

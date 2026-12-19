@@ -41,6 +41,24 @@ pub enum Action {
     Remove(usize),
 }
 
+/// Keyboard focus and scroll request, from the app.
+#[derive(Clone, Copy, Default)]
+pub struct Nav {
+    /// Card the arrow keys work from.
+    pub focus: Option<usize>,
+    /// Draw the focus ring (html `:focus-visible`: after keys, not after a click).
+    pub ring: bool,
+    /// Scroll this card into view (html `revealPage`).
+    pub reveal: Option<usize>,
+}
+
+/// What the grid tells the app.
+pub struct Out {
+    pub action: Option<Action>,
+    /// Cards per row, for Up / Down.
+    pub cols: usize,
+}
+
 struct Metrics {
     cols: usize,
     card_w: f32,
@@ -57,9 +75,9 @@ fn metrics(avail: f32, card_min: f32) -> Metrics {
 
 /// Draws the cards in view and asks `thumbs` for the pictures near the view.
 /// `show_orig` = the badge with the original file type and size.
-pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs, card_min: f32) -> Option<Action> {
+pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs, card_min: f32, nav: Nav) -> Out {
     if items.is_empty() {
-        return None;
+        return Out { action: None, cols: 1 };
     }
     let mut action = None;
     let avail = ui.available_width();
@@ -80,8 +98,14 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
             let min = pos2(area.left() + col as f32 * (m.card_w + GAP), area.top() + TOP + row as f32 * step);
             let thumb = thumbs.get(item.page.id);
             let rect = Rect::from_min_size(min, vec2(m.card_w, m.card_h));
-            card(ui, rect, &Cell { m: &m, index, last: items.len() - 1, show_orig }, item, thumb, &mut action);
+            let ring = nav.ring && nav.focus == Some(index);
+            card(ui, rect, &Cell { m: &m, index, last: items.len() - 1, show_orig, ring }, item, thumb, &mut action);
         }
+    }
+    if let Some(i) = nav.reveal.filter(|&i| i < items.len()) {
+        let (row, col) = (i / m.cols, i % m.cols);
+        let min = pos2(area.left() + col as f32 * (m.card_w + GAP), area.top() + TOP + row as f32 * step);
+        ui.scroll_to_rect(Rect::from_min_size(min, vec2(m.card_w, m.card_h)).expand(GAP), None);
     }
 
     // pages to render: the rows in view and AHEAD px around them, the middle of the view first
@@ -92,9 +116,10 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     let mid = (first + last) as i64;
     let mut order: Vec<(i64, usize)> = (from..to).map(|i| ((2 * (i / m.cols) as i64 - mid).abs(), i)).collect();
     order.sort_by_key(|&(distance, _)| distance);
-    let wanted: Vec<(Arc<Page>, u32)> = order.into_iter().map(|(_, i)| (items[i].page.clone(), need)).collect();
+    let wanted: Vec<(Arc<Page>, u32)> =
+        order.into_iter().filter(|&(_, i)| !matches!(items[i].page.src, PageSrc::Blank { .. })).map(|(_, i)| (items[i].page.clone(), need)).collect();
     thumbs.want(&wanted);
-    action
+    Out { action, cols: m.cols }
 }
 
 /// Where a card is in the list.
@@ -103,6 +128,7 @@ struct Cell<'a> {
     index: usize,
     last: usize,
     show_orig: bool,
+    ring: bool,
 }
 
 fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Option<Thumb>, action: &mut Option<Action>) {
@@ -129,6 +155,11 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         painter.rect_stroke(rect.shrink(1.0), 11.0, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
     }
 
+    if cell.ring {
+        // html `li:focus-visible`: 2 px outline, 2 px off the card
+        painter.rect_stroke(rect.expand(3.0), 14.0, Stroke::new(2.0, theme::ACCENT_TEXT), StrokeKind::Outside);
+    }
+
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     painter.rect_filled(thumb, 8.0, theme::BG);
     if let Some(img) = thumb_img {
@@ -136,6 +167,9 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     } else if let Some(no) = page.pdf_page_no() {
         // no thumbnail yet: a PDF card shows its page number, like the html before the render
         painter.text(thumb.center(), Align2::CENTER_CENTER, no.to_string(), theme::regular(22.4), theme::MUTED);
+    } else if matches!(page.src, PageSrc::Blank { .. }) {
+        // html: the thumb box of a blank page says "Blank"
+        painter.text(thumb.center(), Align2::CENTER_CENTER, "Blank", theme::regular(22.4), theme::MUTED);
     }
 
     // number badge, html `.num`: 22 px high pill, 14 px from the card corner
@@ -171,13 +205,13 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
 
     // name line: file name, then page number or pixel size in muted text
     let name_box = Rect::from_min_size(pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP), vec2(m.card_w - 2.0 * PAD - 4.0, NAME_H));
-    let source = page.source();
+    let name = page.name();
     let (suffix, tip) = match &page.src {
         PageSrc::Pdf { index, .. } => (
             format!(" \u{b7} p.{}", index + 1),
             format!(
                 "{} \u{b7} page {} \u{b7} {} \u{d7} {} pt ({} \u{d7} {} mm)",
-                source.name,
+                name,
                 index + 1,
                 page.w.round(),
                 page.h.round(),
@@ -187,13 +221,14 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         ),
         PageSrc::Image { .. } => (
             format!(" \u{b7} {}\u{d7}{}", page.w as u32, page.h as u32),
-            format!("{} \u{b7} {} \u{d7} {} px", source.name, page.w as u32, page.h as u32),
+            format!("{} \u{b7} {} \u{d7} {} px", name, page.w as u32, page.h as u32),
         ),
+        PageSrc::Blank { .. } => (String::new(), name.to_owned()),
     };
     let mut job = LayoutJob::default();
     job.wrap = TextWrapping::truncate_at_width(name_box.width());
     let font = theme::regular(12.48);
-    job.append(&source.name, 0.0, TextFormat { font_id: font.clone(), color: theme::TEXT, ..Default::default() });
+    job.append(name, 0.0, TextFormat { font_id: font.clone(), color: theme::TEXT, ..Default::default() });
     job.append(&suffix, 0.0, TextFormat { font_id: font, color: theme::MUTED, ..Default::default() });
     let galley = painter.layout_job(job);
     painter.galley(pos2(name_box.left(), name_box.center().y - galley.size().y / 2.0), galley, theme::TEXT);

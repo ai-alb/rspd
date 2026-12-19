@@ -1,0 +1,151 @@
+//! The bar under the header once there are pages. Html `.bar` (CSS 110-114, 253-260, markup 336-366):
+//! left page count, Select menu, undo / redo, blank page, sort menu, thumbnail size; right the buttons for
+//! the selected pages (only while something is selected).
+
+use eframe::egui::{self, vec2, Align, Layout, Margin, PopupCloseBehavior, RichText, Sense, Stroke};
+
+use super::glyph::Glyph;
+use super::look::{self, Role};
+use super::{grid, theme};
+use crate::model::edit::Sort;
+
+/// What the bar needs to draw itself.
+pub struct Bar<'a> {
+    pub pages: usize,
+    pub selected: usize,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub zoom: &'a mut f32,
+    pub range: &'a mut RangeBox,
+}
+
+/// The "Pages: 3-7, 10" box of the Select menu.
+#[derive(Default)]
+pub struct RangeBox {
+    pub text: String,
+    /// The last text was not a valid list (html `.rng.bad`: red border until typing again).
+    pub bad: bool,
+}
+
+/// What was pressed this frame.
+#[derive(Default)]
+pub struct BarAction {
+    pub undo: bool,
+    pub redo: bool,
+    pub toggle_all: bool,
+    pub odd: bool,
+    pub even: bool,
+    pub range: bool,
+    pub blank: bool,
+    pub sort: Option<Sort>,
+    pub rot_left: bool,
+    pub rot_right: bool,
+    pub duplicate: bool,
+    pub delete: bool,
+}
+
+fn separator(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 22.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::LINE2);
+}
+
+pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
+    let frame = egui::Frame::new().fill(theme::SURF).inner_margin(Margin::symmetric(20, 10));
+    let mut a = BarAction::default();
+    let Bar { pages, selected, can_undo, can_redo, zoom, range } = bar;
+    egui::Panel::top("count bar").frame(frame).show(ui, |ui| {
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let s = if pages == 1 { "" } else { "s" };
+            ui.label(RichText::new(format!("{pages} page{s}")).font(theme::semibold(14.4)).color(theme::TEXT));
+            separator(ui);
+            select_menu(ui, pages, selected, range, &mut a);
+            separator(ui);
+            a.undo = look::icon_flow(ui, Glyph::Undo, "Undo (Ctrl+Z)", can_undo);
+            a.redo = look::icon_flow(ui, Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
+            separator(ui);
+            a.blank = look::flow(ui, Role::Secondary, Some(Glyph::FileP), "Blank page", "Insert a blank page after the last selected page (or at the end)", true);
+            sort_menu(ui, &mut a);
+            let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+            super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
+            let slider = egui::Slider::new(zoom, grid::ZOOM_MIN..=grid::ZOOM_MAX).show_value(false);
+            ui.add_sized(vec2(110.0, 20.0), slider).on_hover_text("Thumbnail size (Ctrl + mouse wheel)");
+            if selected > 0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let label = format!("Delete selected ({selected})");
+                    a.delete = look::flow(ui, Role::Danger, Some(Glyph::Trash), &label, "Remove the selected pages (Delete)", true);
+                    a.duplicate = look::icon_flow(ui, Glyph::Copy, "Duplicate selected pages (D)", true);
+                    a.rot_right = look::icon_flow(ui, Glyph::RotR, "Rotate selected pages clockwise (R)", true);
+                    a.rot_left = look::icon_flow(ui, Glyph::RotL, "Rotate selected pages counter-clockwise (Shift+R)", true);
+                });
+            }
+        });
+    });
+    a
+}
+
+/// Html `#selAll`, `#selOdd`, `#selEven`, the page box. `Select blank pages` comes with the blank finder (v0.8).
+fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut RangeBox, a: &mut BarAction) {
+    let response = look::menu_flow(ui, Some(Glyph::Check), "Select", "");
+    egui::Popup::menu(&response).close_behavior(PopupCloseBehavior::CloseOnClickOutside).frame(look::pop_frame()).width(250.0).show(|ui| {
+        ui.set_min_width(250.0);
+        let all = if selected > 0 && selected == pages { "Select none" } else { "Select all" };
+        if look::menu_item(ui, Some(Glyph::Check), all, "", true) {
+            a.toggle_all = true;
+            ui.close();
+        }
+        if look::menu_item(ui, Some(Glyph::Cols), "Odd pages", "Select pages 1, 3, 5, \u{2026}", true) {
+            a.odd = true;
+            ui.close();
+        }
+        if look::menu_item(ui, Some(Glyph::Cols), "Even pages", "Select pages 2, 4, 6, \u{2026}", true) {
+            a.even = true;
+            ui.close();
+        }
+        ui.add_space(4.0);
+        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(line, 0.0, theme::LINE);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if range.bad {
+                let v = ui.visuals_mut();
+                v.widgets.inactive.bg_stroke = Stroke::new(1.0, theme::ERR);
+                v.widgets.hovered.bg_stroke = Stroke::new(1.0, theme::ERR);
+                v.selection.stroke = Stroke::new(1.0, theme::ERR);
+            }
+            let edit = egui::TextEdit::singleline(&mut range.text)
+                .hint_text("Pages: 3-7, 10")
+                .font(theme::regular(14.0))
+                .margin(Margin::symmetric(10, 0))
+                .vertical_align(Align::Center)
+                .min_size(vec2(0.0, look::HEIGHT))
+                .desired_width(ui.available_width() - 6.0 - look::width(ui, false, "Select"));
+            let response = ui.add(edit);
+            if response.changed() {
+                range.bad = false;
+            }
+            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter {
+                response.request_focus();
+            }
+            let go = look::flow(ui, Role::Secondary, None, "Select", "Select the pages typed in the box (Enter)", true);
+            if go || enter {
+                a.range = true;
+            }
+        });
+    });
+}
+
+/// Html `#sort`: a list of orders; applies at once. Sorts only the selected pages when 2 or more are selected.
+fn sort_menu(ui: &mut egui::Ui, a: &mut BarAction) {
+    let response = look::menu_flow(ui, None, "Sort / reorder\u{2026}", "Sorts only the selected pages when 2 or more are selected");
+    egui::Popup::menu(&response).frame(look::pop_frame()).width(330.0).show(|ui| {
+        ui.set_min_width(330.0);
+        for how in Sort::ALL {
+            if look::menu_item(ui, None, how.label(), "", true) {
+                a.sort = Some(how);
+            }
+        }
+    });
+}
+

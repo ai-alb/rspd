@@ -1,6 +1,7 @@
 //! One page in the grid. A `Page` never changes; the turn and the selection live in `Item`.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::source::{Source, SourceKind};
 
@@ -10,6 +11,8 @@ pub enum PageSrc {
     Pdf { source: Arc<Source>, index: usize },
     /// The one page of a picture source.
     Image { source: Arc<Source> },
+    /// A blank page added by the person (html `kind: 'blank'`); `time` = when it was added.
+    Blank { time: SystemTime },
 }
 
 pub struct Page {
@@ -21,18 +24,38 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn source(&self) -> &Arc<Source> {
+    /// The file the page comes from, `None` for a blank page.
+    pub fn source(&self) -> Option<&Arc<Source>> {
         match &self.src {
-            PageSrc::Pdf { source, .. } | PageSrc::Image { source } => source,
+            PageSrc::Pdf { source, .. } | PageSrc::Image { source } => Some(source),
+            PageSrc::Blank { .. } => None,
         }
     }
 
-    /// 1 based page number inside its PDF, `None` for a picture.
+    /// Name for the card and the sort (html `p.name`).
+    pub fn name(&self) -> &str {
+        self.source().map_or("Blank page", |source| source.name.as_str())
+    }
+
+    /// Time for the sort by file time: change time of the file, for a blank page the time it was added.
+    pub fn time(&self) -> Option<SystemTime> {
+        match &self.src {
+            PageSrc::Blank { time } => Some(*time),
+            _ => self.source().and_then(|source| source.time),
+        }
+    }
+
+    /// 1 based page number inside its PDF, `None` for a picture or a blank page.
     pub fn pdf_page_no(&self) -> Option<usize> {
         match &self.src {
             PageSrc::Pdf { index, .. } => Some(index + 1),
-            PageSrc::Image { .. } => None,
+            _ => None,
         }
+    }
+
+    /// Page number for the sort tie-break (html `pageNo`: 1 for pictures and blank pages).
+    pub fn page_no(&self) -> usize {
+        self.pdf_page_no().unwrap_or(1)
     }
 }
 

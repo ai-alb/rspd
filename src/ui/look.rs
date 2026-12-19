@@ -112,3 +112,67 @@ pub fn icon_flow(ui: &mut egui::Ui, icon: glyph::Glyph, tip: &str, enabled: bool
     let response = response.on_hover_text(tip);
     response.clicked() && enabled
 }
+
+/// A menu button (html `details.menu > summary.sm`): transparent in the bar, chevron after the text.
+/// Placed by the layout. The caller opens the popup with `egui::Popup::menu(&response)`.
+pub fn menu_flow(ui: &mut egui::Ui, icon: Option<glyph::Glyph>, text: &str, tip: &str) -> egui::Response {
+    let chevron = 12.04;
+    let size = vec2(width(ui, icon.is_some(), text) + chevron + GAP, HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let response = ui.interact(rect, ui.make_persistent_id(("menu", text)), Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    let fill = if open {
+        theme::SURF3
+    } else if response.hovered() {
+        theme::SURF2
+    } else {
+        Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect(rect, 8.0, fill, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    let lead = if icon.is_some() { ICON + GAP } else { 0.0 };
+    let shown = painter.text(
+        pos2(rect.center().x + (lead - chevron - GAP) / 2.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        text,
+        theme::regular(12.04),
+        theme::TEXT,
+    );
+    if let Some(icon) = icon {
+        glyph::draw(painter, Rect::from_center_size(pos2(shown.left() - GAP - ICON / 2.0, rect.center().y), vec2(ICON, ICON)), icon, theme::TEXT);
+    }
+    let down = Rect::from_center_size(pos2(shown.right() + GAP + chevron / 2.0, rect.center().y), vec2(chevron, chevron));
+    glyph::draw(painter, down, glyph::Glyph::Down, theme::fade(theme::TEXT, 0.65));
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    if tip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tip)
+    }
+}
+
+/// The frame of a menu popup (html `.pop`): 12 px corners, 6 px padding, shadow.
+pub fn pop_frame() -> egui::Frame {
+    let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
+    egui::Frame::new().fill(theme::SURF2).stroke(Stroke::new(1.0, theme::LINE2)).corner_radius(12).inner_margin(egui::Margin::same(6)).shadow(shadow)
+}
+
+/// A row in a menu popup (html `.mi`): 38 px high, icon and text, grey fill on hover. True when clicked.
+pub fn menu_item(ui: &mut egui::Ui, icon: Option<glyph::Glyph>, text: &str, tip: &str, enabled: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("item", text)), sense);
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, 8.0, theme::SURF3);
+    }
+    let colour = if enabled { theme::TEXT } else { theme::fade(theme::TEXT, 0.4) };
+    let mut x = rect.left() + 10.0;
+    if let Some(icon) = icon {
+        glyph::draw(ui.painter(), Rect::from_center_size(pos2(x + 8.0, rect.center().y), vec2(16.0, 16.0)), icon, colour);
+        x += 26.0;
+    }
+    ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, text, theme::regular(14.4), colour);
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    let response = if tip.is_empty() { response } else { response.on_hover_text(tip) };
+    response.clicked() && enabled
+}
