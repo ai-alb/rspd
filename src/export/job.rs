@@ -119,6 +119,18 @@ pub(super) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `message` of a failed export, plus where the files that were already saved are (R56): the person must not
+/// think nothing was saved and export again.
+pub(super) fn after_saved(message: String, dir: Option<&Path>, saved: usize) -> String {
+    match dir {
+        Some(dir) if saved > 0 => {
+            let (what, were) = if saved == 1 { ("file", "was") } else { ("files", "were") };
+            format!("{message} {saved} {what} {were} saved in \"{}\" before this.", dir.display())
+        }
+        _ => message,
+    }
+}
+
 /// The message for the person when a file could not be saved (user: no overwrite).
 pub(super) fn save_error(path: &Path, e: &std::io::Error) -> String {
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -218,7 +230,7 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
             }
             Err(e) => {
                 abandon(&mut zipw, target, None, &[]);
-                return Outcome::Failed(e);
+                return Outcome::Failed(after_saved(e, folder.as_deref(), i));
             }
         }
         base += part.list.len();
@@ -247,7 +259,7 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
             }
             let Some(dir) = &folder else { return Outcome::Failed("No folder to save into.".to_owned()) };
             if let Err(e) = write_new(&dir.join(&part.name), &data) {
-                return Outcome::Failed(e);
+                return Outcome::Failed(after_saved(e, Some(dir.as_path()), i));
             }
         }
     }

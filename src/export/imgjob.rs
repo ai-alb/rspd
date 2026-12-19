@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::job::{create_new, discard, make_folder, save_error, spill, Job, Outcome};
+use super::job::{after_saved, create_new, discard, make_folder, save_error, spill, Job, Outcome};
 use super::render::{self, Settings};
 use super::zip;
 use crate::model::page::Page;
@@ -172,7 +172,7 @@ fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dy
             if let Some(path) = zip_path {
                 discard(&mut zipw, path);
             }
-            return Outcome::Failed("The image workers stopped.".to_owned());
+            return Outcome::Failed(after_saved("The image workers stopped.".to_owned(), folder.as_deref(), saved));
         };
         let made = match made {
             Ok(made) => {
@@ -183,7 +183,7 @@ fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dy
                 if let Some(path) = zip_path {
                     discard(&mut zipw, path);
                 }
-                return Outcome::Failed(format!("Page {} of {n}: {e}", i + 1));
+                return Outcome::Failed(after_saved(format!("Page {} of {n}: {e}", i + 1), folder.as_deref(), saved));
             }
         };
         bytes += made.bytes.len();
@@ -212,7 +212,7 @@ fn write_all(plan: &Plan, done: &AtomicUsize, cancel: &AtomicBool, repaint: &(dy
             let Some(dir) = &folder else { return Outcome::Failed("No folder to save into.".to_owned()) };
             match save_in(dir, name, &made.bytes) {
                 Ok(again) => renamed += usize::from(again),
-                Err(e) => return Outcome::Failed(e),
+                Err(e) => return Outcome::Failed(after_saved(e, Some(dir.as_path()), saved)),
             }
         }
         saved += 1;
