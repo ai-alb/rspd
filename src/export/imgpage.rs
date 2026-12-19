@@ -177,16 +177,29 @@ fn store_decoded(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage) -> Re
     let gray = !img.color().has_color();
     // split colour and alpha; an alpha that is 255 everywhere is dropped
     let (pixels, alpha): (Vec<u8>, Option<Vec<u8>>) = if img.color().has_alpha() {
-        let rgba = img.to_rgba8();
+        // R55: an RGBA8 picture is borrowed, not copied; colour and alpha come out in one pass
+        let owned;
+        let rgba: &image::RgbaImage = match img.as_rgba8() {
+            Some(r) => r,
+            None => {
+                owned = img.to_rgba8();
+                &owned
+            }
+        };
         if rgba.pixels().all(|p| p.0[3] == 255) {
             (if gray { img.to_luma8().into_raw() } else { img.to_rgb8().into_raw() }, None)
         } else {
-            let a: Vec<u8> = rgba.pixels().map(|p| p.0[3]).collect();
-            let c: Vec<u8> = if gray {
-                rgba.pixels().map(|p| p.0[0]).collect()
-            } else {
-                rgba.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]).collect()
-            };
+            let n = w as usize * h as usize;
+            let mut a: Vec<u8> = Vec::with_capacity(n);
+            let mut c: Vec<u8> = Vec::with_capacity(if gray { n } else { n * 3 });
+            for p in rgba.pixels() {
+                a.push(p.0[3]);
+                if gray {
+                    c.push(p.0[0]);
+                } else {
+                    c.extend_from_slice(&p.0[..3]);
+                }
+            }
             (c, Some(a))
         }
     } else if gray {
