@@ -140,6 +140,13 @@ impl App {
                     let again = ctx.clone();
                     let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || again.request_repaint());
                     let (parts, target) = plan.into_job(path);
+                    // an existing file is never overwritten (the writer refuses too): say so before the build, not after it
+                    let (Target::Pdf(chosen) | Target::Zip(chosen)) = &target;
+                    if chosen.exists() {
+                        let name = chosen.file_name().map_or_else(|| chosen.display().to_string(), |n| n.to_string_lossy().into_owned());
+                        self.say(format!("\"{name}\" already exists. Nothing was saved. Choose another name."), true);
+                        return;
+                    }
                     self.export = Some(Export::Running(Job::start(parts, target, self.pdf_options(), repaint)));
                 }
                 Ok(None) => {}
