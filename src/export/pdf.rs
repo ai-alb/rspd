@@ -1,6 +1,6 @@
 //! Builds the output PDF from the page list (html `buildCore`, 1268-1393).
-//! PDF pages are copied as they are (own size, rotation = base + own turn); pictures get a page of their own;
-//! blank pages are empty pages. Pages used twice share their data.
+//! PDF pages are copied as they are (own size, rotation = base + own turn), or put on pages of the chosen size
+//! (`resizes`); pictures get a page of their own; blank pages are empty pages. Pages used twice share their data.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
 
-use super::copier::{Alloc, Copier};
+use super::copier::{self, Alloc, Copier};
 use super::imgpage::{self, Img};
 use super::links::Targets;
 use super::outline;
@@ -55,13 +55,15 @@ pub struct Options {
     pub mode: Mode,
     /// JPEG quality 50 to 100 for `Mode::Jpeg`.
     pub quality: u8,
+    /// Also put the pages of PDFs (and blank pages) on pages of the chosen size (A4, Letter, Legal), as the pictures.
+    pub fit_pdf: bool,
     pub title: String,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, title: "combined".into() }
+        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into() }
     }
 }
 
@@ -85,6 +87,11 @@ pub fn page_dims(w: f32, h: f32, o: &Options) -> (f32, f32, f32) {
     } else {
         (bw, bh, m)
     }
+}
+
+/// The pages of PDFs and the blank pages are put on pages of the chosen size (`Options.fit_pdf` with a fixed page size).
+pub fn resizes(o: &Options) -> bool {
+    o.fit_pdf && matches!(o.size, Size::A4 | Size::Letter | Size::IndianLegal)
 }
 
 /// `Err` text `Cancelled` when `progress` returned false.
@@ -131,10 +138,18 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         match &page.src {
             PageSrc::Blank { .. } => {
                 let mut w = out.page(id);
-                w.parent(tree).media_box(Rect::new(0.0, 0.0, page.w, page.h));
-                w.resources(); // empty, as a page needs the entry
-                if *own != 0 {
-                    w.rotate(i32::from(*own));
+                if resizes(o) {
+                    // a page of the chosen size, the own turn already in its shape
+                    let (sw, sh) = if *own % 180 != 0 { (page.h, page.w) } else { (page.w, page.h) };
+                    let (pw, ph, _) = page_dims(sw, sh, o);
+                    w.parent(tree).media_box(Rect::new(0.0, 0.0, pw, ph));
+                    w.resources();
+                } else {
+                    w.parent(tree).media_box(Rect::new(0.0, 0.0, page.w, page.h));
+                    w.resources(); // empty, as a page needs the entry
+                    if *own != 0 {
+                        w.rotate(i32::from(*own));
+                    }
                 }
             }
             PageSrc::Pdf { source, index } => {
@@ -143,8 +158,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
                 let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id));
-                let annots = copier.links(&mut out, &mut alloc, src_page, &targets, dropped);
-                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots);
+                let place = copier::place(src_page, *own, o);
+                let annots = copier.links(&mut out, &mut alloc, src_page, &targets, dropped, place.as_ref());
+                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref());
             }
             PageSrc::Image { source } => {
                 let SourceKind::Image { data, info } = &source.kind else {
@@ -244,6 +260,15 @@ fn image_page(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, tree: Ref, img: Im
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resizes_needs_a_fixed_size() {
+        let on = Options { fit_pdf: true, ..Options::default() };
+        assert!(!resizes(&on), "fit to image: no resize");
+        assert!(resizes(&Options { size: Size::A4, ..on.clone() }));
+        assert!(resizes(&Options { size: Size::IndianLegal, ..on.clone() }));
+        assert!(!resizes(&Options { size: Size::A4, fit_pdf: false, ..on }));
+    }
 
     #[test]
     fn dims() {

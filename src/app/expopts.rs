@@ -51,6 +51,6 @@ impl App {
     /// The options for the export that starts now (html `readOpts`, read once). The title is set per file by the job.
     pub(super) fn pdf_options(&self) -> Options {
         let p = &self.prefs;
-        Options { size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, ..Options::default() }
+        Options { size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit, ..Options::default() }
     }
 }

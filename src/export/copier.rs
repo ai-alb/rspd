@@ -11,6 +11,8 @@ use hayro_syntax::page::{Page, Rotation};
 use hayro_syntax::Pdf;
 use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
 
+use super::pdf::{page_dims, resizes, Options};
+
 use super::links::{dest_of, write_dest, Dest, Names, Targets};
 use super::outline;
 use super::sink::Sink;
@@ -21,6 +23,9 @@ const MAX_DEPTH: usize = 256;
 
 /// Annotations of one page looked at (a hostile page can list millions).
 const MAX_ANNOTS: usize = 10_000;
+
+/// Quadrilaterals of one link that are moved (8 numbers each).
+const MAX_QUADS: usize = 1_000;
 
 /// Keys of a link annotation that are copied as they are.
 const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
@@ -70,6 +75,52 @@ fn degrees(r: Rotation) -> i32 {
     }
 }
 
+/// Where a source page sits on a page of another size (`Options.fit_pdf`): the page box, and the matrix that takes
+/// the crop box of the source, turned by the page rotation and the own turn, onto it (centred, as large as the margins
+/// allow). Hypothesis proven by rendering in a sandbox (`research.md` s55b).
+pub struct Place {
+    w: f32,
+    h: f32,
+    m: [f64; 6],
+    /// The crop box inside the media box: x, y, width, height.
+    bx: [f64; 4],
+}
+
+impl Place {
+    fn point(&self, x: f64, y: f64) -> (f64, f64) {
+        (self.m[0] * x + self.m[2] * y + self.m[4], self.m[1] * x + self.m[3] * y + self.m[5])
+    }
+}
+
+/// `None` when the pages keep their size (option off, a picture-fit size, or a page without a usable box).
+pub fn place(page: &Page<'_>, own: u16, o: &Options) -> Option<Place> {
+    if !resizes(o) {
+        return None;
+    }
+    let b = page.intersected_crop_box();
+    let (x0, y0, bw, bh) = (b.x0, b.y0, b.width(), b.height());
+    if !(bw > 0.001 && bh > 0.001 && bw < 1e7 && bh < 1e7 && x0.abs() < 1e7 && y0.abs() < 1e7) {
+        return None;
+    }
+    let t = (degrees(page.rotation()) + i32::from(own)).rem_euclid(360);
+    let (vw, vh) = if t == 90 || t == 270 { (bh, bw) } else { (bw, bh) };
+    let (pw, ph, margin) = page_dims(vw as f32, vh as f32, o);
+    let (pw, ph, margin) = (f64::from(pw), f64::from(ph), f64::from(margin));
+    // the scale does not depend on `UserUnit`: it only scales the page size, which cancels out
+    let k = ((pw - 2.0 * margin) / vw).min((ph - 2.0 * margin) / vh);
+    if !(k > 0.0 && k.is_finite()) {
+        return None;
+    }
+    let [a, b2, c, d, e, f] = match t {
+        90 => [0.0, -1.0, 1.0, 0.0, -y0, bw + x0],
+        180 => [-1.0, 0.0, 0.0, -1.0, bw + x0, bh + y0],
+        270 => [0.0, 1.0, -1.0, 0.0, bh + y0, -x0],
+        _ => [1.0, 0.0, 0.0, 1.0, -x0, -y0],
+    };
+    let m = [a * k, b2 * k, c * k, d * k, e * k + (pw - vw * k) / 2.0, f * k + (ph - vh * k) / 2.0];
+    Some(Place { w: pw as f32, h: ph as f32, m, bx: [x0, y0, bw, bh] })
+}
+
 impl<'a> Copier<'a> {
     pub fn new(pdf: &'a Pdf, source_id: u64) -> Self {
         Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0 }
@@ -103,7 +154,7 @@ impl<'a> Copier<'a> {
     /// Writes the `Link` annotations of `page` (I2) and returns their object numbers; the page lists them.
     /// Must run BEFORE `page` (the page writer holds `out`). A link is left out when its action is not allowed or its
     /// page is not in the output; each one left out adds 1 to `dropped`.
-    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize) -> Vec<Ref> {
+    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize, place: Option<&Place>) -> Vec<Ref> {
         let mut refs = Vec::new();
         let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return refs };
         for annot in annots.iter::<Dict<'_>>().take(MAX_ANNOTS) {
@@ -133,6 +184,16 @@ impl<'a> Copier<'a> {
             a.pair(Name(b"Type"), Name(b"Annot"));
             a.pair(Name(b"Subtype"), Name(b"Link"));
             for key in LINK_KEYS {
+                // on a page of another size the link boxes move with the page
+                if let Some(pl) = place.filter(|_| key == b"Rect" || key == b"QuadPoints") {
+                    if let Some(nums) = moved(&annot, key, pl) {
+                        let mut arr = a.insert(Name(key)).array();
+                        for n in nums {
+                            arr.push().primitive(n);
+                        }
+                    }
+                    continue;
+                }
                 if let Some(v) = annot.get_raw::<Object<'_>>(key) {
                     self.value(v, a.insert(Name(key)), alloc, 0);
                 }
@@ -171,24 +232,65 @@ impl<'a> Copier<'a> {
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref]) {
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>) {
+        // the two small streams around the page's own content (before the page writer holds `out`)
+        let wrap = place.map(|pl| {
+            let pre = alloc.next();
+            let post = alloc.next();
+            let [x, y, w, h] = pl.bx;
+            let m = pl.m;
+            let head = format!("q {} {} {} {} {} {} cm {} {} {} {} re W n\n", m[0] as f32, m[1] as f32, m[2] as f32, m[3] as f32, m[4] as f32, m[5] as f32, x as f32, y as f32, w as f32, h as f32);
+            out.stream(pre, head.as_bytes());
+            out.stream(post, b"\nQ");
+            (pre, post)
+        });
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
         let mut w = out.page(id);
         w.parent(parent);
-        w.media_box(Rect::new(media.x0 as f32, media.y0 as f32, media.x1 as f32, media.y1 as f32));
-        if (crop.x0, crop.y0, crop.x1, crop.y1) != (media.x0, media.y0, media.x1, media.y1) {
-            w.crop_box(Rect::new(crop.x0 as f32, crop.y0 as f32, crop.x1 as f32, crop.y1 as f32));
-        }
-        let turn = (degrees(page.rotation()) + i32::from(own)).rem_euclid(360);
-        if turn != 0 {
-            w.rotate(turn);
+        match place {
+            // the source page is drawn inside a page of the chosen size: no crop box, no turn (the matrix has it)
+            Some(pl) => {
+                w.media_box(Rect::new(0.0, 0.0, pl.w, pl.h));
+            }
+            None => {
+                w.media_box(Rect::new(media.x0 as f32, media.y0 as f32, media.x1 as f32, media.y1 as f32));
+                if (crop.x0, crop.y0, crop.x1, crop.y1) != (media.x0, media.y0, media.x1, media.y1) {
+                    w.crop_box(Rect::new(crop.x0 as f32, crop.y0 as f32, crop.x1 as f32, crop.y1 as f32));
+                }
+                let turn = (degrees(page.rotation()) + i32::from(own)).rem_euclid(360);
+                if turn != 0 {
+                    w.rotate(turn);
+                }
+            }
         }
         if !annots.is_empty() {
             w.annotations(annots.iter().copied());
         }
-        for key in [&b"Contents"[..], b"Group", b"UserUnit"] {
+        match wrap {
+            Some((pre, post)) => {
+                // [prefix, the page's own streams, suffix]; the own streams are not read or changed
+                let mut list = w.insert(Name(b"Contents")).array();
+                list.push().primitive(pre);
+                if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
+                    for item in a.raw_iter() {
+                        self.value(item, list.push(), alloc, 1);
+                    }
+                } else if let Some(v) = raw.get_raw::<Object<'_>>(b"Contents") {
+                    self.value(v, list.push(), alloc, 1);
+                }
+                list.push().primitive(post);
+            }
+            None => {
+                if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
+                    self.value(value, w.insert(Name(b"Contents")), alloc, 0);
+                }
+            }
+        }
+        // `UserUnit` only scales the page size: not copied when the page is put on another size
+        let keys: &[&[u8]] = if place.is_some() { &[b"Group"] } else { &[b"Group", b"UserUnit"] };
+        for key in keys {
             if let Some(value) = raw.get_raw::<Object<'_>>(key) {
                 self.value(value, w.insert(Name(key)), alloc, 0);
             }
@@ -309,6 +411,34 @@ impl<'a> Copier<'a> {
             self.value(value, w.insert(Name(&key)), alloc, 1);
         }
     }
+}
+
+/// `Rect` (as the box around its four moved corners) or `QuadPoints` (every point moved) of a link on a resized page.
+/// `None` when the entry is missing or not made of numbers.
+fn moved(annot: &Dict<'_>, key: &[u8], pl: &Place) -> Option<Vec<f32>> {
+    let a = annot.get::<Array<'_>>(key)?;
+    let v: Vec<f64> = a.iter::<f64>().take(MAX_QUADS * 8).collect();
+    if v.iter().any(|n| !n.is_finite() || n.abs() > 1e9) {
+        return None;
+    }
+    if key == b"Rect" {
+        if v.len() != 4 {
+            return None;
+        }
+        let corners = [pl.point(v[0], v[1]), pl.point(v[2], v[1]), pl.point(v[0], v[3]), pl.point(v[2], v[3])];
+        let xs = corners.map(|c| c.0);
+        let ys = corners.map(|c| c.1);
+        let (lo_x, hi_x) = xs.iter().fold((f64::MAX, f64::MIN), |(l, h), &x| (l.min(x), h.max(x)));
+        let (lo_y, hi_y) = ys.iter().fold((f64::MAX, f64::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+        return Some(vec![lo_x as f32, lo_y as f32, hi_x as f32, hi_y as f32]);
+    }
+    if v.is_empty() || v.len() % 2 != 0 {
+        return None;
+    }
+    Some(v.chunks_exact(2).flat_map(|p| {
+        let (x, y) = pl.point(p[0], p[1]);
+        [x as f32, y as f32]
+    }).collect())
 }
 
 fn number(n: &Number, obj: Obj<'_>) {

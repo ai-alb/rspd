@@ -85,7 +85,8 @@ pub fn summary(p: &Prefs, name: &str) -> String {
             _ => "Medium margin",
         };
         let data = if p.pdf_mode == Mode::Jpeg { format!("JPEG q{}", p.pdf_quality.round()) } else { "Original".to_owned() };
-        return format!("{size} \u{b7} {margin} \u{b7} {data}");
+        let fit = if p.pdf_fit && !matches!(p.pdf_size, Size::FitA4 | Size::Fit) { " \u{b7} PDF pages resized" } else { "" };
+        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}");
     }
     let mut parts: Vec<String> = Vec::new();
     if p.format == Format::Originals {
@@ -146,7 +147,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                 let changed = if prefs.bar_images {
                     prefs.dpi != d.dpi || prefs.quality != d.quality || prefs.pattern != d.pattern || prefs.zip != d.zip
                 } else {
-                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality
+                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_fit != d.pdf_fit
                 };
                 look::button_row(ui, |ui| {
                     if look::flow(ui, Role::Secondary, None, "Done", "Close; the settings are remembered (Esc)", true) {
@@ -155,7 +156,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     let (tip, reset) = if prefs.bar_images {
                         ("Back to the default size, quality, name pattern and target", true)
                     } else {
-                        ("Back to the default page size, orientation, margin, picture data and quality", false)
+                        ("Back to the default page size, orientation, margin, PDF pages, picture data and quality", false)
                     };
                     if look::flow(ui, Role::Danger, None, "Reset", tip, changed) {
                         if reset {
@@ -169,6 +170,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                             prefs.pdf_margin = d.pdf_margin;
                             prefs.pdf_mode = d.pdf_mode;
                             prefs.pdf_quality = d.pdf_quality;
+                            prefs.pdf_fit = d.pdf_fit;
                         }
                     }
                 });
@@ -187,7 +189,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
 /// PDF mode. Pages from PDFs keep their own size; these apply to picture pages.
 fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
     let mut first = true;
-    muted(ui, "These apply to picture pages only. Pages from PDFs keep their original size.");
+    muted(ui, "Size, orientation and margin apply to pictures. Pages from PDFs keep their size unless you resize them below.");
 
     heading(ui, &mut first, "Image page size");
     let labels: Vec<&str> = SIZES.iter().map(|(_, l)| *l).collect();
@@ -206,6 +208,13 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
 
     heading(ui, &mut first, "Image margin");
     choose(ui, &MARGINS, &mut prefs.pdf_margin);
+
+    heading(ui, &mut first, "PDF pages");
+    ui.add_enabled_ui(!fit, |ui| {
+        look::check(ui, &mut prefs.pdf_fit, "Resize pages from PDFs to this size", "Each PDF page is scaled to the page size, orientation and margin above and centred; its links move with it");
+    });
+    ui.add_space(4.0);
+    muted(ui, if fit { "Needs a fixed page size (A4, US Letter or Indian Legal)." } else { "Scales up and down, keeps the shape of each page. The content is not changed." });
 
     heading(ui, &mut first, "Image data");
     choose(
