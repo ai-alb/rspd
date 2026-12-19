@@ -99,7 +99,7 @@ fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], quality: u8)
 
 /// The picture decoded and turned upright (its EXIF orientation applied).
 fn upright(data: &[u8]) -> Result<DynamicImage, String> {
-    // AVIF: own decoder, no EXIF turn
+    // AVIF: own decoder, its `irot` / `imir` turn is applied inside
     if crate::io::avif::sniff(data) {
         return crate::io::avif::decode(data);
     }

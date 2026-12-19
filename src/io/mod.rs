@@ -1,5 +1,6 @@
 pub mod add;
 pub mod avif;
+mod avifbox;
 pub mod decode;
 pub mod imghead;
 pub mod open;
