@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::source::{Source, SourceKind};
 
+#[derive(Clone)]
 pub enum PageSrc {
     /// Page `index` (0 based) of a PDF source.
     Pdf { source: Arc<Source>, index: usize },

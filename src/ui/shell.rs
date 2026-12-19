@@ -43,13 +43,33 @@ pub fn header(ui: &mut egui::Ui, can_clear: bool) -> bool {
     clear
 }
 
-/// The bar under the header once there are pages: the page count.
-pub fn count_bar(ui: &mut egui::Ui, pages: usize) {
-    let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 10));
+/// What was pressed in the count bar.
+#[derive(Default)]
+pub struct BarAction {
+    pub undo: bool,
+    pub redo: bool,
+}
+
+/// The bar under the header once there are pages: the page count, undo and redo, the thumbnail size slider.
+pub fn count_bar(ui: &mut egui::Ui, pages: usize, can_undo: bool, can_redo: bool, zoom: &mut f32) -> BarAction {
+    let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 6));
+    let mut action = BarAction::default();
     egui::Panel::top("count bar").frame(frame).show(ui, |ui| {
-        let s = if pages == 1 { "" } else { "s" };
-        ui.label(RichText::new(format!("{pages} page{s}")).font(theme::semibold(14.4)).color(theme::TEXT));
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let s = if pages == 1 { "" } else { "s" };
+            ui.label(RichText::new(format!("{pages} page{s}")).font(theme::semibold(14.4)).color(theme::TEXT));
+            ui.add_space(12.0);
+            action.undo = look::icon_flow(ui, glyph::Glyph::Undo, "Undo (Ctrl+Z)", can_undo);
+            action.redo = look::icon_flow(ui, glyph::Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let slider = egui::Slider::new(zoom, super::grid::ZOOM_MIN..=super::grid::ZOOM_MAX).show_value(false);
+                ui.add_sized(vec2(110.0, 20.0), slider).on_hover_text("Thumbnail size (Ctrl + mouse wheel)");
+                let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                glyph::draw(ui.painter(), icon, glyph::Glyph::Grid, theme::MUTED);
+            });
+        });
     });
+    action
 }
 
 /// The status line at the bottom, shown once there is something to say or there are pages.

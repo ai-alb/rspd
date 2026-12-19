@@ -91,3 +91,24 @@ pub fn button(ui: &mut egui::Ui, rect: Rect, role: Role, icon: Option<glyph::Gly
     let response = if tip.is_empty() { response } else { response.on_hover_text(tip) };
     response.clicked() && enabled
 }
+
+/// An icon-only button placed by the layout (html `.sm.icon`): 36 px square, muted, text colour on hover.
+/// Returns true when clicked.
+pub fn icon_flow(ui: &mut egui::Ui, icon: glyph::Glyph, tip: &str, enabled: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(HEIGHT, HEIGHT), Sense::hover());
+    let enabled = enabled && ui.is_enabled();
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("icon", tip)), sense);
+    let hover = enabled && response.hovered();
+    let mut colour = if hover { theme::TEXT } else { theme::MUTED };
+    if !enabled {
+        colour = theme::fade(colour, 0.4);
+    }
+    if hover {
+        ui.painter().rect_filled(rect, 8.0, theme::SURF3);
+    }
+    glyph::draw(ui.painter(), Rect::from_center_size(rect.center(), vec2(ICON, ICON)), icon, colour);
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    let response = response.on_hover_text(tip);
+    response.clicked() && enabled
+}

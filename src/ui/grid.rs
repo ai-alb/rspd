@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind};
 
+use super::glyph::{self, Glyph};
 use super::theme;
 use crate::model::page::{Item, Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -19,10 +20,26 @@ const INNER_GAP: f32 = 6.0;
 /// Html `#grid` padding: 4 px above, 24 px below.
 const TOP: f32 = 4.0;
 const BOTTOM: f32 = 24.0;
-/// Smallest card width (html `--cw` default 160, the zoom slider comes later).
-pub const MIN_CARD: f32 = 160.0;
+/// Smallest card width: the zoom slider range of the html (`--cw`, 150 to 320, default 160).
+pub const ZOOM_MIN: f32 = 150.0;
+pub const ZOOM_MAX: f32 = 320.0;
+pub const ZOOM_DEFAULT: f32 = 160.0;
+/// Html `.ib`: icon button on a card, 24 px square.
+const IB: f32 = 24.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
+
+/// What the person did on a card this frame.
+pub enum Action {
+    /// Click on the card with the keys held.
+    Click { index: usize, ctrl: bool, shift: bool },
+    Earlier(usize),
+    Later(usize),
+    /// Quarter turns clockwise (1 = right, 3 = left).
+    Rotate(usize, u16),
+    Duplicate(usize),
+    Remove(usize),
+}
 
 struct Metrics {
     cols: usize,
@@ -31,8 +48,8 @@ struct Metrics {
     card_h: f32,
 }
 
-fn metrics(avail: f32) -> Metrics {
-    let cols = (((avail + GAP) / (MIN_CARD + GAP)).floor() as usize).max(1);
+fn metrics(avail: f32, card_min: f32) -> Metrics {
+    let cols = (((avail + GAP) / (card_min + GAP)).floor() as usize).max(1);
     let card_w = (avail - GAP * (cols - 1) as f32) / cols as f32;
     let thumb_h = (card_w - 2.0 * PAD) * 4.0 / 3.0;
     Metrics { cols, card_w, thumb_h, card_h: PAD + thumb_h + INNER_GAP + NAME_H + PAD }
@@ -40,12 +57,13 @@ fn metrics(avail: f32) -> Metrics {
 
 /// Draws the cards in view and asks `thumbs` for the pictures near the view.
 /// `show_orig` = the badge with the original file type and size.
-pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs) {
+pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thumbs, card_min: f32) -> Option<Action> {
     if items.is_empty() {
-        return;
+        return None;
     }
+    let mut action = None;
     let avail = ui.available_width();
-    let m = metrics(avail);
+    let m = metrics(avail, card_min);
     let rows = items.len().div_ceil(m.cols);
     let step = m.card_h + GAP;
     let height = TOP + rows as f32 * step - GAP + BOTTOM;
@@ -61,7 +79,8 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
             };
             let min = pos2(area.left() + col as f32 * (m.card_w + GAP), area.top() + TOP + row as f32 * step);
             let thumb = thumbs.get(item.page.id);
-            card(ui, Rect::from_min_size(min, vec2(m.card_w, m.card_h)), &m, index, item, show_orig, thumb);
+            let rect = Rect::from_min_size(min, vec2(m.card_w, m.card_h));
+            card(ui, rect, &Cell { m: &m, index, last: items.len() - 1, show_orig }, item, thumb, &mut action);
         }
     }
 
@@ -75,15 +94,40 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     order.sort_by_key(|&(distance, _)| distance);
     let wanted: Vec<(Arc<Page>, u32)> = order.into_iter().map(|(_, i)| (items[i].page.clone(), need)).collect();
     thumbs.want(&wanted);
+    action
 }
 
-fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, show_orig: bool, thumb_img: Option<Thumb>) {
+/// Where a card is in the list.
+struct Cell<'a> {
+    m: &'a Metrics,
+    index: usize,
+    last: usize,
+    show_orig: bool,
+}
+
+fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Option<Thumb>, action: &mut Option<Action>) {
+    let (m, index, show_orig) = (cell.m, cell.index, cell.show_orig);
     let page = &item.page;
     let id = Id::unique(("card", page.id));
-    let hovered = ui.interact(rect, id, Sense::hover()).hovered();
+    let response = ui.interact(rect, id, Sense::click());
+    let hovered = ui.rect_contains_pointer(rect);
+    if response.clicked() {
+        let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
+        *action = Some(Action::Click { index, ctrl, shift });
+    }
     let painter = ui.painter().clone();
-    let (fill, line) = if hovered { (theme::SURF2, theme::LINE2) } else { (theme::SURF, theme::LINE) };
+    // html `li.sel`: 16 % blue over the card, blue border with a 1 px ring
+    let (fill, line) = if item.sel {
+        (theme::mix(theme::ACCENT, theme::SURF, 0.16), theme::ACCENT_TEXT)
+    } else if hovered {
+        (theme::SURF2, theme::LINE2)
+    } else {
+        (theme::SURF, theme::LINE)
+    };
     painter.rect(rect, 12.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    if item.sel {
+        painter.rect_stroke(rect.shrink(1.0), 11.0, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
+    }
 
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     painter.rect_filled(thumb, 8.0, theme::BG);
@@ -98,8 +142,16 @@ fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, s
     let label = (index + 1).to_string();
     let number = painter.layout_no_wrap(label, theme::semibold(11.5), theme::TEXT);
     let pill = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2((number.size().x + 14.0).max(24.0), 22.0));
-    painter.rect(pill, 11.0, Color32::from_rgba_unmultiplied(14, 17, 22, 209), Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
-    painter.galley(pill.center() - number.size() / 2.0, number, theme::TEXT);
+    let (pill_fill, pill_line, pill_text) = if item.sel {
+        (theme::ACCENT, theme::ACCENT, Color32::WHITE)
+    } else {
+        (Color32::from_rgba_unmultiplied(14, 17, 22, 209), theme::LINE2, theme::TEXT)
+    };
+    painter.rect(pill, 11.0, pill_fill, Stroke::new(1.0, pill_line), StrokeKind::Inside);
+    painter.galley(pill.center() - number.size() / 2.0, number, pill_text);
+    if item.sel {
+        check_mark(&painter, pos2(rect.right() - 14.0 - 11.0, rect.top() + 14.0 + 11.0));
+    }
 
     // original file type and size, bottom left of the thumb (pictures only for now)
     if show_orig {
@@ -146,6 +198,75 @@ fn card(ui: &mut egui::Ui, rect: Rect, m: &Metrics, index: usize, item: &Item, s
     let galley = painter.layout_job(job);
     painter.galley(pos2(name_box.left(), name_box.center().y - galley.size().y / 2.0), galley, theme::TEXT);
     ui.interact(name_box, id.with("name"), Sense::hover()).on_hover_text(tip);
+
+    if hovered {
+        buttons(ui, rect, id, cell, action);
+    }
+}
+
+/// The hover buttons of a card (html `.btns` and `.mvs`). Preview (eye) comes with the preview window.
+fn buttons(ui: &mut egui::Ui, rect: Rect, id: Id, cell: &Cell, action: &mut Option<Action>) {
+    let index = cell.index;
+    let painter = ui.painter().clone();
+    // bar with the actions, 12 px from both sides, 42 px above the card bottom
+    let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 42.0 - IB - 6.0), pos2(rect.right() - 12.0, rect.bottom() - 42.0));
+    painter.rect(bar, 10.0, Color32::from_rgba_unmultiplied(14, 17, 22, 230), Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    let set: [(&str, Glyph, &str, bool); 4] = [
+        ("rotl", Glyph::RotL, "Rotate counter-clockwise", false),
+        ("rotr", Glyph::RotR, "Rotate clockwise", false),
+        ("copy", Glyph::Copy, "Duplicate page", false),
+        ("x", Glyph::X, "Remove", true),
+    ];
+    let total = set.len() as f32 * IB + (set.len() - 1) as f32 * 2.0;
+    let mut x = bar.center().x - total / 2.0;
+    for (name, icon, tip, danger) in set {
+        let r = Rect::from_min_size(pos2(x, bar.center().y - IB / 2.0), vec2(IB, IB));
+        if icon_button(ui, r, id.with(name), icon, tip, true, danger) {
+            *action = Some(match name {
+                "rotl" => Action::Rotate(index, 3),
+                "rotr" => Action::Rotate(index, 1),
+                "copy" => Action::Duplicate(index),
+                _ => Action::Remove(index),
+            });
+        }
+        x += IB + 2.0;
+    }
+    // earlier / later: left and right edge, at 42 % of the card height
+    let y = rect.top() + rect.height() * 0.42;
+    let left = Rect::from_min_size(pos2(rect.left() + 12.0, y), vec2(IB, IB));
+    let right = Rect::from_min_size(pos2(rect.right() - 12.0 - IB, y), vec2(IB, IB));
+    if icon_button(ui, left, id.with("prev"), Glyph::Prev, "Move earlier", index > 0, false) {
+        *action = Some(Action::Earlier(index));
+    }
+    if icon_button(ui, right, id.with("next"), Glyph::Next, "Move later", index < cell.last, false) {
+        *action = Some(Action::Later(index));
+    }
+}
+
+/// Html `.ib`: 24 px icon button, grey fill on hover, red icon on hover for the remove button.
+fn icon_button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled: bool, danger: bool) -> bool {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, id, sense);
+    let hover = enabled && response.hovered();
+    let mut colour = if hover && danger { theme::ERR } else { theme::TEXT };
+    if !enabled {
+        colour = theme::fade(colour, 0.35);
+    }
+    if hover {
+        ui.painter().rect_filled(rect, 7.0, theme::SURF3);
+    }
+    glyph::draw(ui.painter(), rect.shrink(4.5), icon, colour);
+    let clicked = response.clicked() && enabled;
+    response.on_hover_text(tip);
+    clicked
+}
+
+/// Html `li.sel::after`: blue disc with a white tick, 22 px, centred on `c`.
+fn check_mark(painter: &egui::Painter, c: egui::Pos2) {
+    painter.circle_filled(c, 11.0, theme::ACCENT);
+    let u = 22.0 / 24.0;
+    let at = |x: f32, y: f32| pos2(c.x - 11.0 + x * u, c.y - 11.0 + y * u);
+    painter.add(egui::Shape::line(vec![at(7.0, 12.5), at(10.2, 15.7), at(17.0, 9.0)], Stroke::new(2.4 * u, Color32::WHITE)));
 }
 
 /// The picture inside the thumb box, as large as fits, turned by `rot` degrees (0, 90, 180, 270 clockwise).
