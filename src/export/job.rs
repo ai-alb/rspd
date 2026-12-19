@@ -51,6 +51,8 @@ pub struct Job {
     done: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     pub total: usize,
+    /// How many PDFs are made.
+    pub files: usize,
 }
 
 impl Job {
@@ -60,13 +62,14 @@ impl Job {
         let done = Arc::new(AtomicUsize::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let total = parts.iter().map(|p| p.list.len()).sum();
+        let files = parts.len();
         let (done_w, cancel_w) = (done.clone(), cancel.clone());
         thread::spawn(move || {
             let outcome = run(&parts, &target, &done_w, &cancel_w, &*repaint);
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total }
+        Job { rx, done, cancel, total, files }
     }
 
     /// Pages finished so far.

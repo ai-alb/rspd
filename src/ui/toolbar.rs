@@ -17,6 +17,8 @@ pub struct Bar<'a> {
     pub can_redo: bool,
     /// `Clear all` works (not while files are being added).
     pub can_clear: bool,
+    /// Nothing else is running, so `Export selected` works.
+    pub can_export: bool,
     pub zoom: &'a mut f32,
     pub range: &'a mut RangeBox,
 }
@@ -43,6 +45,7 @@ pub struct BarAction {
     pub rot_left: bool,
     pub rot_right: bool,
     pub duplicate: bool,
+    pub export_selected: bool,
     pub delete: bool,
     pub clear: bool,
     /// The Help button (opens or closes the help window).
@@ -57,7 +60,7 @@ fn separator(ui: &mut egui::Ui) {
 pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
     let frame = egui::Frame::new().fill(theme::SURF).inner_margin(Margin::symmetric(20, 10));
     let mut a = BarAction::default();
-    let Bar { pages, selected, can_undo, can_redo, can_clear, zoom, range } = bar;
+    let Bar { pages, selected, can_undo, can_redo, can_clear, can_export, zoom, range } = bar;
     egui::Panel::top("count bar").frame(frame).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let s = if pages == 1 { "" } else { "s" };
@@ -82,6 +85,8 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
                     separator(ui);
                     let label = format!("Delete selected ({selected})");
                     a.delete = look::flow(ui, Role::Danger, Some(Glyph::Trash), &label, "Remove the selected pages (Delete)", true);
+                    let label = format!("Export selected ({selected})");
+                    a.export_selected = look::flow(ui, Role::Secondary, Some(Glyph::Down), &label, "Save the selected pages as one PDF", can_export);
                     a.duplicate = look::icon_flow(ui, Glyph::Copy, "Duplicate selected pages (D)", true);
                     a.rot_right = look::icon_flow(ui, Glyph::RotR, "Rotate selected pages clockwise (R)", true);
                     a.rot_left = look::icon_flow(ui, Glyph::RotL, "Rotate selected pages counter-clockwise (Shift+R)", true);

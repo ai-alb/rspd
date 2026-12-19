@@ -5,5 +5,6 @@ pub mod grid;
 pub mod help;
 pub mod look;
 pub mod shell;
+pub mod split;
 pub mod theme;
 pub mod toolbar;

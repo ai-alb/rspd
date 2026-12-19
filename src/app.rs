@@ -12,7 +12,8 @@ use crate::model::edit;
 use crate::model::history::History;
 use crate::model::page::{pages_of, Item};
 use crate::model::source::Source;
-use crate::ui::shell::{self, PasswordAnswer, PasswordAsk, Pick, Status};
+use crate::ui::shell::{self, Dock, PasswordAnswer, PasswordAsk, Pick, Status};
+use crate::ui::split::SplitAsk;
 use crate::thumbs::Thumbs;
 use crate::ui::drag::Mouse;
 use crate::ui::grid::{self, Action, Nav};
@@ -54,6 +55,8 @@ pub struct App {
     mouse: Mouse,
     /// Create PDF in progress (Save window or worker); the window is locked meanwhile.
     export: Option<export::Export>,
+    /// The Split window is open.
+    split: Option<SplitAsk>,
 }
 
 impl App {
@@ -79,6 +82,7 @@ impl App {
             show_orig: true,
             mouse: Mouse::default(),
             export: None,
+            split: None,
         }
     }
 
@@ -151,7 +155,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -294,7 +298,11 @@ impl App {
     }
 
     /// What was pressed in the bar.
-    fn bar_action(&mut self, a: BarAction) {
+    fn bar_action(&mut self, a: BarAction, ctx: &egui::Context) {
+        if a.export_selected {
+            self.start_selected(ctx);
+            return;
+        }
         if a.help {
             self.help = !self.help;
         }
@@ -424,7 +432,7 @@ impl eframe::App for App {
         }
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() {
-            if self.export.is_some() {
+            if self.export.is_some() || self.split.is_some() {
                 self.say("Wait until the PDF is saved, then drop again.", true);
             } else if self.adder.busy() {
                 self.say("Wait until the files being added are done, then drop again.", true);
@@ -435,7 +443,7 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
+        if !ctx.egui_wants_keyboard_input() && self.password.is_none() && self.split.is_none() && ui.input(|i| i.key_pressed(egui::Key::Questionmark) || i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         let bar = Bar {
@@ -444,14 +452,16 @@ impl eframe::App for App {
             can_undo: self.history.can_undo(),
             can_redo: self.history.can_redo(),
             can_clear: !self.adder.busy(),
+            can_export: self.can_export(),
             zoom: &mut self.zoom,
             range: &mut self.range,
         };
         let pressed = toolbar::show(ui, bar);
-        self.bar_action(pressed);
-        let can_export = !self.items.is_empty() && self.export.is_none() && !self.adder.busy();
-        if shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), can_export) {
-            self.start_export(&ctx);
+        self.bar_action(pressed, &ctx);
+        match shell::dock(ui, &self.status, !self.items.is_empty() || !self.status.text.is_empty(), self.can_export()) {
+            Dock::Create => self.start_export(&ctx),
+            Dock::Split => self.open_split(),
+            Dock::Nothing => {}
         }
 
         let mut pick = Pick::Nothing;
@@ -493,6 +503,7 @@ impl eframe::App for App {
         if self.help && help::show(&ctx) {
             self.help = false;
         }
+        self.show_split(&ctx);
         self.export_overlay(&ctx);
         if hovering {
             shell::drop_overlay(&ctx);

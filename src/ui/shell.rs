@@ -21,24 +21,37 @@ pub enum Pick {
     Folder,
 }
 
-/// The bottom bar, shown once there is something to say or there are pages: the status line on the left and
-/// the `Create PDF` button (html `#go`) on the right. True when the button was pressed.
-pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) -> bool {
+/// What was pressed in the bottom bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Dock {
+    Nothing,
+    Create,
+    Split,
+}
+
+/// The bottom bar, shown once there is something to say or there are pages: the status line on the left, then
+/// `Split & export...` (html `#split`) and the `Create PDF` button (html `#go`) on the right.
+pub fn dock(ui: &mut egui::Ui, status: &Status, show: bool, can_export: bool) -> Dock {
     if !show {
-        return false;
+        return Dock::Nothing;
     }
-    let mut go = false;
+    let mut pressed = Dock::Nothing;
     let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 12));
     egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            go = look::flow(ui, Role::Primary, None, "Create PDF", "Save all pages as one PDF (Ctrl+S)", can_export);
+            if look::flow(ui, Role::Primary, None, "Create PDF", "Save all pages as one PDF (Ctrl+S)", can_export) {
+                pressed = Dock::Create;
+            }
+            if look::flow(ui, Role::Secondary, Some(glyph::Glyph::Cols), "Split & export\u{2026}", "Save several PDFs: a new one every N pages, one per source file, or one per page range", can_export) {
+                pressed = Dock::Split;
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let colour = if status.bad { theme::ERR } else { theme::MUTED };
                 ui.label(RichText::new(if status.text.is_empty() { " " } else { &status.text }).font(theme::regular(13.0)).color(colour));
             });
         });
     });
-    go
+    pressed
 }
 
 /// The drop row: a click picks files, a click on the link a folder. Html `#drop` in its slim form
