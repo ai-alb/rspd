@@ -261,7 +261,7 @@ fn ghost(ui: &egui::Ui, items: &[Item], d: &Drag, pointer: egui::Pos2, m: &Metri
     let Some(item) = items.get(d.from) else {
         return;
     };
-    let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("drag ghost"));
+    let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("drag ghost"));
     let mut painter = ui.ctx().layer_painter(layer);
     painter.multiply_opacity(0.88);
     let rect = Rect::from_min_size(pointer - d.grab, vec2(m.card_w, m.card_h));

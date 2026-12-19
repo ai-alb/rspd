@@ -39,7 +39,7 @@ pub fn show(ctx: &egui::Context) -> bool {
         .shadow(shadow);
     let tall = (ctx.content_rect().height() - 120.0).max(200.0);
     egui::Window::new("Help")
-        .id(egui::Id::new("help window"))
+        .id(egui::Id::unique("help window"))
         .title_bar(false)
         .resizable(false)
         .collapsible(false)

@@ -15,7 +15,7 @@ pub struct Busy<'a> {
 
 /// Draws the box over a layer that takes every click. True when Cancel (or Esc) was pressed.
 pub fn show(ctx: &egui::Context, busy: &Busy<'_>) -> bool {
-    egui::Area::new(egui::Id::new("busy block")).order(Order::Middle).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("busy block")).order(Order::Middle).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(ctx.content_rect().size(), Sense::click_and_drag());
         ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(110));
     });
@@ -28,7 +28,7 @@ pub fn show(ctx: &egui::Context, busy: &Busy<'_>) -> bool {
         .inner_margin(Margin::symmetric(22, 18))
         .shadow(shadow);
     egui::Window::new("Working")
-        .id(egui::Id::new("busy window"))
+        .id(egui::Id::unique("busy window"))
         .order(Order::Foreground)
         .title_bar(false)
         .resizable(false)
