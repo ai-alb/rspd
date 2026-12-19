@@ -87,6 +87,10 @@ pub const CANCELLED: &str = "Cancelled";
 
 /// `progress(done, total)` is called before each page; return false to stop.
 pub fn build(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<Vec<u8>, String> {
+    crate::guard::run(|| build_pdf(list, o, progress)).unwrap_or_else(|_| Err("A page could not be copied (internal error). Nothing was saved.".to_owned()))
+}
+
+fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<Vec<u8>, String> {
     let mut out = Out::new();
     let mut alloc = Alloc::new();
     let catalog = alloc.next();

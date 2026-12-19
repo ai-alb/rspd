@@ -61,6 +61,10 @@ pub fn ext_of(page: &Page, own: u16, format: Format) -> &'static str {
 
 /// The page as a file: the original when that is allowed, else rendered and encoded.
 pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
+    crate::guard::run(|| make_page(page, own, st)).unwrap_or_else(|_| Err("The page could not be made (internal error).".to_owned()))
+}
+
+fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
     let turned = own % 360 != 0;
     // a picture already in the wanted shape is saved as it is: no re-encoding, no size growth
     if let (PageSrc::Image { source }, false) = (&page.src, turned) {

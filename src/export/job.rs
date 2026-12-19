@@ -76,7 +76,7 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         let (done_w, cancel_w) = (done.clone(), cancel.clone());
         thread::spawn(move || {
-            let outcome = work(&done_w, &cancel_w, &*repaint);
+            let outcome = crate::guard::run(|| work(&done_w, &cancel_w, &*repaint)).unwrap_or_else(|_| Outcome::Failed("The export hit an internal error.".to_owned()));
             let _ = tx.send(outcome);
             repaint();
         });

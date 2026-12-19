@@ -170,6 +170,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Ink share of page `index` of a PDF source, `None` when it cannot be rendered.
 fn ink_of(source: &Source, index: usize) -> Option<f64> {
+    crate::guard::run(|| ink_page(source, index)).ok().flatten()
+}
+
+fn ink_page(source: &Source, index: usize) -> Option<f64> {
     let SourceKind::Pdf { pdf, .. } = &source.kind else { return None };
     let pages = pdf.pages();
     let page = pages.get(index)?;

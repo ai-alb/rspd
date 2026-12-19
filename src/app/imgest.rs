@@ -59,7 +59,7 @@ impl App {
         let (flag, again) = (stop.clone(), ctx.clone());
         thread::spawn(move || {
             let stopped = || flag.load(Ordering::Relaxed);
-            if let Some(facts) = imgfacts::all(&items, &stopped) {
+            if let Some(facts) = crate::guard::run(|| imgfacts::all(&items, &stopped)).ok().flatten() {
                 let _ = tx.send(facts);
                 again.request_repaint();
             }

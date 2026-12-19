@@ -215,6 +215,10 @@ fn worker(shared: &Shared, tx: &Sender<Done>, ctx: &egui::Context) {
 }
 
 fn make(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+    crate::guard::run(|| make_thumb(page, bucket)).ok().flatten()
+}
+
+fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     match &page.src {
         PageSrc::Pdf { source, index } => match &source.kind {
             SourceKind::Pdf { pdf, .. } => pdf_thumb(pdf, *index, bucket),

@@ -3,6 +3,7 @@
 mod app;
 mod blank;
 mod export;
+mod guard;
 mod io;
 mod keys;
 mod model;
@@ -14,8 +15,8 @@ use eframe::egui;
 
 const NAME: &str = "PDF Page Sorter";
 
-/// The release build aborts on a panic (Cargo.toml) and the window has no console: say what happened first and
-/// keep the text in `%APPDATA%\rspdf\crash.txt`.
+/// The window has no console. A panic a worker catches (`guard.rs`) is only kept in `%APPDATA%\rspdf\crash.txt`;
+/// any other panic says what happened first, keeps the text there too, and closes the app.
 fn crash_hook() {
     std::panic::set_hook(Box::new(|info| {
         let text = info.to_string();
@@ -26,11 +27,15 @@ fn crash_hook() {
                 note = format!("\n\nThe text is also in {}", file.display());
             }
         }
+        if crate::guard::guarded() {
+            return;
+        }
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title(NAME)
             .set_description(format!("{NAME} hit an error and has to close. Unsaved work is lost.\n\n{text}{note}"))
             .show();
+        std::process::exit(1);
     }));
 }
 

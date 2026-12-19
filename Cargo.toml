@@ -31,5 +31,5 @@ winresource = { version = "0.1", default-features = false } # icon in the exe, b
 lto = "fat"
 codegen-units = 1
 opt-level = 3
-panic = "abort"
+panic = "unwind" # workers catch a panic of a decoder (guard.rs, R12)
 strip = true

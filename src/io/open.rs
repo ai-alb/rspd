@@ -27,6 +27,10 @@ pub fn open(path: &Path, id: u64, ask: AskPassword) -> Result<Source, String> {
 
 /// A file that is already in memory (the file read above, or a picture pasted from the clipboard, which has no path).
 pub fn from_bytes(data: Vec<u8>, name: String, path: PathBuf, time: Option<SystemTime>, id: u64, ask: AskPassword) -> Result<Source, String> {
+    crate::guard::run(|| read_bytes(data, name, path, time, id, ask)).unwrap_or_else(|_| Err("the file could not be read (internal error).".to_owned()))
+}
+
+fn read_bytes(data: Vec<u8>, name: String, path: PathBuf, time: Option<SystemTime>, id: u64, ask: AskPassword) -> Result<Source, String> {
     if data.is_empty() {
         return Err("the file is empty.".into());
     }

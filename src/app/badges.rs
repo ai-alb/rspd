@@ -14,6 +14,10 @@ use crate::ui::grid::fmt_size;
 
 /// `JPEG \u{b7} 1.2 MB` for the biggest picture of the page, `None` for a page without pictures.
 fn badge_of(page: &Page) -> Option<String> {
+    crate::guard::run(|| badge_page(page)).ok().flatten()
+}
+
+fn badge_page(page: &Page) -> Option<String> {
     let PageSrc::Pdf { source, index } = &page.src else { return None };
     let SourceKind::Pdf { pdf, .. } = &source.kind else { return None };
     let pages = pdf.pages();
