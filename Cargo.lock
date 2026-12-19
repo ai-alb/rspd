@@ -1101,6 +1101,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libjpeg-turbo-rs"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88a85588171f164ac78f59a0c5edecdbdd7353c7ce5ddd6696d56d1fe83d905a"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2003,6 +2012,7 @@ dependencies = [
  "hayro",
  "hayro-syntax",
  "image",
+ "libjpeg-turbo-rs",
  "libwebp-sys",
  "miniz_oxide 0.9.1",
  "pdf-writer",

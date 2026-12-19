@@ -12,8 +12,10 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use hayro_syntax::Pdf;
+use image::{DynamicImage, RgbImage};
+use libjpeg_turbo_rs::{Decoder, PixelFormat, ScalingFactor};
 
-use crate::io::imghead::ImgInfo;
+use crate::io::imghead::{ImgInfo, ImgKind};
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -284,11 +286,44 @@ impl Drop for DecodeSlot {
     }
 }
 
+/// A JPEG decoded at 1/2, 1/4 or 1/8 size (R13), as wide as shown as `bucket` or wider; `None` = use the full decode
+/// (not a JPEG, no gain, or a JPEG this decoder does not take: CMYK, 12 bit, lossless, damaged).
+fn scaled_jpeg(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<DynamicImage> {
+    if info.kind != ImgKind::Jpeg || bucket == 0 {
+        return None;
+    }
+    // the first of 1/8, 2/8, 4/8 whose shown width stays at `bucket` or more
+    let n = [1_u32, 2, 4].into_iter().find(|n| u64::from(info.w) * u64::from(*n) >= u64::from(bucket) * 8)?;
+    let decoder = Decoder::new(data).ok()?;
+    let head = decoder.header();
+    if head.precision != 8 || head.is_lossless || !matches!(head.components.len(), 1 | 3) {
+        return None;
+    }
+    let (w, h) = (u64::from(head.width), u64::from(head.height));
+    // progressive files keep every coefficient: about 4 bytes a pixel of the full size, baseline only the small output
+    let bytes = if head.is_progressive { w * h * 4 } else { (w * h * 8) / 64 * u64::from(n * n) + (16 << 20) };
+    let _slot = DecodeSlot::take(bytes);
+    let image = decoder.with_scale(ScalingFactor::try_new(n, 8).ok()?).with_output_format(PixelFormat::Rgb).decode_image().ok()?;
+    let (sw, sh) = (u32::try_from(image.width).ok()?, u32::try_from(image.height).ok()?);
+    if image.pixel_format != PixelFormat::Rgb || sw == 0 || sh == 0 || image.data.len() != sw as usize * sh as usize * 3 {
+        return None;
+    }
+    RgbImage::from_raw(sw, sh, image.data).map(DynamicImage::ImageRgb8)
+}
+
 /// The picture shrunk to `bucket` pixels wide as shown (never enlarged), EXIF turn applied.
 fn image_thumb(data: &[u8], info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if let Some(img) = scaled_jpeg(data, info, bucket) {
+        return finish_thumb(img, info, bucket);
+    }
     // full decode + shrink copy: about 5 bytes a pixel
     let _slot = DecodeSlot::take(u64::from(info.w) * u64::from(info.h) * 5);
-    let mut img = crate::io::decode::load(data).ok()?;
+    let img = crate::io::decode::load(data).ok()?;
+    finish_thumb(img, info, bucket)
+}
+
+/// `img` (full size or already scaled) shrunk to `bucket` pixels wide as shown, EXIF turn applied, as RGBA.
+fn finish_thumb(mut img: DynamicImage, info: &ImgInfo, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return None;
