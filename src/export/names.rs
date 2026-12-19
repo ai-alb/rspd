@@ -24,7 +24,9 @@ pub fn file_name(input: &str) -> String {
 }
 
 pub(super) fn is_reserved(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
+    // Windows reserves the device name with any extension too (`nul.txt`): test the part before the first dot
+    let stem = name.split('.').next().unwrap_or("").trim_end();
+    let n = stem.to_ascii_lowercase();
     if matches!(n.as_str(), "con" | "prn" | "aux" | "nul") {
         return true;
     }
@@ -46,5 +48,8 @@ mod tests {
         assert_eq!(file_name("com10"), "com10");
         assert_eq!(file_name("name. . "), "name");
         assert_eq!(file_name("x.pdf.pdf"), "x.pdf");
+        assert_eq!(file_name("con.report"), "_con.report");
+        assert_eq!(file_name("com1.a.b"), "_com1.a.b");
+        assert_eq!(file_name("console.x"), "console.x");
     }
 }
