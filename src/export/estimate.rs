@@ -5,7 +5,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::pdf::{self, Options};
+use super::imgest::jpg_bpp;
+use super::pdf::{self, Mode, Options};
 use crate::io::imghead::ImgKind;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -13,8 +14,9 @@ use crate::model::source::SourceKind;
 /// Bytes per pixel of a typical photo as JPEG at quality 0.92 (html `jpgBpp(.92)`, table value 0.4).
 const PHOTO_BPP: f64 = 0.4;
 
-/// The estimated size, `None` when stopped (`stop` returned true) or a page could not be copied.
-pub fn pdf_bytes(list: &[(Arc<Page>, u16)], stop: &dyn Fn() -> bool) -> Option<u64> {
+/// The estimated size, `None` when stopped (`stop` returned true) or a page could not be copied. `jpeg` = the PDF option
+/// `Compressed JPEG` with `quality` 50 to 100: every picture counts by pixels x bytes per pixel (html `O.mode === 'jpeg'`).
+pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn Fn() -> bool) -> Option<u64> {
     let copied: Vec<(Arc<Page>, u16)> = list.iter().filter(|(page, _)| !matches!(page.src, PageSrc::Image { .. })).cloned().collect();
     let mut total = 0.0_f64;
     if !copied.is_empty() {
@@ -34,11 +36,15 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], stop: &dyn Fn() -> bool) -> Option<u
         let SourceKind::Image { data, info } = &source.kind else { continue };
         let bytes = data.len() as f64;
         let pixels = f64::from(info.w) * f64::from(info.h);
-        total += match info.kind {
-            ImgKind::Png | ImgKind::Jpeg => bytes,
-            ImgKind::Gif => bytes * 1.5,
-            ImgKind::Bmp => bytes * 0.4,
-            ImgKind::Webp => pixels * PHOTO_BPP,
+        total += if jpeg {
+            pixels * jpg_bpp(f64::from(quality) / 100.0)
+        } else {
+            match info.kind {
+                ImgKind::Png | ImgKind::Jpeg => bytes,
+                ImgKind::Gif => bytes * 1.5,
+                ImgKind::Bmp => bytes * 0.4,
+                ImgKind::Webp => pixels * PHOTO_BPP,
+            }
         };
         // one page dictionary and content stream per picture page
         total += 700.0;

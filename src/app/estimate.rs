@@ -12,6 +12,7 @@ use eframe::egui;
 
 use super::App;
 use crate::export::estimate;
+use crate::export::pdf::Mode;
 use crate::model::edit;
 use crate::model::page::{Item, Page};
 use crate::ui::grid::fmt_size;
@@ -39,9 +40,13 @@ impl Default for Estimate {
     }
 }
 
-/// Page order and selection decide the size; the turn does not.
-fn signature(items: &[Item]) -> u64 {
+/// Page order, selection and the picture mode of the PDF options decide the size; the turn does not.
+fn signature(items: &[Item], jpeg: bool, quality: u8) -> u64 {
     let mut h = DefaultHasher::new();
+    jpeg.hash(&mut h);
+    if jpeg {
+        quality.hash(&mut h);
+    }
     items.len().hash(&mut h);
     for item in items {
         item.page.id.hash(&mut h);
@@ -53,7 +58,9 @@ fn signature(items: &[Item]) -> u64 {
 impl App {
     /// Once a frame: takes a finished run, notices a change, starts a run when the list has been still for 0.3 s.
     pub(super) fn update_estimate(&mut self, ctx: &egui::Context) {
-        let sig = signature(&self.items);
+        let o = self.pdf_options();
+        let (jpeg, quality) = (o.mode == Mode::Jpeg, o.quality);
+        let sig = signature(&self.items, jpeg, quality);
         let e = &mut self.est;
         if let Some(rx) = &e.rx {
             while let Ok((key, all, sel)) = rx.try_recv() {
@@ -95,8 +102,8 @@ impl App {
         e.rx = Some(rx);
         std::thread::spawn(move || {
             let stopped = || stop.load(Ordering::Relaxed);
-            let a = estimate::pdf_bytes(&all, &stopped);
-            let s = if sel.is_empty() || stopped() { None } else { estimate::pdf_bytes(&sel, &stopped) };
+            let a = estimate::pdf_bytes(&all, jpeg, quality, &stopped);
+            let s = if sel.is_empty() || stopped() { None } else { estimate::pdf_bytes(&sel, jpeg, quality, &stopped) };
             if !stopped() {
                 let _ = tx.send((key, a, s));
                 again.request_repaint();
