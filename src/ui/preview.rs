@@ -240,7 +240,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
             ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
             ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
-            ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", is_picture && !saving, Act::Straighten),
+            ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();

@@ -88,7 +88,7 @@ impl App {
     /// (0 = not turned). One undo step.
     fn apply_straighten(&mut self, i: usize, skew: i16) {
         let Some(item) = self.items.get(i) else { return };
-        if item.page.skew == skew || item.page.full_size().is_none() {
+        if item.page.skew == skew || !item.page.can_straighten() {
             return;
         }
         self.history.record(&self.items);

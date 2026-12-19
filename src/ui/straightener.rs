@@ -10,7 +10,7 @@ use super::look::Role;
 use super::stage::{self, Btn};
 use super::theme;
 use crate::io::skew::{self, Skew};
-use crate::model::page::{Item, Page};
+use crate::model::page::{Item, Page, PageSrc};
 use crate::thumbs::{Thumb, Thumbs};
 
 /// The automatic finder on its own thread: nothing, running, or its answer waiting to be taken.
@@ -37,7 +37,7 @@ fn lock(m: &Mutex<Auto>) -> MutexGuard<'_, Auto> {
 }
 
 impl StraightenEdit {
-    /// Starts at the angle the page has now. `None` for a page that is not a picture.
+    /// Starts at the angle the page has now. `None` for a blank page.
     pub fn start(page: &Page) -> Option<Self> {
         Some(Self { plain: Some(stage::plain_page(page)?), angle: page.skew_deg(), auto: Arc::new(Mutex::new(Auto::Idle)), note: None })
     }
@@ -86,11 +86,13 @@ fn draw_grid(painter: &egui::Painter, fit: Rect) {
 /// Draws the tool over the whole window for `item` (a picture page) and handles it.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut StraightenEdit) -> Outcome {
     let page = &item.page;
-    let (Some((fw, fh)), Some(plain)) = (page.full_size(), edit.plain.clone()) else {
+    // a picture: its pixels; a PDF page: its size in points
+    let size = page.full_size().map(|(w, h)| (w as f32, h as f32)).or_else(|| matches!(page.src, PageSrc::Pdf { .. }).then_some((page.w, page.h)));
+    let (Some((fw, fh)), Some(plain)) = (size, edit.plain.clone()) else {
         return Outcome::Cancel;
     };
     let screen = ctx.content_rect();
-    let (fit, cap_y) = stage::layout(ctx, fw as f32, fh as f32);
+    let (fit, cap_y) = stage::layout(ctx, fw, fh);
     let (thumb, failed) = stage::want_full(ctx, thumbs, &plain, fit);
 
     // the answer of the automatic finder, once
@@ -136,7 +138,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
         let row = [
             Btn { label: if running { "Finding\u{2026}" } else { "Auto" }, icon: None, tip: "Find the tilt of the lines of text and set the angle (up to 5 degrees)", role: Role::Secondary, enabled: !running },
             Btn { label: "Reset", icon: None, tip: "Angle 0: the picture is not turned", role: Role::Secondary, enabled: edit.angle != 0.0 },
-            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Turn the picture by this angle (Enter). It is resampled once when you export.", role: Role::Primary, enabled: true },
+            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Turn the page by this angle (Enter). A picture is resampled once when you export.", role: Role::Primary, enabled: true },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the straighten tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         // one row lower than the caption: the slider sits between

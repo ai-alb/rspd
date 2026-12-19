@@ -26,10 +26,17 @@ pub fn full_page(page: &Page) -> Option<Arc<Page>> {
     page.cropped(page.key ^ FULL_KEY, None).map(Arc::new)
 }
 
-/// As `full_page`, but without the straightening angle the page has: the picture as stored.
+/// As `full_page`, but without the straightening angle the page has: the picture as stored, or the PDF page as it is.
 pub fn plain_page(page: &Page) -> Option<Arc<Page>> {
-    let mut plain = page.cropped(page.key ^ FULL_KEY ^ PLAIN_KEY, None)?;
-    plain.skew = 0;
+    let id = page.key ^ FULL_KEY ^ PLAIN_KEY;
+    let plain = match page.cropped(id, None) {
+        Some(mut plain) => {
+            plain.skew = 0;
+            plain
+        }
+        // a PDF page: same page, no angle
+        None => page.straightened(id, 0)?,
+    };
     Some(Arc::new(plain))
 }
 
