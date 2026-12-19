@@ -100,7 +100,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, info: 
     let left = at.left().min(screen.right() - width - 12.0).max(12.0);
     let room = (at.top() - 8.0 - 130.0).max(160.0);
     let mut out = Out { close: false, measure: false };
-    let shown = egui::Area::new(egui::Id::new("export settings popover"))
+    let shown = egui::Area::new(egui::Id::unique("export settings popover"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(pos2(left, at.top() - 8.0))
