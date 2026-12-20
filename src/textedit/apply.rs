@@ -33,6 +33,40 @@ pub fn inv(m: &Mat) -> Option<Mat> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEdits {
     pub boxes: Vec<BoxEdit>,
+    /// New text boxes (E5): drawn on the page, nothing of the page's own text is touched.
+    pub added: Vec<NewBox>,
+}
+
+/// A text box the person added to the page (E5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewBox {
+    pub text: String,
+    /// Top left of the box in device space (points from the top left of the page as turned).
+    pub at: (f64, f64),
+    pub size: f64,
+    /// Width in points: the text wraps there.
+    pub width: f64,
+    pub align: Align,
+    /// `None` = black.
+    pub rgb: Option<[u8; 3]>,
+    pub bold: bool,
+    pub italic: bool,
+    pub family: u8,
+}
+
+/// The job of an added box. `init` = the page's initial transform (from the finder).
+pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
+    let init_inv = inv(init).ok_or("The page has no usable size.")?;
+    Ok(Job {
+        text: n.text.clone(),
+        size: n.size,
+        colour: n.rgb.map(rg).unwrap_or_default(),
+        m: init_inv,
+        at: n.at,
+        width: n.width,
+        align: n.align,
+        style: n.family.min(5) * 4 + u8::from(n.bold) + 2 * u8::from(n.italic),
+    })
 }
 
 /// What was done to one text box.
@@ -239,5 +273,15 @@ mod tests {
         assert_eq!(apply(page, &[frame], &INIT, &[e.clone()]).unwrap().jobs[0].style, 1);
         e.italic = true;
         assert_eq!(apply(page, &[frame], &INIT, &[e]).unwrap().jobs[0].style, 3);
+    }
+
+    #[test]
+    fn added_box_job() {
+        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4 };
+        let j = new_job(&n, &INIT).unwrap();
+        assert_eq!(j.style, 17);
+        assert_eq!(j.colour, b"1 0 0 rg\n");
+        assert_eq!(j.at, (10.0, 20.0));
+        assert_eq!(new_job(&NewBox { rgb: None, ..n }, &INIT).unwrap().colour, Vec::<u8>::new());
     }
 }

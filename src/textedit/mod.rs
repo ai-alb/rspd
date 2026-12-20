@@ -15,7 +15,7 @@ mod walk;
 mod typeset;
 mod xform;
 
-pub use apply::{BoxEdit, Mat, TextEdits};
+pub use apply::{BoxEdit, Mat, NewBox, TextEdits};
 pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use typeset::Align;
 pub use find::{find, Found};
@@ -34,6 +34,12 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     let found = find(page).ok_or("The page has no usable size.")?;
     let content = page.page_stream().ok_or("The page has no content.")?;
     let mut done = apply::apply(content, &found.frames, &found.init, &edits.boxes)?;
+    for n in &edits.added {
+        if n.text.trim().is_empty() || !n.size.is_finite() || n.size <= 0.0 {
+            continue;
+        }
+        done.jobs.push(apply::new_job(n, &found.init)?);
+    }
     if done.jobs.is_empty() {
         return Ok(Edited { content: done.content, fonts: Vec::new() });
     }
