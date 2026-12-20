@@ -5,7 +5,7 @@
 
 use super::apply::Redact;
 use super::redtext;
-use super::walk::{ShowOp, Walk};
+use super::walk::{Show, ShowOp, Walk};
 
 /// One glyph as the page draws it.
 #[derive(Clone, Debug)]
@@ -35,21 +35,11 @@ fn hits(g: &GlyphInfo, rects: &[Redact]) -> bool {
     rects.iter().any(|r| x0 < r.at.0 + r.w && x1 > r.at.0 && g.rect[1] < r.at.1 + r.h && g.rect[3] > r.at.1)
 }
 
-/// `d` with the glyphs under `rects` removed. `calls` = per visible glyph run of the page, in drawing order, as the
-/// finder saw them; `truncated` = the finder stopped early.
-pub fn remove_text(d: &[u8], w: &Walk, calls: &[CallGlyphs], truncated: bool, rects: &[Redact]) -> Result<Vec<u8>, String> {
-    if rects.is_empty() {
-        return Ok(d.to_vec());
-    }
-    if truncated {
-        return Err("This page has more text than the program reads, so the text under a black box cannot be removed.".to_owned());
-    }
-    let total: usize = w.shows.iter().map(|s| s.runs).sum();
-    if total != calls.len() {
-        return Err("The text operators of this page do not match the text the program sees (text in a form, or a missing font), so the text under a black box cannot be removed.".to_owned());
-    }
-    let (mut out, mut at, mut call) = (Vec::with_capacity(d.len()), 0usize, 0usize);
-    for s in &w.shows {
+/// The cuts of one list of show operators: (start, end, new operator bytes) per operator with a glyph under a box.
+/// `calls` = per glyph run the finder saw for this list, in drawing order.
+fn cuts(d: &[u8], shows: &[Show], calls: &[CallGlyphs], rects: &[Redact]) -> Result<Vec<(usize, usize, Vec<u8>)>, String> {
+    let (mut list, mut call) = (Vec::new(), 0usize);
+    for s in shows {
         let first = call;
         call += s.runs;
         let Some(cg) = calls.get(first).filter(|_| s.runs > 0) else { continue };
@@ -81,11 +71,39 @@ pub fn remove_text(d: &[u8], w: &Walk, calls: &[CallGlyphs], truncated: bool, re
                 }
             });
         }
-        let array = redtext::cut(&pieces, code_len, &gone, &adv).ok_or("The text under a black box could not be cut.")?;
-        out.extend_from_slice(d.get(at..s.start).ok_or("Operator out of range.")?);
-        out.extend_from_slice(&array);
-        out.extend_from_slice(b" TJ");
-        at = s.end;
+        let mut array = redtext::cut(&pieces, code_len, &gone, &adv).ok_or("The text under a black box could not be cut.")?;
+        array.extend_from_slice(b" TJ");
+        list.push((s.start, s.end, array));
+    }
+    Ok(list)
+}
+
+/// `d` with the glyphs under `rects` removed, visible text and hidden text (a scan's text layer, R5a). `calls` = per
+/// visible glyph run of the page, `hidden` = per invisible glyph run, both in drawing order, as the finder saw them;
+/// `truncated` = the finder stopped early.
+pub fn remove_text(d: &[u8], w: &Walk, calls: &[CallGlyphs], hidden: &[CallGlyphs], truncated: bool, rects: &[Redact]) -> Result<Vec<u8>, String> {
+    if rects.is_empty() {
+        return Ok(d.to_vec());
+    }
+    if truncated {
+        return Err("This page has more text than the program reads, so the text under a black box cannot be removed.".to_owned());
+    }
+    let total: usize = w.shows.iter().map(|s| s.runs).sum();
+    if total != calls.len() {
+        return Err("The text operators of this page do not match the text the program sees (text in a form, or a missing font), so the text under a black box cannot be removed.".to_owned());
+    }
+    let hidden_total: usize = w.hidden.iter().map(|s| s.runs).sum();
+    if hidden_total != hidden.len() {
+        return Err("The hidden text of this page (a scan's text layer) does not match the text operators the program reads (text in a form, or a missing font), so the hidden text under a black box cannot be removed.".to_owned());
+    }
+    let mut list = cuts(d, &w.shows, calls, rects)?;
+    list.extend(cuts(d, &w.hidden, hidden, rects)?);
+    list.sort_by_key(|c| c.0);
+    let (mut out, mut at) = (Vec::with_capacity(d.len()), 0usize);
+    for (start, end, bytes) in list {
+        out.extend_from_slice(d.get(at..start).ok_or("Operator out of range.")?);
+        out.extend_from_slice(&bytes);
+        at = end;
     }
     out.extend_from_slice(d.get(at..).ok_or("Operator out of range.")?);
     Ok(out)
@@ -136,14 +154,14 @@ mod tests {
     #[test]
     fn middle_glyphs_cut() {
         let w = walk::walk(PAGE);
-        let out = remove_text(PAGE, &w, &[run(500.0)], false, &[red(112.0, 16.0)]).unwrap();
+        let out = remove_text(PAGE, &w, &[run(500.0)], &[], false, &[red(112.0, 16.0)]).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [<61> -1600 <64>] TJ ET\n");
     }
 
     #[test]
     fn nothing_under_box_keeps_bytes() {
         let w = walk::walk(PAGE);
-        let out = remove_text(PAGE, &w, &[run(500.0)], false, &[red(300.0, 20.0)]).unwrap();
+        let out = remove_text(PAGE, &w, &[run(500.0)], &[], false, &[red(300.0, 20.0)]).unwrap();
         assert_eq!(out, PAGE);
     }
 
@@ -151,7 +169,7 @@ mod tests {
     fn last_glyph_uses_font_advance_and_spacing() {
         let src: &[u8] = b"BT /F1 10 Tf 2 Tc 100 700 Td (abcd) Tj ET";
         let w = walk::walk(src);
-        let out = remove_text(src, &w, &[run(500.0)], false, &[red(131.0, 20.0)]).unwrap();
+        let out = remove_text(src, &w, &[run(500.0)], &[], false, &[red(131.0, 20.0)]).unwrap();
         // 500 + 2 / 10 x 1000 = 700
         assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 10 Tf 2 Tc 100 700 Td [<616263> -700] TJ ET");
     }
@@ -160,16 +178,16 @@ mod tests {
     fn refusals() {
         let w = walk::walk(PAGE);
         let r = [red(108.0, 24.0)];
-        assert!(remove_text(PAGE, &w, &[run(500.0)], true, &r).is_err());
-        assert!(remove_text(PAGE, &w, &[], false, &r).is_err());
+        assert!(remove_text(PAGE, &w, &[run(500.0)], &[], true, &r).is_err());
+        assert!(remove_text(PAGE, &w, &[], &[], false, &r).is_err());
         let mut locked = run(500.0);
         locked.lock = Some("Type 3 font");
-        assert!(remove_text(PAGE, &w, &[locked], false, &r).unwrap_err().contains("Type 3"));
+        assert!(remove_text(PAGE, &w, &[locked], &[], false, &r).unwrap_err().contains("Type 3"));
         let mut few = run(500.0);
         few.glyphs.pop();
-        assert!(remove_text(PAGE, &w, &[few], false, &r).is_err());
+        assert!(remove_text(PAGE, &w, &[few], &[], false, &r).is_err());
         let q: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) ' ET";
-        assert!(remove_text(q, &walk::walk(q), &[run(500.0)], false, &r).is_err());
+        assert!(remove_text(q, &walk::walk(q), &[run(500.0)], &[], false, &r).is_err());
     }
 
     #[test]
@@ -197,7 +215,31 @@ mod tests {
             g.rect[1] += 20.0;
             g.rect[3] += 20.0;
         }
-        let out = remove_text(src, &w, &[run(500.0), second], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 20.0 }]).unwrap();
+        let out = remove_text(src, &w, &[run(500.0), second], &[], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 20.0 }]).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [-800 <626364>] TJ 0 -20 Td (efgh) Tj ET");
+    }
+
+    #[test]
+    fn hidden_text_is_cut_like_visible_text() {
+        let src: &[u8] = b"BT /F1 12 Tf 100 700 Td 3 Tr (abcd) Tj ET\n";
+        let w = walk::walk(src);
+        assert_eq!((w.shows.len(), w.hidden.len()), (0, 1));
+        let out = remove_text(src, &w, &[], &[run(500.0)], false, &[red(112.0, 16.0)]).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td 3 Tr [<61> -1600 <64>] TJ ET\n");
+        // a hidden run the finder did not see: refused, never left in
+        assert!(remove_text(src, &w, &[], &[], false, &[red(112.0, 16.0)]).unwrap_err().contains("hidden text"));
+    }
+
+    #[test]
+    fn visible_and_hidden_cut_in_one_pass() {
+        let src: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) Tj 0 -20 Td 3 Tr (efgh) Tj ET";
+        let w = walk::walk(src);
+        let mut second = run(500.0);
+        for g in &mut second.glyphs {
+            g.rect[1] += 20.0;
+            g.rect[3] += 20.0;
+        }
+        let out = remove_text(src, &w, &[run(500.0)], &[second], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 50.0 }]).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [-800 <626364>] TJ 0 -20 Td 3 Tr [-800 <666768>] TJ ET");
     }
 }

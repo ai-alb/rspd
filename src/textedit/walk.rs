@@ -41,6 +41,8 @@ pub struct Show {
 /// What the walk found.
 pub struct Walk {
     pub shows: Vec<Show>,
+    /// Invisible text (`Tr` 3 and 7, an OCR layer), one run each: only the cut under a black box reads these (R5a).
+    pub hidden: Vec<Show>,
     /// The page calls `Do`: a form may hold text the walk does not see.
     pub has_do: bool,
 }
@@ -67,7 +69,7 @@ fn num(i: &Inst, k: usize) -> Option<f64> {
 pub fn walk(d: &[u8]) -> Walk {
     let mut gs = Gs { font: None, size: 1.0, tc: 0.0, tw: 0.0, tr: 0, cs: None, val: None };
     let mut stack: Vec<Gs> = Vec::new();
-    let (mut shows, mut has_do) = (Vec::new(), false);
+    let (mut shows, mut hidden, mut has_do) = (Vec::new(), Vec::new(), false);
     for i in lex::parse(d) {
         let span = (i.start, i.end);
         let mut show: Option<(ShowOp, usize)> = None;
@@ -117,12 +119,13 @@ pub fn walk(d: &[u8]) -> Walk {
             Some(Arg::Array { strings, .. }) => *strings > 0,
             _ => false,
         };
-        // invisible (3) and clip only (7) text reaches the interpreter's device as hidden: not a run
-        if !holds_glyphs || gs.tr == 3 || gs.tr == 7 {
+        if !holds_glyphs {
             continue;
         }
         let Some(&text) = i.spans.get(k) else { continue };
-        shows.push(Show {
+        // invisible (3) and clip only (7) text reaches the interpreter's device as hidden: not a run of `shows`
+        let hid = gs.tr == 3 || gs.tr == 7;
+        let entry = Show {
             op,
             start: i.start,
             end: i.end,
@@ -135,9 +138,14 @@ pub fn walk(d: &[u8]) -> Walk {
             cs: gs.cs,
             val: gs.val,
             runs: if gs.tr == 2 || gs.tr == 6 { 2 } else { 1 },
-        });
+        };
+        if hid {
+            hidden.push(entry);
+        } else {
+            shows.push(entry);
+        }
     }
-    Walk { shows, has_do }
+    Walk { shows, hidden, has_do }
 }
 
 /// A copy of text to draw at the end of the page: the operator `show` of the walk, with the matrix that puts it where

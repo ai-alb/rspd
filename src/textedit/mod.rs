@@ -77,21 +77,27 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let stream = page.page_stream().ok_or("The page has no content.")?;
     let stream: &[u8] = &stream;
     let w = walk::walk(stream);
-    let out = redapply::remove_text(stream, &w, &found.calls, found.truncated, rects)?;
+    let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
     let mut out = redart::cut(&out, &found.init, rects)?;
     out.push(b'\n');
     out.extend_from_slice(&black_boxes(rects, &found.init)?);
-    Ok((out, found.calls))
+    // the proof reads the visible runs, then the invisible ones (`glyphs` gives the same order)
+    let mut before = found.calls;
+    before.extend(found.hidden_calls);
+    Ok((out, before))
 }
 
-/// The glyphs `page` draws, in drawing order. `Err` when the page has more text than is read.
+/// The glyphs `page` draws: the visible runs in drawing order, then the invisible ones (a scan's text layer, R5a).
+/// `Err` when the page has more text than is read.
 pub fn glyphs(page: &hayro_syntax::page::Page<'_>) -> Result<Vec<CallGlyphs>, String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     if found.truncated {
         return Err("This page has more text than the program reads.".to_owned());
     }
-    Ok(found.calls)
+    let mut all = found.calls;
+    all.extend(found.hidden_calls);
+    Ok(all)
 }
 
 /// The black boxes as content, drawn last so they lie over the page and over new text (R1). A box with a bad size is an

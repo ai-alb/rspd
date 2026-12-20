@@ -36,6 +36,8 @@ pub struct Found {
     pub frames: Vec<[f64; 6]>,
     /// Per visible glyph run, same order as `frames`: the glyphs with their boxes and advances (redaction R2b).
     pub calls: Vec<CallGlyphs>,
+    /// Per invisible glyph run (an OCR layer), drawing order: the glyphs, for the cut under a black box (R5a).
+    pub hidden_calls: Vec<CallGlyphs>,
     /// The page's initial transform (user space to device), for the matrices of moved copies.
     pub init: [f64; 6],
 }
@@ -44,6 +46,7 @@ struct Collect {
     runs: Vec<Run>,
     frames: Vec<[f64; 6]>,
     calls: Vec<CallGlyphs>,
+    hidden_calls: Vec<CallGlyphs>,
     glyphs: usize,
     hidden: usize,
     truncated: bool,
@@ -69,18 +72,24 @@ impl<'a> Device<'a> for Collect {
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
-        if matches!(mode, DrawMode::Invisible) {
+        let hidden = matches!(mode, DrawMode::Invisible);
+        if hidden {
             self.hidden += 1;
-            return;
         }
         // the number of this call among the visible ones (the walk in `walk.rs` counts the same way) and the frame of
         // its first glyph: text space with the font size taken out, to device space (glyph transform = text to user
         // space, `props.transform` = user to device, hayro-interpret 0.10.0 `interpret/text.rs`, `context.rs`)
         let call = self.frames.len();
-        let frame = run.glyphs().first().map_or([0.0; 6], |g| (props.transform * g.transform() * Affine::scale(EM)).as_coeffs());
-        self.frames.push(frame);
+        if !hidden {
+            let frame = run.glyphs().first().map_or([0.0; 6], |g| (props.transform * g.transform() * Affine::scale(EM)).as_coeffs());
+            self.frames.push(frame);
+        }
         if self.glyphs >= MAX_GLYPHS || self.runs.len() >= MAX_RUNS {
-            self.calls.push(CallGlyphs::default());
+            if hidden {
+                self.hidden_calls.push(CallGlyphs::default());
+            } else {
+                self.calls.push(CallGlyphs::default());
+            }
             self.truncated = true;
             return;
         }
@@ -140,6 +149,11 @@ impl<'a> Device<'a> for Collect {
                 y1 = y1.max(p.y);
             }
         }
+        if hidden {
+            // R5a: an invisible run is not a text box; its glyphs only matter for the cut
+            self.hidden_calls.push(CallGlyphs { glyphs: infos, lock });
+            return;
+        }
         self.calls.push(CallGlyphs { glyphs: infos, lock });
         if x0 > x1 || y0 > y1 || !size.is_finite() || size <= 0.0 || text.trim().is_empty() {
             return;
@@ -166,7 +180,7 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
     }
     let cache = InterpreterCache::new();
     let mut ctx = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), &cache, page.xref(), InterpreterSettings::default());
-    let mut dev = Collect { runs: Vec::new(), frames: Vec::new(), calls: Vec::new(), glyphs: 0, hidden: 0, truncated: false };
+    let mut dev = Collect { runs: Vec::new(), frames: Vec::new(), calls: Vec::new(), hidden_calls: Vec::new(), glyphs: 0, hidden: 0, truncated: false };
     interpret_page(page, &mut ctx, &mut dev);
     // fractions of the page, so the box does not depend on the size it is shown at
     let (fw, fh) = (w, h);
@@ -176,5 +190,5 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
         .map(|r| Run { x0: r.x0 / fw, x1: r.x1 / fw, y0: r.y0 / fh, y1: r.y1 / fh, size: r.size / fh, ..r })
         .collect();
     let boxes = group::boxes(group::lines(runs));
-    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, init: page.initial_transform(true).to_kurbo().as_coeffs() })
+    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, hidden_calls: dev.hidden_calls, init: page.initial_transform(true).to_kurbo().as_coeffs() })
 }
