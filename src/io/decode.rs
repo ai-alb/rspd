@@ -31,7 +31,7 @@ pub fn load(data: &[u8]) -> ImageResult<DynamicImage> {
 
 /// An 8 bit grey or colour JPEG, full size, as RGB. `None` = use the `image` crate: not a JPEG, CMYK / YCCK, 12 bit,
 /// lossless, damaged, or too big for the limit above (that decoder gives the error text).
-fn turbo(data: &[u8]) -> Option<DynamicImage> {
+pub(crate) fn turbo(data: &[u8]) -> Option<DynamicImage> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return None;
     }

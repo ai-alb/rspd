@@ -31,7 +31,7 @@ pub struct Img {
 
 pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8) -> Result<Img, String> {
     if mode == Mode::Jpeg {
-        return recompressed(out, alloc, data, quality);
+        return recompressed(out, alloc, data, info, quality);
     }
     match info.kind {
         ImgKind::Jpeg => {
@@ -86,19 +86,25 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
     }
     // a JPEG that cannot go in as it is (mirrored EXIF turn, 12 or 16 bit): a JPEG again, not a huge Flate picture (R5, html does the same)
     if info.kind == ImgKind::Jpeg {
-        return recompressed(out, alloc, data, quality);
+        return recompressed(out, alloc, data, info, quality);
     }
-    decoded(out, alloc, data)
+    decoded(out, alloc, data, info)
 }
 
 /// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
 /// encode as an RGB JPEG of `quality`.
-fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], quality: u8) -> Result<Img, String> {
-    store_jpeg(out, alloc, upright(data)?, quality)
+fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, quality: u8) -> Result<Img, String> {
+    store_jpeg(out, alloc, upright(data, info)?, quality)
 }
 
-/// The picture decoded and turned upright (its EXIF orientation applied).
-fn upright(data: &[u8]) -> Result<DynamicImage, String> {
+/// The picture decoded and turned upright (its EXIF orientation applied). A JPEG goes through libjpeg-turbo with the
+/// turn of `info`; one it does not take goes through the `image` decoder, which reads the turn itself.
+fn upright(data: &[u8], info: &ImgInfo) -> Result<DynamicImage, String> {
+    if info.kind == ImgKind::Jpeg {
+        if let Some(img) = crate::io::decode::turbo(data) {
+            return Ok(crate::io::orient::apply(img, info.orient));
+        }
+    }
     // AVIF: own decoder, its `irot` / `imir` turn is applied inside
     if crate::io::avif::sniff(data) {
         return crate::io::avif::decode(data);
@@ -116,7 +122,7 @@ fn upright(data: &[u8]) -> Result<DynamicImage, String> {
 /// lossless. The pixels outside the crop are not in the file.
 #[allow(clippy::too_many_arguments)]
 pub fn embed_shown(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, skew: f32, crop: Option<Crop>, mode: Mode, quality: u8) -> Result<Img, String> {
-    let img = crate::io::orient::shown(upright(data)?, 1, skew, crop);
+    let img = crate::io::orient::shown(upright(data, info)?, 1, skew, crop);
     if mode == Mode::Jpeg || info.kind == ImgKind::Jpeg {
         store_jpeg(out, alloc, img, quality)
     } else {
@@ -186,8 +192,8 @@ fn flate(d: &[u8]) -> Vec<u8> {
 }
 
 /// Decode, turn upright, store lossless.
-fn decoded(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8]) -> Result<Img, String> {
-    store_decoded(out, alloc, upright(data)?)
+fn decoded(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo) -> Result<Img, String> {
+    store_decoded(out, alloc, upright(data, info)?)
 }
 
 /// `img` (already upright) stored lossless; an alpha channel becomes a soft mask.
