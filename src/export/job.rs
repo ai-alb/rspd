@@ -58,6 +58,8 @@ pub struct Job {
     pub title: &'static str,
     /// Steps counted for each page in `done` / `total` (2 when the text of the pages is read first).
     pub per_page: usize,
+    /// Pages in hide mode (a crop of a PDF page that only hides the rest): what they hide is still in the saved file.
+    pub hidden: usize,
 }
 
 impl Job {
@@ -66,6 +68,7 @@ impl Job {
         let pages: usize = parts.iter().map(|p| p.list.len()).sum();
         let files = parts.len();
         let per_page = if options.ocr.is_some() { 2 } else { 1 };
+        let hidden = parts.iter().flat_map(|p| p.list.iter()).filter(|(page, _)| page.keep.is_some_and(|k| !k.remove)).count();
         let title = match (files > 1, per_page) {
             (false, 1) => "Creating PDF",
             (true, 1) => "Creating PDFs",
@@ -74,6 +77,7 @@ impl Job {
         };
         let mut job = Job::spawn(pages * per_page, title, repaint, move |done, cancel, repaint| run(&parts, &target, &options, done, cancel, repaint));
         job.per_page = per_page;
+        job.hidden = hidden;
         job
     }
 
@@ -91,7 +95,7 @@ impl Job {
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total, title, per_page: 1 }
+        Job { rx, done, cancel, total, title, per_page: 1, hidden: 0 }
     }
 
     /// Pages finished so far.
