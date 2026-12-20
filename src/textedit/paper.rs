@@ -81,9 +81,9 @@ impl Paper {
     }
 }
 
-/// The mean colour of the paper (for the live view of the tool).
+/// The mean colour of the paper (tests).
+#[cfg(test)]
 impl Paper {
-    #[allow(dead_code)] // the tool's live fill, E6c-3
     pub fn mean(&self) -> [u8; 3] {
         self.at((self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2)
     }

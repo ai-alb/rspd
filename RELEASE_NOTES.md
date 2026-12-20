@@ -1,2 +1,2 @@
-# v9.14
-- Edit text on scans, groundwork: the export can replace the old picture of a scanned line with the paper round it, a smooth fill that follows the shading of the scan, before the new words are drawn. The tool does not offer it yet.
+# v9.15
+- Edit text on scans: double click a line found by Read text, and the old picture of that line is now replaced by the paper round it (a smooth fill that follows the shading of the scan) when you apply, instead of a flat patch over it. The new toggle Erase old picture in the words bar is on by default; turn it off to keep the old picture under a flat cover. Text hidden under the line (an OCR layer) stays. If the line is not on one plain picture, the export stops and says so.

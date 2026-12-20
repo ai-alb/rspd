@@ -108,7 +108,8 @@ pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
         width: n.width,
         align: n.align,
         style: n.family.min(5) * 4 + u8::from(n.bold) + 2 * u8::from(n.italic),
-        cover: n.cover,
+        // the old picture is filled with paper at export (E6c): no flat rectangle over it
+        cover: if n.erase.is_some() { None } else { n.cover },
     })
 }
 

@@ -177,6 +177,7 @@ pub fn ctm_at_dos(d: &[u8]) -> Vec<Mat> {
 }
 
 /// `d` with the line art under `rects` (device space) removed. `init` = user space to device.
+#[cfg(test)]
 pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
     cut_gs(d, init, rects, &|_| None)
 }

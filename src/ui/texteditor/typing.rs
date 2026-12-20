@@ -28,6 +28,8 @@ pub(super) struct Typing {
     pub(super) wide: f32,
     pub(super) cover: bool,
     pub(super) cover_rgb: [u8; 3],
+    /// A line the OCR reader found (E6c): its box on the page and whether its old picture is erased (filled with paper).
+    pub(super) erase: Option<(textedit::Redact, bool)>,
     /// The field still has to take the focus.
     pub(super) fresh: bool,
 }
@@ -38,7 +40,7 @@ pub(super) struct Typing {
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
 pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
-    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, fresh }) = edit.typing.take() else { return };
+    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, mut erase, fresh }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
     // screen pixels in one point of the page
@@ -158,6 +160,9 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                     if cover {
                         bar_changed |= ui.color_edit_button_srgb(&mut cover_rgb).on_hover_text("Colour of the rectangle").changed();
                     }
+                    if let Some((_, on)) = erase.as_mut() {
+                        bar_changed |= ui.toggle_value(on, "Erase old picture").on_hover_text("Replaces the old picture of the line with the paper round it, in the page picture, so no old pixels stay under the new words. Text hidden under the line (an OCR layer) stays.").changed();
+                    }
                 }
                 ui.separator();
                 cancel = ui.button("Cancel").on_hover_text("Drop the change (Esc)").clicked();
@@ -182,12 +187,13 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         let text = buf.replace("\r\n", "\n");
         if let (Some(p), false) = (at, text.trim().is_empty()) {
             let (size, rgb, width, cover) = (f64::from(size), own.then_some(rgb), f64::from(wide), cover.then_some(cover_rgb));
+            let erase = erase.and_then(|(r, on)| on.then_some(r));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
                 // retyped: the place stays
-                *old = NewBox { text, at: old.at, size, width, align, rgb, bold, italic, family, cover, erase: old.erase };
+                *old = NewBox { text, at: old.at, size, width, align, rgb, bold, italic, family, cover, erase };
                 edit.pick_new = which;
             } else {
-                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family, cover, erase: None });
+                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family, cover, erase });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
         }
@@ -218,7 +224,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             }
         }
     } else if !(cancel || esc) {
-        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, fresh: false });
+        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false });
     }
 }
 

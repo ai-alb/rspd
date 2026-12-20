@@ -5,6 +5,9 @@
 use super::*;
 use crate::export::ocr::{self, ScanLine};
 
+/// Points the erased box reaches past the line box on every side.
+const ERASE_PAD: f64 = 1.0;
+
 /// The reader on its own thread.
 pub(super) enum Scan {
     Idle,
@@ -79,6 +82,8 @@ pub(super) fn typing_for(l: &ScanLine) -> Typing {
         wide: l.width as f32,
         cover: true,
         cover_rgb: l.paper,
+        // the soft edge of the old ink reaches a little past the line box
+        erase: Some((textedit::Redact { at: (l.at.0 - ERASE_PAD, l.at.1 - ERASE_PAD), w: l.width + 2.0 * ERASE_PAD, h: l.height + 2.0 * ERASE_PAD }, true)),
         fresh: true,
     }
 }
