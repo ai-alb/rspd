@@ -269,7 +269,7 @@ fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Pa
     let right = q.iter().map(|p| p.x).fold(f32::MIN, f32::max);
     let top = q.iter().map(|p| p.y).fold(f32::MAX, f32::min);
     let (mut ok, mut cancel) = (false, false);
-    egui::Area::new(Id::new("text edit words")).order(Order::Tooltip).fixed_pos(pos2(left, top)).show(ctx, |ui| {
+    egui::Area::new(Id::unique("text edit words")).order(Order::Tooltip).fixed_pos(pos2(left, top)).show(ctx, |ui| {
         egui::Frame::window(ui.style()).show(ui, |ui| {
             let field = ui.add(egui::TextEdit::multiline(&mut buf).desired_width((right - left).max(260.0)).desired_rows(b.lines.clamp(2, 12)));
             if fresh {
