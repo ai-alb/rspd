@@ -14,6 +14,7 @@ mod walk;
 mod ocrbox;
 #[allow(dead_code)]
 mod redapply;
+mod redart;
 mod redimg;
 mod redpix;
 #[allow(dead_code)]
@@ -76,7 +77,9 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let stream = page.page_stream().ok_or("The page has no content.")?;
     let stream: &[u8] = &stream;
     let w = walk::walk(stream);
-    let mut out = redapply::remove_text(stream, &w, &found.calls, found.truncated, rects)?;
+    let out = redapply::remove_text(stream, &w, &found.calls, found.truncated, rects)?;
+    // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
+    let mut out = redart::cut(&out, &found.init, rects)?;
     out.push(b'\n');
     out.extend_from_slice(&black_boxes(rects, &found.init)?);
     Ok((out, found.calls))

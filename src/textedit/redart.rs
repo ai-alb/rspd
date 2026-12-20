@@ -1,0 +1,252 @@
+//! Line art under black boxes (redaction R4a, design.md "R4"). Walks the page content with its own `q` / `Q` / `cm` stack and
+//! looks at every path that is painted: outside all boxes = kept; inside one box = the path is deleted; a filled
+//! rectangle that crosses a box = cut into the pieces outside the boxes (exact); anything else that crosses a box (a curve,
+//! a stroke, a clip that is painted) = refused, never a half cut. Pure, unit tests.
+
+use super::apply::{inv, mul, Mat, Redact};
+use super::lex::{self, Inst};
+
+/// Saved states kept (the PDF limit is 28).
+const MAX_STACK: usize = 256;
+/// Pieces a rectangle may be cut into (boxes x 4 at most; a hostile page).
+const MAX_PIECES: usize = 512;
+
+type R = [f64; 4];
+
+struct Path {
+    /// First byte of the first path operator.
+    start: usize,
+    /// Points in user space (control points included).
+    pts: Vec<(f64, f64)>,
+    /// The only operator so far is `re` (an `h` may follow): x y w h.
+    rect: Option<R>,
+    ops: usize,
+}
+
+fn nums(i: &Inst, n: usize) -> Option<Vec<f64>> {
+    let v = i.nums();
+    (v.len() == n && v.iter().all(|x| x.is_finite())).then_some(v)
+}
+
+fn over(a: R, b: R) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+
+fn inside(a: R, b: R) -> bool {
+    a[0] >= b[0] && a[2] <= b[2] && a[1] >= b[1] && a[3] <= b[3]
+}
+
+fn boxes(rects: &[Redact]) -> Vec<R> {
+    rects.iter().map(|r| [r.at.0, r.at.1, r.at.0 + r.w, r.at.1 + r.h]).collect()
+}
+
+/// `r` without the parts under `cut`: rectangles that do not overlap any of them.
+fn subtract(r: R, cut: &[R]) -> Result<Vec<R>, String> {
+    let mut pieces = vec![r];
+    for c in cut {
+        let mut next = Vec::new();
+        for p in pieces {
+            if !over(p, *c) {
+                next.push(p);
+                continue;
+            }
+            let (x0, x1) = (p[0].max(c[0]), p[2].min(c[2]));
+            for q in [[p[0], p[1], c[0], p[3]], [c[2], p[1], p[2], p[3]], [x0, p[1], x1, c[1]], [x0, c[3], x1, p[3]]] {
+                if q[2] - q[0] > 1e-6 && q[3] - q[1] > 1e-6 {
+                    next.push(q);
+                }
+            }
+        }
+        if next.len() > MAX_PIECES {
+            return Err("A filled area under the black boxes is cut into too many pieces.".to_owned());
+        }
+        pieces = next;
+    }
+    Ok(pieces)
+}
+
+fn bbox(pts: &[(f64, f64)], m: &Mat, margin: f64) -> R {
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (u, v) in pts {
+        let (x, y) = (m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]
+}
+
+/// `d` with the line art under `rects` (device space) removed. `init` = user space to device.
+pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
+    let cut_boxes = boxes(rects);
+    if cut_boxes.is_empty() {
+        return Ok(d.to_vec());
+    }
+    let id: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let (mut ctm, mut lw) = (id, 1.0_f64);
+    let mut stack: Vec<(Mat, f64)> = Vec::new();
+    let mut path: Option<Path> = None;
+    let mut clip = false;
+    let mut out = Vec::with_capacity(d.len());
+    let mut at = 0;
+    for i in lex::parse(d) {
+        let op = i.op.as_slice();
+        let add = |p: &mut Option<Path>, pts: &[(f64, f64)], is_rect: Option<R>| {
+            let pa = p.get_or_insert(Path { start: i.start, pts: Vec::new(), rect: None, ops: 0 });
+            pa.pts.extend_from_slice(pts);
+            pa.rect = if pa.ops == 0 { is_rect } else { None };
+            pa.ops += 1;
+        };
+        match op {
+            b"q" => {
+                if stack.len() >= MAX_STACK {
+                    return Err("The page nests more saved states than the program reads.".to_owned());
+                }
+                stack.push((ctm, lw));
+            }
+            b"Q" => {
+                if let Some((m, w)) = stack.pop() {
+                    ctm = m;
+                    lw = w;
+                }
+            }
+            b"cm" => {
+                if let Some(n) = nums(&i, 6) {
+                    ctm = mul(&ctm, &[n[0], n[1], n[2], n[3], n[4], n[5]]);
+                }
+            }
+            b"w" => {
+                if let Some(n) = nums(&i, 1) {
+                    lw = n[0].abs();
+                }
+            }
+            b"m" | b"l" => {
+                if let Some(n) = nums(&i, 2) {
+                    add(&mut path, &[(n[0], n[1])], None);
+                }
+            }
+            b"c" => {
+                if let Some(n) = nums(&i, 6) {
+                    add(&mut path, &[(n[0], n[1]), (n[2], n[3]), (n[4], n[5])], None);
+                }
+            }
+            b"v" | b"y" => {
+                if let Some(n) = nums(&i, 4) {
+                    add(&mut path, &[(n[0], n[1]), (n[2], n[3])], None);
+                }
+            }
+            b"re" => {
+                if let Some(n) = nums(&i, 4) {
+                    let (x, y, w, h) = (n[0], n[1], n[2], n[3]);
+                    add(&mut path, &[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], Some([x, y, w, h]));
+                }
+            }
+            b"h" => {
+                if let Some(p) = path.as_mut() {
+                    // a close after a lone `re` keeps it a rectangle
+                    if p.ops != 1 || p.rect.is_none() {
+                        p.rect = None;
+                    }
+                }
+            }
+            b"W" | b"W*" => clip = true,
+            b"sh" => return Err("The page has a shading, which the program cannot cut out under a black box yet.".to_owned()),
+            b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                let was_clip = std::mem::take(&mut clip);
+                let Some(p) = path.take() else { continue };
+                if op == b"n" || p.pts.is_empty() {
+                    continue;
+                }
+                let stroke = matches!(op, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*");
+                let dev = mul(init, &ctm);
+                let scale = (dev[0] * dev[3] - dev[1] * dev[2]).abs().sqrt();
+                let b = bbox(&p.pts, &dev, if stroke { lw * scale * 0.5 } else { 0.0 });
+                if !cut_boxes.iter().any(|c| over(b, *c)) {
+                    continue;
+                }
+                let end = i.end;
+                if cut_boxes.iter().any(|c| inside(b, *c)) && !was_clip {
+                    out.extend_from_slice(&d[at..p.start]);
+                    at = end;
+                    continue;
+                }
+                let flat = dev[1].abs() < 1e-9 && dev[2].abs() < 1e-9 || dev[0].abs() < 1e-9 && dev[3].abs() < 1e-9;
+                let fill_only = matches!(op, b"f" | b"F" | b"f*");
+                match (p.rect, fill_only && flat && !was_clip) {
+                    (Some([x, y, w, h]), true) => {
+                        let back = inv(&dev).ok_or("A filled area has no usable place on the page.")?;
+                        let pieces = subtract(bbox(&[(x, y), (x + w, y + h)], &dev, 0.0), &cut_boxes)?;
+                        out.extend_from_slice(&d[at..p.start]);
+                        for q in pieces {
+                            let u = bbox(&[(q[0], q[1]), (q[2], q[3])], &back, 0.0);
+                            out.extend_from_slice(format!("{} {} {} {} re ", u[0], u[1], u[2] - u[0], u[3] - u[1]).as_bytes());
+                            out.extend_from_slice(&d[i.op_start..end]);
+                            out.push(b'\n');
+                        }
+                        at = end;
+                    }
+                    _ => return Err("Line art crosses the edge of a black box. Make the box cover all of it, or leave it out.".to_owned()),
+                }
+            }
+            _ => {}
+        }
+    }
+    out.extend_from_slice(&d[at..]);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    fn red(x: f64, y: f64, w: f64, h: f64) -> Redact {
+        Redact { at: (x, y), w, h }
+    }
+    fn s(v: Vec<u8>) -> String {
+        String::from_utf8(v).unwrap()
+    }
+
+    #[test]
+    fn outside_kept_inside_deleted() {
+        let d = b"0 0 10 10 re f 50 50 5 5 re f";
+        let o = s(cut(d, &ID, &[red(48.0, 48.0, 20.0, 20.0)]).unwrap());
+        assert_eq!(o, "0 0 10 10 re f ");
+        assert_eq!(s(cut(d, &ID, &[red(500.0, 500.0, 2.0, 2.0)]).unwrap()), "0 0 10 10 re f 50 50 5 5 re f");
+    }
+
+    #[test]
+    fn crossing_rect_is_cut_into_pieces_outside_box() {
+        let o = s(cut(b"0 0 100 100 re f", &ID, &[red(40.0, 40.0, 20.0, 20.0)]).unwrap());
+        // left, right, top and bottom parts
+        assert_eq!(o.matches(" re f").count(), 4);
+        assert!(o.contains("0 0 40 100 re f"));
+        assert!(o.contains("60 0 40 100 re f"));
+        assert!(o.contains("40 0 20 40 re f"));
+        assert!(o.contains("40 60 20 40 re f"));
+    }
+
+    #[test]
+    fn ctm_and_q_are_followed() {
+        // the rectangle is 10 x 10 at (100, 100) after the matrix; the box sits on it
+        let d = b"q 1 0 0 1 100 100 cm 0 0 10 10 re f Q 0 0 5 5 re f";
+        let o = s(cut(d, &ID, &[red(98.0, 98.0, 20.0, 20.0)]).unwrap());
+        assert_eq!(o, "q 1 0 0 1 100 100 cm  Q 0 0 5 5 re f");
+    }
+
+    #[test]
+    fn curve_stroke_clip_and_shading_crossing_refused() {
+        let b = [red(40.0, 40.0, 20.0, 20.0)];
+        assert!(cut(b"0 0 m 100 100 l S", &ID, &b).is_err());
+        assert!(cut(b"0 0 100 100 re S", &ID, &b).is_err());
+        assert!(cut(b"0 0 100 100 re W f", &ID, &b).is_err());
+        assert!(cut(b"/Sh1 sh", &ID, &b).is_err());
+        // a clip that is not painted, and a path that ends with n, stay
+        assert_eq!(s(cut(b"0 0 100 100 re W n", &ID, &b).unwrap()), "0 0 100 100 re W n");
+    }
+
+    #[test]
+    fn stroke_width_widens_the_path() {
+        // line at y = 38, width 6: reaches y = 41, so it crosses a box that starts at 40
+        assert!(cut(b"6 w 0 38 m 100 38 l S", &ID, &[red(40.0, 40.0, 20.0, 20.0)]).is_err());
+        assert!(cut(b"1 w 0 38 m 100 38 l S", &ID, &[red(40.0, 40.0, 20.0, 20.0)]).is_ok());
+    }
+}
