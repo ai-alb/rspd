@@ -9,6 +9,8 @@ use super::jpegenc;
 pub struct Shrink {
     pub dpi: u32,
     pub quality: u8,
+    /// Text scan (I14 S2): text as a G4 mask over a low resolution background, when the page is text.
+    pub text: bool,
 }
 
 /// A picture saved again: JPEG bytes, size in pixels, components (1 or 3).

@@ -162,7 +162,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                 let changed = if prefs.bar_images {
                     prefs.dpi != d.dpi || prefs.quality != d.quality || prefs.pattern != d.pattern || prefs.zip != d.zip
                 } else {
-                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_shrink != d.pdf_shrink || prefs.shrink_quality != d.shrink_quality || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
+                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_shrink != d.pdf_shrink || prefs.shrink_quality != d.shrink_quality || prefs.shrink_text != d.shrink_text || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
                 };
                 look::button_row(ui, |ui| {
                     if look::flow(ui, Role::Secondary, None, "Done", "Close; the settings are remembered (Esc)", true) {
@@ -187,6 +187,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                             prefs.pdf_quality = d.pdf_quality;
                             prefs.pdf_shrink = d.pdf_shrink;
                             prefs.shrink_quality = d.shrink_quality;
+                            prefs.shrink_text = d.shrink_text;
                             prefs.pdf_fit = d.pdf_fit;
                             prefs.pdf_ocr = d.pdf_ocr;
                             prefs.ocr_cpu = d.ocr_cpu;
@@ -258,6 +259,11 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     ui.add_space(6.0);
     let shrink = prefs.pdf_shrink > 0;
     ui.add_enabled_ui(shrink, |ui| quality_row(ui, "Scan quality", &mut prefs.shrink_quality, "JPEG quality of the shrunk pictures"));
+    ui.add_space(4.0);
+    ui.add_space(4.0);
+    ui.add_enabled_ui(shrink, |ui| {
+        look::check(ui, &mut prefs.shrink_text, "Text scan: sharp text, small file", "The text is saved as a sharp black-and-white mask over a low resolution background. Much smaller for pages of text; a page that is a photo keeps the plain shrink. Check the result by eye");
+    });
     ui.add_space(4.0);
     muted(ui, "Pages that are one scanned picture are saved at no more than this many pixels per inch, never bigger than before. Other pages are copied as they are.");
 

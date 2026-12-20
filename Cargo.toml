@@ -43,6 +43,9 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dy
 subsetter = { version = "=0.2.6", default-features = false }
 skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 
+# CCITT G4 encoder for the text mask of a Text scan (I14 S2, research.md s95): no dependencies
+fax = { version = "=0.2.7", default-features = false }
+
 [build-dependencies]
 winresource = { version = "0.1", default-features = false } # icon in the exe, build time only
 

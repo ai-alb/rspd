@@ -14,6 +14,7 @@ pub mod job;
 pub mod keepcut;
 pub mod links;
 pub mod lossless;
+pub mod mrc;
 pub mod names;
 pub mod ocr;
 pub mod ocr_engine;

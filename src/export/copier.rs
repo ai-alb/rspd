@@ -583,6 +583,18 @@ impl<'a> Copier<'a> {
         // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
         let plan = self.shrink.zip(self.sized.get(&key).copied()).filter(|_| !self.blocked.contains(&key));
         if let Some((cfg, (w_pt, h_pt))) = plan {
+            // Text scan: text mask over a background; a page that is no text scan, or not smaller so, falls back to the dpi cap
+            if cfg.text {
+                if let Some((pixels, comps, pw, ph)) = pixels_of(s) {
+                    let bg_dpi = if cfg.dpi <= 150 { 100 } else { 150 };
+                    if let Some(parts) = super::mrc::split(&pixels, comps, pw, ph, w_pt, h_pt, bg_dpi, cfg.quality) {
+                        if parts.bg.len() + parts.mask.len() < data.len() {
+                            text_scan(out, alloc, id, &parts);
+                            return;
+                        }
+                    }
+                }
+            }
             if let Some(new) = shrunk(s, data.len(), w_pt, h_pt, cfg) {
                 let mut w = out.stream(id, &new.data);
                 for (k, value) in s.dict().entries() {
@@ -615,9 +627,9 @@ impl<'a> Copier<'a> {
 /// Keys of a picture stream that the shrunk copy sets itself.
 const SHRINK_SKIP: [&[u8]; 7] = [b"Length", b"Parent", b"Filter", b"DecodeParms", b"Width", b"Height", b"DL"];
 
-/// The picture stream `s` (`old` bytes in the file) saved smaller for a place of `w_pt` x `h_pt` points. `None` = copy it as it is:
-/// not a plain 8 bit grey or RGB picture, no mask or `Decode`, not Flate or DCT, under the cap, or not smaller after all.
-fn shrunk(s: &Stream<'_>, old: usize, w_pt: f64, h_pt: f64, cfg: Shrink) -> Option<shrink::Recoded> {
+/// Pixels of a plain picture stream (8 bit grey or RGB, no mask, no `Decode`, Flate or DCT): `(samples, components, width, height)`.
+/// `None` = not such a picture, it is copied as it is.
+fn pixels_of(s: &Stream<'_>) -> Option<(Vec<u8>, usize, u32, u32)> {
     let d = s.dict();
     if d.contains_key(b"SMask") || d.contains_key(b"Mask") || d.contains_key(b"Decode") || d.get::<bool>(b"ImageMask") == Some(true) {
         return None;
@@ -626,8 +638,6 @@ fn shrunk(s: &Stream<'_>, old: usize, w_pt: f64, h_pt: f64, cfg: Shrink) -> Opti
         return None;
     }
     let (w, h) = (d.get::<u32>(b"Width")?, d.get::<u32>(b"Height")?);
-    // cheap test first: nothing to gain, no decoding
-    shrink::target(w, h, w_pt, h_pt, cfg.dpi)?;
     let comps = super::orig::colour_comps(d)? as usize;
     let filters = s.filters();
     let pixels: Vec<u8> = match &filters[..] {
@@ -641,11 +651,52 @@ fn shrunk(s: &Stream<'_>, old: usize, w_pt: f64, h_pt: f64, cfg: Shrink) -> Opti
         [hayro_syntax::Filter::FlateDecode] => s.decoded().ok()?.to_vec(),
         _ => return None,
     };
-    if pixels.len() != w as usize * h as usize * comps {
-        return None;
-    }
+    (pixels.len() == w as usize * h as usize * comps).then_some((pixels, comps, w, h))
+}
+
+/// The picture stream `s` (`old` bytes in the file) saved smaller for a place of `w_pt` x `h_pt` points. `None` = copy it as it is:
+/// not a plain picture, under the cap, or not smaller after all.
+fn shrunk(s: &Stream<'_>, old: usize, w_pt: f64, h_pt: f64, cfg: Shrink) -> Option<shrink::Recoded> {
+    let d = s.dict();
+    // cheap test first: nothing to gain, no decoding
+    shrink::target(d.get::<u32>(b"Width")?, d.get::<u32>(b"Height")?, w_pt, h_pt, cfg.dpi)?;
+    let (pixels, comps, w, h) = pixels_of(s)?;
     let new = shrink::recode(&pixels, comps, w, h, w_pt, h_pt, cfg)?;
     (new.data.len() < old).then_some(new)
+}
+
+/// Writes the picture object `id` as a form of the unit square that draws the background and the text mask painted in the text
+/// colour (I14 S2). The page draws it with the same `cm` and `Do` as the picture, so the page content is not changed.
+fn text_scan(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, p: &super::mrc::Parts) {
+    let (bg, mask) = (alloc.next(), alloc.next());
+    {
+        let mut w = out.stream(bg, &p.bg);
+        w.insert(Name(b"Type")).primitive(Name(b"XObject"));
+        w.insert(Name(b"Subtype")).primitive(Name(b"Image"));
+        w.insert(Name(b"Width")).primitive(p.bw as i32);
+        w.insert(Name(b"Height")).primitive(p.bh as i32);
+        w.insert(Name(b"ColorSpace")).primitive(Name(if p.comps == 3 { &b"DeviceRGB"[..] } else { &b"DeviceGray"[..] }));
+        w.insert(Name(b"BitsPerComponent")).primitive(8_i32);
+        w.filter(Filter::DctDecode);
+    }
+    {
+        let mut w = out.stream(mask, &p.mask);
+        w.insert(Name(b"Type")).primitive(Name(b"XObject"));
+        w.insert(Name(b"Subtype")).primitive(Name(b"Image"));
+        w.insert(Name(b"Width")).primitive(p.mw as i32);
+        w.insert(Name(b"Height")).primitive(p.mh as i32);
+        w.insert(Name(b"ImageMask")).primitive(true);
+        w.insert(Name(b"BitsPerComponent")).primitive(1_i32);
+        w.filter(Filter::CcittFaxDecode);
+        w.insert(Name(b"DecodeParms")).dict().pair(Name(b"K"), -1_i32).pair(Name(b"Columns"), p.mw as i32).pair(Name(b"Rows"), p.mh as i32);
+    }
+    let c = |v: u8| f32::from(v) / 255.0;
+    let content = format!("/B Do\n{} {} {} rg\n/M Do\n", c(p.ink[0]), c(p.ink[1]), c(p.ink[2]));
+    let mut w = out.stream(id, content.as_bytes());
+    w.insert(Name(b"Type")).primitive(Name(b"XObject"));
+    w.insert(Name(b"Subtype")).primitive(Name(b"Form"));
+    w.insert(Name(b"BBox")).array().items([0.0_f32, 0.0, 1.0, 1.0]);
+    w.insert(Name(b"Resources")).dict().insert(Name(b"XObject")).dict().pair(Name(b"B"), bg).pair(Name(b"M"), mask);
 }
 
 /// `Rect` (as the box around its four moved corners) or `QuadPoints` (every point moved) of a link on a resized page.

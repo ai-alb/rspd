@@ -87,7 +87,7 @@ impl App {
     pub(super) fn pdf_options(&self) -> Options {
         let p = &self.prefs;
         Options { size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit,
-            shrink: (p.pdf_shrink > 0).then(|| crate::export::shrink::Shrink { dpi: p.pdf_shrink, quality: p.shrink_quality.round().clamp(50.0, 100.0) as u8 }),
+            shrink: (p.pdf_shrink > 0).then(|| crate::export::shrink::Shrink { dpi: p.pdf_shrink, quality: p.shrink_quality.round().clamp(50.0, 100.0) as u8, text: p.shrink_text }),
             meta: Meta { title: clean(&p.meta_title), author: clean(&p.meta_author), subject: clean(&p.meta_subject), keywords: clean(&p.meta_keywords), strip: p.meta_strip },
             ..Options::default()
         }

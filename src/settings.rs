@@ -33,6 +33,8 @@ pub struct Prefs {
     /// Export settings, PDF: shrink the pictures of scan pages to this many pixels per inch (0 = off, 150, 200 or 300), and their JPEG quality 50 to 100.
     pub pdf_shrink: u32,
     pub shrink_quality: f32,
+    /// Shrink scans as Text scan: text as a mask over a low resolution background (I14 S2).
+    pub shrink_text: bool,
     /// Also put the pages of PDFs on pages of the chosen size (beyond html).
     pub pdf_fit: bool,
     /// Add a hidden text layer to pages without text (read inside the app, beyond html).
@@ -56,7 +58,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_shrink: 0, shrink_quality: 80.0, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_shrink: 0, shrink_quality: 80.0, shrink_text: false, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false }
     }
 }
 
@@ -137,6 +139,9 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.shrink_quality != d.shrink_quality {
         out.push_str(&format!("shrink_quality = {}\n", p.shrink_quality.round() as u32));
+    }
+    if p.shrink_text != d.shrink_text {
+        out.push_str(&format!("shrink_text = {}\n", p.shrink_text));
     }
     if p.pdf_fit != d.pdf_fit {
         out.push_str(&format!("pdf_fit = {}\n", p.pdf_fit));
@@ -290,6 +295,11 @@ pub fn from_text(text: &str) -> Prefs {
                     }
                 }
             }
+            "shrink_text" => match value {
+                "true" => p.shrink_text = true,
+                "false" => p.shrink_text = false,
+                _ => {}
+            },
             "shrink_quality" => {
                 if let Ok(q) = value.parse::<u32>() {
                     if (50..=100).contains(&q) {
