@@ -27,9 +27,18 @@ pub struct Img {
     pub h: u32,
     /// Turn the page needs to show the picture upright (from EXIF): 0, 90, 180 or 270.
     pub turn: u16,
+    /// Size in pixels the page box and the drawn size are made from (I16): the picture before a dpi cap shrank it.
+    pub lw: u32,
+    pub lh: u32,
 }
 
-pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8) -> Result<Img, String> {
+/// The dpi cap of a picture page (I16): the pixel size a picture of `w` x `h` pixels (as shown) gets, `None` = unchanged.
+pub type Cap<'a> = Option<&'a dyn Fn(u32, u32) -> Option<(u32, u32)>>;
+
+pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8, cap: Cap<'_>) -> Result<Img, String> {
+    if let Some(img) = cap.map_or(Ok(None), |c| shrunk(out, alloc, data, info, mode, quality, c))? {
+        return Ok(img);
+    }
     if mode == Mode::Jpeg {
         return recompressed(out, alloc, data, info, quality);
     }
@@ -51,7 +60,7 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
                     }
                     x.filter(Filter::DctDecode);
                     x.finish();
-                    return Ok(Img { id, w: sof.w, h: sof.h, turn });
+                    return Ok(Img { id, w: sof.w, h: sof.h, turn, lw: sof.w, lh: sof.h });
                 }
             }
         }
@@ -79,7 +88,7 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
                 x.filter(Filter::FlateDecode);
                 x.decode_parms().predictor(Predictor::PngOptimum).colors(colors).bits_per_component(i32::from(p.depth)).columns(p.w as i32);
                 x.finish();
-                return Ok(Img { id, w: p.w, h: p.h, turn: 0 });
+                return Ok(Img { id, w: p.w, h: p.h, turn: 0, lw: p.w, lh: p.h });
             }
         }
         _ => {}
@@ -91,10 +100,43 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
     decoded(out, alloc, data, info)
 }
 
+/// I16: the picture decoded, scaled down to the dpi cap and saved as a JPEG. `None` = leave it to the normal path: no cap
+/// reached, a picture with transparency, or (`Original` mode) the JPEG is not smaller than the file.
+fn shrunk(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mode: Mode, quality: u8, cap: &dyn Fn(u32, u32) -> Option<(u32, u32)>) -> Result<Option<Img>, String> {
+    if cap(info.w, info.h).is_none() {
+        return Ok(None);
+    }
+    let img = upright(data, info)?;
+    if img.color().has_alpha() {
+        return Ok(None);
+    }
+    let (w, h) = (img.width(), img.height());
+    let Some((nw, nh)) = cap(w, h) else { return Ok(None) };
+    let grey = img.color().channel_count() == 1;
+    let (comps, px) = if grey { (1, img.into_luma8().into_raw()) } else { (3, img.into_rgb8().into_raw()) };
+    let Some(small) = super::shrink::area_down(&px, comps, w as usize, h as usize, nw as usize, nh as usize) else { return Ok(None) };
+    drop(px);
+    let jpeg = if grey { super::jpegenc::encode_gray(&small, nw, nh, quality)? } else { super::jpegenc::encode_rgb(&small, nw, nh, quality)? };
+    if mode == Mode::Original && jpeg.len() >= data.len() {
+        return Ok(None);
+    }
+    let id = alloc.next();
+    let mut x = out.image_xobject(id, &jpeg);
+    x.width(nw as i32).height(nh as i32).bits_per_component(8);
+    if grey {
+        x.color_space().device_gray();
+    } else {
+        x.color_space().device_rgb();
+    }
+    x.filter(Filter::DctDecode);
+    x.finish();
+    Ok(Some(Img { id, w: nw, h: nh, turn: 0, lw: w, lh: h }))
+}
+
 /// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
 /// encode as an RGB JPEG of `quality`.
 fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, quality: u8) -> Result<Img, String> {
-    store_jpeg(out, alloc, upright(data, info)?, quality)
+    store_jpeg(out, alloc, upright(data, info)?, quality, None)
 }
 
 /// The picture decoded and turned upright (its EXIF orientation applied). A JPEG goes through libjpeg-turbo with the
@@ -121,17 +163,17 @@ fn upright(data: &[u8], info: &ImgInfo) -> Result<DynamicImage, String> {
 /// new picture. A JPEG (or `Compressed JPEG` mode) is encoded as a JPEG of `quality` once; every other type is stored
 /// lossless. The pixels outside the crop are not in the file.
 #[allow(clippy::too_many_arguments)]
-pub fn embed_shown(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, skew: f32, crop: Option<Crop>, mode: Mode, quality: u8) -> Result<Img, String> {
+pub fn embed_shown(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, skew: f32, crop: Option<Crop>, mode: Mode, quality: u8, cap: Cap<'_>) -> Result<Img, String> {
     let img = crate::io::orient::shown(upright(data, info)?, 1, skew, crop);
     if mode == Mode::Jpeg || info.kind == ImgKind::Jpeg {
-        store_jpeg(out, alloc, img, quality)
+        store_jpeg(out, alloc, img, quality, cap)
     } else {
         store_decoded(out, alloc, img)
     }
 }
 
 /// `img` (already upright) as an RGB JPEG of `quality`, transparent parts over white.
-fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality: u8) -> Result<Img, String> {
+fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality: u8, cap: Cap<'_>) -> Result<Img, String> {
     let (w, h) = (img.width(), img.height());
     // an opaque picture needs no alpha pass (R23: no RGBA copy, 4 bytes a pixel less at the peak)
     let rgb: Vec<u8> = if img.color().has_alpha() {
@@ -148,14 +190,22 @@ fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality:
     } else {
         img.into_rgb8().into_raw()
     };
-    let jpeg = super::jpegenc::encode_rgb(&rgb, w, h, quality)?;
+    // I16: the dpi cap, the page box stays made from the full size (`lw`, `lh`)
+    let (rgb, nw, nh) = match cap.and_then(|c| c(w, h)) {
+        Some((nw, nh)) => match super::shrink::area_down(&rgb, 3, w as usize, h as usize, nw as usize, nh as usize) {
+            Some(small) => (small, nw, nh),
+            None => (rgb, w, h),
+        },
+        None => (rgb, w, h),
+    };
+    let jpeg = super::jpegenc::encode_rgb(&rgb, nw, nh, quality)?;
     let id = alloc.next();
     let mut x = out.image_xobject(id, &jpeg);
-    x.width(w as i32).height(h as i32).bits_per_component(8);
+    x.width(nw as i32).height(nh as i32).bits_per_component(8);
     x.color_space().device_rgb();
     x.filter(Filter::DctDecode);
     x.finish();
-    Ok(Img { id, w, h, turn: 0 })
+    Ok(Img { id, w: nw, h: nh, turn: 0, lw: w, lh: h })
 }
 
 /// Page turn for an EXIF orientation that is a pure turn; mirrored ones (2, 4, 5, 7) are decoded instead.
@@ -256,7 +306,7 @@ fn store_decoded(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage) -> Re
         x.s_mask(m);
     }
     x.finish();
-    Ok(Img { id, w, h, turn: 0 })
+    Ok(Img { id, w, h, turn: 0, lw: w, lh: h })
 }
 
 pub struct Sof {

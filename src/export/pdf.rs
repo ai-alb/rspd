@@ -146,6 +146,14 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
     // a picture is embedded once per source, crop and skew
     let mut images: HashMap<(u64, Option<Crop>, i16), Img> = HashMap::new();
+    // I16: the dpi cap of Shrink scans for picture files: the points a picture is drawn at on its page give the pixels it needs
+    let cap_fn = o.shrink.filter(|s| s.dpi > 0).map(|s| {
+        move |w: u32, h: u32| -> Option<(u32, u32)> {
+            let (pw, ph, m) = page_dims(w as f32, h as f32, o);
+            let k = ((pw - 2.0 * m) / w as f32).min((ph - 2.0 * m) / h as f32);
+            super::shrink::target(w, h, f64::from(w as f32 * k), f64::from(h as f32 * k), s.dpi)
+        }
+    });
     // every output page gets its number first, so a link can point to a page that comes later (I2)
     let kids: Vec<Ref> = list.iter().map(|_| alloc.next()).collect();
     let mut targets = Targets::new();
@@ -281,10 +289,11 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let img = match images.get(&(source.id, page.crop, page.skew)) {
                     Some(img) => *img,
                     None => {
+                        let cap: Option<&dyn Fn(u32, u32) -> Option<(u32, u32)>> = cap_fn.as_ref().map(|f| f as &dyn Fn(u32, u32) -> Option<(u32, u32)>);
                         let made = if page.crop.is_some() || page.skew != 0 {
-                            imgpage::embed_shown(&mut out, &mut alloc, data, info, page.skew_deg(), page.crop, o.mode, o.quality)
+                            imgpage::embed_shown(&mut out, &mut alloc, data, info, page.skew_deg(), page.crop, o.mode, o.quality, cap)
                         } else {
-                            imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality)
+                            imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality, cap)
                         };
                         let img = made.map_err(|e| format!("\"{}\": {e}", source.name))?;
                         images.insert((source.id, page.crop, page.skew), img);
@@ -381,10 +390,10 @@ fn image_page(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, tree: Ref, img: Im
     // the page box is made for the picture as shown; a picture that is stored sideways (EXIF turn) gets the
     // box turned back, and the page turn shows it upright
     let sideways = img.turn == 90 || img.turn == 270;
-    let (shown_w, shown_h) = if sideways { (img.h, img.w) } else { (img.w, img.h) };
+    let (shown_w, shown_h) = if sideways { (img.lh, img.lw) } else { (img.lw, img.lh) };
     let (pw, ph, m) = page_dims(shown_w as f32, shown_h as f32, o);
     let (bw, bh) = if sideways { (ph, pw) } else { (pw, ph) };
-    let (iw, ih) = (img.w as f32, img.h as f32);
+    let (iw, ih) = (img.lw as f32, img.lh as f32);
     let s = ((bw - 2.0 * m) / iw).min((bh - 2.0 * m) / ih);
     let (w, h) = (iw * s, ih * s);
     let mut c = Content::new();
