@@ -49,6 +49,17 @@ pub enum Mode {
     Jpeg,
 }
 
+/// Document info typed in Export settings. An empty field = as before: Title from the file name, Author / Subject / Keywords
+/// copied when all PDF pages come from one file. `strip` = no document info at all.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    pub title: String,
+    pub author: String,
+    pub subject: String,
+    pub keywords: String,
+    pub strip: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Options {
     pub size: Size,
@@ -65,12 +76,14 @@ pub struct Options {
     pub text: Option<TextSource>,
     /// Read the text of pages without text inside the app before the file is written (`export::ocr`, run by the job).
     pub ocr: Option<super::ocr::Cfg>,
+    /// Document info (I13).
+    pub meta: Meta,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None }
+        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None, meta: Meta::default() }
     }
 }
 
@@ -321,16 +334,29 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         [only] => copiers.get(only).map(|c| c.pdf().metadata()),
         _ => None,
     };
-    let mut doc = out.document_info(info);
-    doc.title(TextStr(&o.title)).producer(TextStr("PDF Page Sorter")).creator(TextStr("PDF Page Sorter"));
-    if let Some(m) = meta {
-        for (key, value) in [(&b"Author"[..], &m.author), (b"Subject", &m.subject), (b"Keywords", &m.keywords)] {
-            if let Some(v) = value {
-                doc.pair(Name(key), Str(&v[..]));
+    if !o.meta.strip {
+        let title = if o.meta.title.is_empty() { &o.title } else { &o.meta.title };
+        let mut doc = out.document_info(info);
+        doc.title(TextStr(title)).producer(TextStr("PDF Page Sorter")).creator(TextStr("PDF Page Sorter"));
+        // typed text wins over the copy of the one source
+        let typed = [(&b"Author"[..], &o.meta.author), (b"Subject", &o.meta.subject), (b"Keywords", &o.meta.keywords)];
+        for (key, value) in typed {
+            if !value.is_empty() {
+                doc.pair(Name(key), TextStr(value));
             }
         }
+        if let Some(m) = meta {
+            for (key, value) in [(&b"Author"[..], &m.author), (b"Subject", &m.subject), (b"Keywords", &m.keywords)] {
+                if typed.iter().any(|(k, t)| *k == key && !t.is_empty()) {
+                    continue;
+                }
+                if let Some(v) = value {
+                    doc.pair(Name(key), Str(&v[..]));
+                }
+            }
+        }
+        doc.finish();
     }
-    doc.finish();
     out.finish()
 }
 

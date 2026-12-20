@@ -7,7 +7,7 @@ use eframe::egui;
 use super::App;
 use crate::export::ocr;
 use crate::export::ocr_fetch::{Fetch, State};
-use crate::export::pdf::Options;
+use crate::export::pdf::{Meta, Options};
 use crate::ui::expopts::TextState;
 use crate::ui::images::Info;
 
@@ -86,7 +86,10 @@ impl App {
     /// The options for the export that starts now (html `readOpts`, read once). The title is set per file by the job.
     pub(super) fn pdf_options(&self) -> Options {
         let p = &self.prefs;
-        Options { size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit, ..Options::default() }
+        Options { size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit,
+            meta: Meta { title: clean(&p.meta_title), author: clean(&p.meta_author), subject: clean(&p.meta_subject), keywords: clean(&p.meta_keywords), strip: p.meta_strip },
+            ..Options::default()
+        }
     }
 
     fn ocr_model(&self) -> ocr::Model {
@@ -106,4 +109,10 @@ impl App {
         }
         Ok(o)
     }
+}
+
+/// A document info field as written to the file: no control characters, no outer spaces, at most `META_MAX` characters.
+fn clean(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().chars().take(crate::settings::META_MAX).collect()
 }

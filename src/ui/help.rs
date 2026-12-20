@@ -166,6 +166,7 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
                 });
                 ui.add_space(6.0);
                 ui.label(RichText::new("Scans: Export settings, OCR adds invisible searchable text to pages without text (English).").font(theme::regular(12.5)).color(theme::MUTED));
+                ui.label(RichText::new("PDF: Export settings, Document info sets the title, author, subject and keywords of the file, or removes them all.").font(theme::regular(12.5)).color(theme::MUTED));
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("SHORTCUTS").font(theme::semibold(11.2)).color(theme::MUTED));

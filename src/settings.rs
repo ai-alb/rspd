@@ -10,6 +10,8 @@ use crate::ui::images::DPIS;
 
 /// Longest pattern text taken from the file.
 const PATTERN_MAX: usize = 200;
+/// Longest document info field (Export settings).
+pub const META_MAX: usize = 500;
 
 /// Everything that is remembered between runs.
 #[derive(Clone, PartialEq, Debug)]
@@ -40,11 +42,18 @@ pub struct Prefs {
     pub show_orig: bool,
     /// The bottom bar exports pictures (format above) instead of one PDF.
     pub bar_images: bool,
+    /// Export settings, PDF document info (I13): Title is per file, not saved. Empty = as before.
+    pub meta_title: String,
+    pub meta_author: String,
+    pub meta_subject: String,
+    pub meta_keywords: String,
+    /// Write no document info at all.
+    pub meta_strip: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false }
     }
 }
 
@@ -138,6 +147,14 @@ pub fn to_text(p: &Prefs) -> String {
     if p.bar_images != d.bar_images {
         out.push_str(&format!("bar_images = {}\n", p.bar_images));
     }
+    for (name, value) in [("meta_author", &p.meta_author), ("meta_subject", &p.meta_subject), ("meta_keywords", &p.meta_keywords)] {
+        if !value.is_empty() {
+            out.push_str(&format!("{name} = {value}\n"));
+        }
+    }
+    if p.meta_strip {
+        out.push_str("meta_strip = true\n");
+    }
     out
 }
 
@@ -182,6 +199,16 @@ pub fn from_text(text: &str) -> Prefs {
                     }
                 }
             }
+            "meta_author" | "meta_subject" | "meta_keywords" => {
+                if value.chars().count() <= META_MAX {
+                    match name {
+                        "meta_author" => p.meta_author = value.to_owned(),
+                        "meta_subject" => p.meta_subject = value.to_owned(),
+                        _ => p.meta_keywords = value.to_owned(),
+                    }
+                }
+            }
+            "meta_strip" => p.meta_strip = value == "true",
             "images_pattern" => {
                 if value.chars().count() <= PATTERN_MAX {
                     p.pattern = value.to_owned();

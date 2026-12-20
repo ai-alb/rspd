@@ -98,7 +98,8 @@ pub fn summary(p: &Prefs, name: &str) -> String {
         let data = if p.pdf_mode == Mode::Jpeg { format!("JPEG q{}", p.pdf_quality.round()) } else { "Original".to_owned() };
         let fit = if p.pdf_fit && !matches!(p.pdf_size, Size::FitA4 | Size::Fit) { " \u{b7} PDF pages resized" } else { "" };
         let text = if p.pdf_ocr { " \u{b7} OCR text added" } else { "" };
-        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}");
+        let info = if p.meta_strip { " \u{b7} no document info" } else { "" };
+        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}{info}");
     }
     let mut parts: Vec<String> = Vec::new();
     if p.format == Format::Originals {
@@ -271,6 +272,23 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
         }
         TextState::Ready => muted(ui, "Off. Turn on to make scans searchable (OCR)."),
     }
+
+    heading(ui, &mut first, "Document info");
+    look::check(ui, &mut prefs.meta_strip, "Remove all document info", "The file gets no title, author, subject, keywords or program name");
+    ui.add_space(6.0);
+    ui.add_enabled_ui(!prefs.meta_strip, |ui| {
+        for (label, hint, value, salt) in [
+            ("Title", "file name", &mut prefs.meta_title, "xo meta title"),
+            ("Author", "as in the source PDF", &mut prefs.meta_author, "xo meta author"),
+            ("Subject", "as in the source PDF", &mut prefs.meta_subject, "xo meta subject"),
+            ("Keywords", "as in the source PDF", &mut prefs.meta_keywords, "xo meta keywords"),
+        ] {
+            muted(ui, label);
+            look::text_field(ui, salt, value, f32::INFINITY, crate::settings::META_MAX, hint, false);
+            ui.add_space(4.0);
+        }
+    });
+    muted(ui, if prefs.meta_strip { "Off: nothing is written." } else { "Empty fields: the title is the file name; author, subject and keywords are copied when all PDF pages come from one file. The title is not remembered." });
 
     heading(ui, &mut first, "Cards");
     look::check(ui, &mut prefs.show_orig, "Show original file type and size on pages", "A badge on each card: the picture's file type and size");
