@@ -1,9 +1,6 @@
 name: tx-helper
 on:
-  push:
-    branches: ['main', 'wip-**']   # main: seeds the cache every wip branch can read (branch cache scope)
-    paths: ['tx/**', 'src/export/ocr_order*.rs', '.github/workflows/tx.yml']
-  workflow_dispatch:
+  workflow_dispatch:   # manual only (user s68): the app reads text itself since v2.92, the helper test no longer runs on pushes
 permissions:
   contents: write
 concurrency:

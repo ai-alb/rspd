@@ -50,27 +50,6 @@ impl std::fmt::Debug for TextSource {
     }
 }
 
-/// Lines of a helper box file: `n<TAB>x0<TAB>y0<TAB>x1<TAB>y1<TAB>text` per line; a line that does not fit is skipped.
-pub fn parse_boxes(tsv: &str) -> Vec<TextLine> {
-    let mut out = Vec::new();
-    for row in tsv.lines() {
-        let mut f = row.splitn(6, '\t');
-        let _n = f.next();
-        let mut v = [0.0f32; 4];
-        let mut ok = true;
-        for slot in v.iter_mut() {
-            match f.next().and_then(|t| t.trim().parse::<f32>().ok()).filter(|x| x.is_finite()) {
-                Some(x) => *slot = x,
-                None => ok = false,
-            }
-        }
-        if let (true, Some(text)) = (ok, f.next()) {
-            out.push(TextLine { x0: v[0], y0: v[1], x1: v[2], y1: v[3], text: text.to_owned() });
-        }
-    }
-    out
-}
-
 /// Page geometry. `x`, `y`, `w`, `h`: the unrotated page box in PDF user space (origin at its lower left corner);
 /// `rotate`: clockwise page rotation in degrees (0, 90, 180, 270). `px_w` / `px_h`: size of the shown picture in pixels.
 #[derive(Clone, Copy, Debug)]
@@ -266,14 +245,6 @@ mod tests {
     fn text_is_cleaned_and_escaped() {
         let out = s(content(&[line("a(b)\\\u{2019}\u{4E2D}\u{2014}")], &g(0)));
         assert!(out.contains("(a\\(b\\)\\\\'-) Tj"), "{out}");
-    }
-
-    #[test]
-    fn boxes_file_is_parsed() {
-        let v = parse_boxes("0\t10\t20\t110\t40\tHello there\n1\tx\t2\t3\t4\tbad\n2\t1\t2\t3\t4\n3\t1\t2\t3\t4\ta\tb\n");
-        assert_eq!(v.len(), 2);
-        assert_eq!((v[0].x0, v[0].y1, v[0].text.as_str()), (10.0, 40.0, "Hello there"));
-        assert_eq!(v[1].text, "a\tb");
     }
 
     #[test]
