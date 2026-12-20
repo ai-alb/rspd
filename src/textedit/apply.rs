@@ -1,6 +1,7 @@
 //! Edits of text boxes applied to a page's content stream (E2b): matches the finder's glyph run calls to the walk's
 //! operators, hides the operators of every edited box and draws a moved copy where the box was put. Pure, unit tests.
 
+use super::typeset::Align;
 use super::walk::{self, Copy};
 
 /// A 2D matrix `[a b c d e f]`: x' = a x + c y + e, y' = b x + d y + f.
@@ -49,6 +50,10 @@ pub struct BoxEdit {
     pub at: (f64, f64),
     /// Font size of `text` in points, before the scale of `t`. Used with `text`.
     pub size: f64,
+    /// Width of the box in points: the new text wraps there (0 = no wrap). Used with `text`.
+    pub width: f64,
+    /// How the lines sit in `width`. Used with `text`.
+    pub align: Align,
 }
 
 /// New text of a box, ready to be typeset (E3b).
@@ -61,6 +66,8 @@ pub struct Job {
     /// Initial transform inverse x box transform: device space to the page's user space.
     pub m: Mat,
     pub at: (f64, f64),
+    pub width: f64,
+    pub align: Align,
 }
 
 /// `apply` result: the rewritten content, and the new texts still to be typeset and appended.
@@ -108,7 +115,7 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
                 colour.extend_from_slice(content.get(a..b).ok_or("Colour of the text is out of range.")?);
                 colour.push(b'\n');
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
@@ -122,7 +129,7 @@ mod tests {
     const INIT: Mat = [1.0, 0.0, 0.0, -1.0, 0.0, 792.0];
 
     fn edit(t: Mat, keep: bool) -> BoxEdit {
-        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0 }
+        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left }
     }
 
     #[test]

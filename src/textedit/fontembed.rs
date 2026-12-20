@@ -58,7 +58,7 @@ pub fn embed_all(data: &[u8], jobs: &[Job]) -> Result<(Vec<u8>, Option<EditFont>
     let mut remap = subsetter::GlyphRemapper::new();
     let (mut blocks, mut widths, mut unicode) = (Vec::new(), BTreeMap::new(), BTreeMap::new());
     for job in jobs {
-        let laid = typeset::layout(&job.text, job.size, &job.colour, &job.m, job.at, |ch| {
+        let laid = typeset::layout(&job.text, job.size, &job.colour, &job.m, job.at, job.width, job.align, |ch| {
             let gid = charmap.map(ch).filter(|g| g.to_u32() != 0)?;
             let old = u16::try_from(gid.to_u32()).ok()?;
             let adv = f64::from(metrics.advance_width(gid)?) * per;

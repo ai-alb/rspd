@@ -31,34 +31,101 @@ fn num(v: f64) -> String {
     if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
+/// How the lines of a box sit inside its width.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Align {
+    #[default]
+    Left,
+    Centre,
+    Right,
+}
+
+/// One char of the text: its code (remapped glyph id) and advance in 1/1000 em.
+#[derive(Clone, Copy)]
+struct G {
+    code: u16,
+    adv: f64,
+    space: bool,
+}
+
+fn width_of(g: &[G]) -> f64 {
+    g.iter().map(|x| x.adv).sum()
+}
+
+/// One paragraph cut into lines of at most `max` (1/1000 em, 0 = no limit). Words are never cut.
+fn wrap(glyphs: &[G], max: f64) -> Vec<Vec<G>> {
+    let (mut lines, mut cur, mut pending): (Vec<Vec<G>>, Vec<G>, Vec<G>) = (Vec::new(), Vec::new(), Vec::new());
+    let mut k = 0;
+    while k < glyphs.len() {
+        let space = glyphs[k].space;
+        let mut e = k;
+        while e < glyphs.len() && glyphs[e].space == space {
+            e += 1;
+        }
+        let tok = &glyphs[k..e];
+        k = e;
+        if space {
+            pending = tok.to_vec();
+            continue;
+        }
+        if max > 0.0 && !cur.is_empty() && width_of(&cur) + width_of(&pending) + width_of(tok) > max {
+            lines.push(std::mem::take(&mut cur));
+            pending.clear();
+        }
+        cur.append(&mut pending);
+        cur.extend_from_slice(tok);
+    }
+    // spaces at the end of the paragraph are dropped, unless the paragraph is only spaces
+    if cur.is_empty() {
+        cur = pending;
+    }
+    lines.push(cur);
+    lines
+}
+
 /// Lines of `text` as content. `m` = the matrix of the block (initial transform inverse x box transform), `origin` = top
-/// left of the box in device space (points), `colour` = raw fill colour operators (empty = black). `glyph` gives for a
-/// char its code (remapped glyph id) and advance in 1/1000 em, `None` = the font has no glyph.
-pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
+/// left of the box in device space (points), `colour` = raw fill colour operators (empty = black). `width` = the box
+/// width in points (0 = no wrap), lines wrap there and sit by `align`. `glyph` gives for a char its code (remapped glyph
+/// id) and advance in 1/1000 em, `None` = the font has no glyph.
+#[allow(clippy::too_many_arguments)]
+pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
     if !(size.is_finite() && size > 0.0) {
         return Err("The text size is not usable.".to_owned());
     }
     let (mut widths, mut unicode, mut missing) = (BTreeMap::new(), BTreeMap::new(), String::new());
     let mut body = String::new();
-    for (k, line) in text.replace("\r\n", "\n").replace('\r', "\n").split('\n').enumerate() {
-        let mut hex = String::new();
-        for ch in line.chars() {
+    let max = if width.is_finite() && width > 0.0 { width / size * 1000.0 } else { 0.0 };
+    let mut k = 0usize;
+    for para in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let mut glyphs: Vec<G> = Vec::new();
+        for ch in para.chars() {
             let ch = if ch == '\t' { ' ' } else { ch };
             match glyph(ch) {
                 Some((code, adv)) => {
-                    let _ = write!(hex, "{code:04X}");
                     widths.insert(code, adv);
                     unicode.entry(code).or_insert(ch);
+                    glyphs.push(G { code, adv, space: ch == ' ' });
                 }
                 None if !missing.contains(ch) => missing.push(ch),
                 None => {}
             }
         }
-        if hex.is_empty() {
-            continue;
+        for line in wrap(&glyphs, max) {
+            let row = k;
+            k += 1;
+            if line.is_empty() {
+                continue;
+            }
+            let hex: String = line.iter().map(|g| format!("{:04X}", g.code)).collect();
+            let free = if max > 0.0 { ((max - width_of(&line)) * size / 1000.0).max(0.0) } else { 0.0 };
+            let x = origin.0 + match align {
+                Align::Left => 0.0,
+                Align::Centre => free / 2.0,
+                Align::Right => free,
+            };
+            let y = origin.1 + (BASELINE + row as f64 * LINE_STEP) * size;
+            let _ = writeln!(body, "1 0 0 -1 {} {} Tm <{hex}> Tj", num(x), num(y));
         }
-        let y = origin.1 + (BASELINE + k as f64 * LINE_STEP) * size;
-        let _ = writeln!(body, "1 0 0 -1 {} {} Tm <{hex}> Tj", num(origin.0), num(y));
     }
     if !missing.is_empty() {
         return Err(format!("The font has no glyph for: {missing}"));
@@ -81,7 +148,7 @@ mod tests {
 
     #[test]
     fn two_lines_two_matrices() {
-        let l = layout("Hi\nyo", 10.0, b"1 0 0 rg", &ID, (100.0, 50.0), fake).unwrap();
+        let l = layout("Hi\nyo", 10.0, b"1 0 0 rg", &ID, (100.0, 50.0), 0.0, Align::Left, fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert!(t.starts_with("q 1 0 0 1 0 0 cm\n1 0 0 rg\nBT\n/RsEdit1 10 Tf\n"), "{t}");
         assert!(t.contains("1 0 0 -1 100 58 Tm <0029004A> Tj"), "{t}");
@@ -91,7 +158,7 @@ mod tests {
 
     #[test]
     fn tables_hold_each_code_once() {
-        let l = layout("aa a", 12.0, &[], &ID, (0.0, 0.0), fake).unwrap();
+        let l = layout("aa a", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).unwrap();
         assert_eq!(l.widths.len(), 2);
         assert_eq!(l.unicode.get(&(b'a' as u16 - 31)), Some(&'a'));
         assert!(String::from_utf8(l.content).unwrap().contains("\n0 g\n"));
@@ -99,16 +166,35 @@ mod tests {
 
     #[test]
     fn missing_glyphs_are_listed_not_skipped() {
-        let e = layout("a\u{e9}\u{e9}b\u{20ac}", 12.0, &[], &ID, (0.0, 0.0), fake).unwrap_err();
+        let e = layout("a\u{e9}\u{e9}b\u{20ac}", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).unwrap_err();
         assert!(e.ends_with("\u{e9}\u{20ac}"), "{e}");
     }
 
     #[test]
+    fn wraps_at_the_width_and_aligns() {
+        // 5 pt a char at size 10: "ab cd" is 25 pt, so a width of 25 holds it and "ef" goes below
+        let l = layout("ab cd ef", 10.0, &[], &ID, (100.0, 0.0), 25.0, Align::Right, fake).unwrap();
+        let t = String::from_utf8(l.content).unwrap();
+        assert_eq!(t.matches(" Tm ").count(), 2, "{t}");
+        assert!(t.contains("1 0 0 -1 100 8 Tm"), "{t}");
+        assert!(t.contains("1 0 0 -1 115 20 Tm"), "{t}");
+        let c = layout("ab", 10.0, &[], &ID, (0.0, 0.0), 30.0, Align::Centre, fake).unwrap();
+        assert!(String::from_utf8(c.content).unwrap().contains("1 0 0 -1 10 8 Tm"));
+    }
+
+    #[test]
+    fn long_word_stays_whole() {
+        let l = layout("abcdefgh ij", 10.0, &[], &ID, (0.0, 0.0), 20.0, Align::Left, fake).unwrap();
+        let t = String::from_utf8(l.content).unwrap();
+        assert_eq!(t.matches(" Tm ").count(), 2, "{t}");
+    }
+
+    #[test]
     fn empty_lines_and_bad_size() {
-        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), fake).unwrap();
+        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2);
         assert!(t.contains("1 0 0 -1 0 32 Tm"), "{t}");
-        assert!(layout("a", 0.0, &[], &ID, (0.0, 0.0), fake).is_err());
+        assert!(layout("a", 0.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).is_err());
     }
 }
