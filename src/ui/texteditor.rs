@@ -216,7 +216,7 @@ fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
 /// The edits that change something, `None` when there are none.
 fn result(edits: &[BoxEdit], added: &[NewBox], redact: &[textedit::Redact]) -> Option<Arc<TextEdits>> {
     let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || e.text.is_some() || !textedit::is_identity(&e.t)).cloned().collect();
-    (!boxes.is_empty() || !added.is_empty() || !redact.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec(), redact: redact.to_vec(), raw: None }))
+    (!boxes.is_empty() || !added.is_empty() || !redact.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec(), redact: redact.to_vec(), pics: Vec::new(), raw: None }))
 }
 
 /// Corners of box `b` under matrix `t`, on the screen: top left, top right, bottom right, bottom left.

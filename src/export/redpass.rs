@@ -31,8 +31,8 @@ pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -
     if e.redact.is_empty() {
         return textedit::edited_content(src, e);
     }
-    let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new(), raw: None };
-    let ((content, before, font_cuts), fonts) = if first.boxes.is_empty() && first.added.is_empty() {
+    let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new(), pics: e.pics.clone(), raw: None };
+    let ((content, before, font_cuts), fonts) = if first.boxes.is_empty() && first.added.is_empty() && first.pics.is_empty() {
         (textedit::remove_under(src, &e.redact)?, Vec::new())
     } else {
         let edited = textedit::edited_content(src, &first)?;

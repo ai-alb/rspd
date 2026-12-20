@@ -40,6 +40,8 @@ pub struct Found {
     pub hidden_calls: Vec<CallGlyphs>,
     /// The page's initial transform (user space to device), for the matrices of moved copies.
     pub init: [f64; 6],
+    /// Every `Do` of the page content (pictures and forms), for the picture tool (P2).
+    pub pics: Vec<super::pics::PicBox>,
 }
 
 struct Collect {
@@ -190,5 +192,8 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
         .map(|r| Run { x0: r.x0 / fw, x1: r.x1 / fw, y0: r.y0 / fh, y1: r.y1 / fh, size: r.size / fh, ..r })
         .collect();
     let boxes = group::boxes(group::lines(runs));
-    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, hidden_calls: dev.hidden_calls, init: page.initial_transform(true).to_kurbo().as_coeffs() })
+    let init = page.initial_transform(true).to_kurbo().as_coeffs();
+    // the same closed content `edited_content` edits, so the numbers of the objects agree
+    let pics = super::pics::scan(&super::walk::closed(page.page_stream().unwrap_or(&[])), &init).unwrap_or_default();
+    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, hidden_calls: dev.hidden_calls, init, pics })
 }

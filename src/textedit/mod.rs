@@ -9,7 +9,6 @@ mod find;
 mod group;
 #[allow(dead_code)]
 mod lex;
-#[allow(dead_code)] // read by the picture tool from P2 on (design.md "v7.3")
 mod pics;
 #[allow(dead_code)]
 mod walk;
@@ -29,6 +28,7 @@ mod typeset;
 mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
+pub use pics::{PicBox, PicEdit};
 pub use redapply::{cut_words, prove, CallGlyphs};
 pub use redfont::FontCut;
 pub use redimg::{do_names, new_name, Pic};
@@ -63,6 +63,10 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     // the page's drawing runs closed in `q` ... `Q`: a `cm` it never undoes would move and mirror what is added after it
     let content = walk::closed(page.page_stream().unwrap_or(&[]));
     let mut done = apply::apply(&content, &found.frames, &found.init, &edits.boxes)?;
+    // pictures and drawing objects (P2): the text edits add no `Do`, so the places of the objects are those of the page
+    if !edits.pics.is_empty() {
+        done.content = pics::apply(&done.content, &found.init, &edits.pics)?;
+    }
     for n in &edits.added {
         if n.text.trim().is_empty() || !n.size.is_finite() || n.size <= 0.0 {
             continue;

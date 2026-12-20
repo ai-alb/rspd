@@ -37,6 +37,8 @@ pub struct TextEdits {
     pub added: Vec<NewBox>,
     /// Black boxes (redaction R1): drawn over everything else. Cover only, nothing under them is removed yet.
     pub redact: Vec<Redact>,
+    /// Pictures and drawing objects (`Do`) moved, scaled, turned or deleted (picture tool P2, `pics.rs`).
+    pub pics: Vec<super::pics::PicEdit>,
     /// A content stream to write as it is (the proof of a redaction re-reads its own result, `export/redpass.rs`). Never
     /// set on a page of the model.
     pub raw: Option<Raw>,
