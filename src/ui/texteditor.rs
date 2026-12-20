@@ -120,6 +120,19 @@ const MIN_SCALE: f64 = 0.1;
 const MAX_SCALE: f64 = 10.0;
 /// Shift held: the turn snaps to steps of this many degrees.
 const SNAP_DEG: f64 = 15.0;
+/// Without Shift the turn is pulled to 0, 90, 180 and 270 degrees when it is this close (v8.3).
+const MAGNET_DEG: f64 = 6.0;
+
+/// `turn` (radians) pulled to the nearest quarter turn when it is within `MAGNET_DEG` of it.
+fn magnet(turn: f64) -> f64 {
+    let q = std::f64::consts::FRAC_PI_2;
+    let near = (turn / q).round() * q;
+    if (turn - near).abs() <= MAGNET_DEG.to_radians() {
+        near
+    } else {
+        turn
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Handle {
@@ -370,8 +383,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     edit.hist.track(&now, busy);
     // a box in hand: the picture is not asked for again, its text is drawn from the old one (ghost.rs)
     let in_hand = edit.grip.map(|g| g.i).or(edit.drag).is_some_and(|i| edit.ghosts.iter().any(|g| g.i == i)) || edit.drag_new.is_some_and(|k| edit.ghost_new.iter().any(|g| g.k == k));
+    // the ghost cuts glyphs out of the pixels of the picture on the screen (ghost.rs)
+    thumbs.keep_pixels(true);
     edit.live.update(&plain, &now, busy, in_hand);
     let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
+    let px = thumbs.pixels(edit.live.good_key());
     if !in_hand && (edit.live.ready() || undrawn) {
         edit.ghosts.clear();
         edit.ghost_new.clear();
@@ -450,14 +466,14 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
                         let corner = handles.as_ref().map_or(0, |g| cursor::nearest(g, p));
                         let t0 = matrix_of(&edit.edits, &b.calls);
-                        edit.hold(i, t0, ghost::ghostable(found, b));
+                        edit.hold(ctx, px.as_deref(), b, i, t0, ghost::ghostable(found, b), &v);
                         edit.grip = Some(Grip { handle, i, from, start, corner });
                         edit.error = None;
                     } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
                         // an added box moves with the pointer (E5)
                         edit.drag_new = Some(k);
                         let at = edit.added[k].at;
-                        edit.hold_new(k, at);
+                        edit.hold_new(ctx, px.as_deref(), k, at, &v);
                         edit.pick_new = Some(k);
                         edit.picked = None;
                         edit.error = None;
@@ -466,7 +482,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
                         if let Some((i, b)) = edit.drag.and_then(|i| found.boxes.get(i).map(|b| (i, b))) {
                             let t0 = matrix_of(&edit.edits, &b.calls);
-                            edit.hold(i, t0, ghost::ghostable(found, b));
+                            edit.hold(ctx, px.as_deref(), b, i, t0, ghost::ghostable(found, b), &v);
                             edit.picked = edit.drag;
                             edit.error = None;
                         }
@@ -494,6 +510,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                             if shift {
                                 let step = SNAP_DEG.to_radians();
                                 turn = (turn / step).round() * step;
+                            } else {
+                                turn = magnet(turn);
                             }
                             pose.turn = wrap(turn);
                         }
@@ -566,17 +584,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             if edit.adding {
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
             }
-            if let Some(pic) = thumb {
+            if thumb.is_some() {
                 for g in &edit.ghosts {
                     if let Some(b) = found.boxes.get(g.i).filter(|b| !deleted(&edit.edits, &b.calls)) {
-                        ghost::draw(&clip, pic, b, g, &matrix_of(&edit.edits, &b.calls), &v);
+                        ghost::draw(&clip, g, &matrix_of(&edit.edits, &b.calls), &v);
                     }
                 }
-            }
-            if let Some(pic) = thumb {
                 for g in &edit.ghost_new {
                     if let Some(n) = edit.added.get(g.k) {
-                        ghost::draw_new(&clip, pic, n, g, &v);
+                        ghost::draw_new(&clip, n, g, &v);
                     }
                 }
             }

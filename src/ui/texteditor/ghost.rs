@@ -1,56 +1,83 @@
-//! No lag while a box is moved, scaled or turned (v7.2, design.md "v7.2"). The picture of the page is made on other
-//! threads and comes late, so while a gesture goes on it is not asked for again. Instead the part of the old picture
-//! where the box was is cut out (as a textured quad: same picture, new corners) and drawn at the box's new place over a
-//! paper-white patch that hides the old place. When the picture with the finished edit is ready the ghost is dropped.
+//! No lag while a box is moved, scaled or turned (v7.2, design.md "v7.2"; text only since v8.3). The picture of the page is
+//! made on other threads and comes late, so while a gesture goes on it is not asked for again. Instead the glyphs of the
+//! box are cut out of the old picture (pixels that differ from the paper colour around them, nothing else), drawn at the
+//! box's new place, and the glyphs at the old place are painted over with the paper colour. The background (lines, fills)
+//! does not move and is not hidden. When the picture with the finished edit is ready the ghost is dropped.
 
 use super::*;
-use crate::thumbs::Thumb;
+use crate::thumbs::Pixels;
+use eframe::egui::{ColorImage, TextureHandle, TextureOptions};
+
+/// Glyphs cut out of a picture: two small textures for the same rectangle.
+#[derive(Clone)]
+pub(super) struct Cut {
+    /// The rectangle in page points: x0, y0, x1, y1.
+    rect: [f64; 4],
+    /// The glyphs, transparent elsewhere.
+    text: TextureHandle,
+    /// The paper colour where the glyphs were (a little wider than they are).
+    erase: TextureHandle,
+}
 
 /// A box whose text is drawn from the old picture: its matrix as that picture shows it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Ghost {
     pub i: usize,
     pub t0: Mat,
+    cut: Cut,
 }
 
 impl TextEdit {
     /// Notes that box `i` is being changed (`t0` = its matrix now). A box that already has a ghost keeps the first one:
-    /// the picture still shows it there. `ok` = false: no ghost (see `ghostable`), the picture is asked for again while the
-    /// drag goes on.
-    pub(super) fn hold(&mut self, i: usize, t0: Mat, ok: bool) {
-        if ok && !self.ghosts.iter().any(|g| g.i == i) {
-            self.ghosts.push(Ghost { i, t0 });
+    /// the picture still shows it there. No ghost when `ok` is false (see `ghostable`) or the glyphs cannot be cut out
+    /// (no pixels, a busy background): the picture is asked for again while the drag goes on.
+    pub(super) fn hold(&mut self, ctx: &egui::Context, px: Option<&Pixels>, b: &TextBox, i: usize, t0: Mat, ok: bool, v: &View) {
+        if !ok || self.ghosts.iter().any(|g| g.i == i) {
+            return;
+        }
+        let (r, pad) = (bounds(b, v), v.pad());
+        let local = [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)];
+        if let Some(cut) = px.and_then(|px| cut_out(ctx, px, local.map(|p| textedit::map(&t0, p)), v)) {
+            self.ghosts.push(Ghost { i, t0, cut });
         }
     }
 }
 
-/// A ghost cuts the box out of the old picture and hides the old place with a white patch: right on plain paper, wrong
-/// over a picture (the picture's background would move with the text and a white hole would be left). Not for a picture
-/// itself, nor for a box that overlaps one: those are drawn again from new pictures while the drag goes on (v7.9).
+/// A ghost cuts the glyphs of the box out of the old picture. Not for a picture itself, nor for a box that overlaps one:
+/// those are drawn again from new pictures while the drag goes on (v7.9).
 pub(super) fn ghostable(found: &Found, b: &TextBox) -> bool {
     let over = |o: &TextBox| o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1;
     !super::picks::is_pic(b) && !found.boxes.iter().any(|o| super::picks::is_pic(o) && over(o))
 }
 
 /// Draws the ghost of box `b`, now under matrix `now`.
-pub(super) fn draw(painter: &egui::Painter, pic: Thumb, b: &TextBox, g: &Ghost, now: &Mat, v: &View) {
-    let (r, pad) = (bounds(b, v), v.pad());
-    let local = [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)];
-    paint(painter, pic, local.map(|p| textedit::map(&g.t0, p)), local.map(|p| textedit::map(now, p)), v);
+pub(super) fn draw(painter: &egui::Painter, g: &Ghost, now: &Mat, v: &View) {
+    let r = g.cut.rect;
+    let old = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])];
+    let new = old.map(|p| textedit::unmap(&g.t0, p).map_or(p, |q| textedit::map(now, q)));
+    paint(painter, &g.cut, old, new, v);
 }
 
 /// An added box that is being moved: where it stood in the picture that is on the screen (v8.2).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct GhostNew {
     pub k: usize,
     pub at: (f64, f64),
+    cut: Cut,
 }
 
 impl TextEdit {
     /// Notes that added box `k`, now at `at`, is being moved. The first place is kept (the picture shows it there).
-    pub(super) fn hold_new(&mut self, k: usize, at: (f64, f64)) {
-        if !self.ghost_new.iter().any(|g| g.k == k) {
-            self.ghost_new.push(GhostNew { k, at });
+    pub(super) fn hold_new(&mut self, ctx: &egui::Context, px: Option<&Pixels>, k: usize, at: (f64, f64), v: &View) {
+        if self.ghost_new.iter().any(|g| g.k == k) {
+            return;
+        }
+        let Some(n) = self.added.get(k) else { return };
+        let pad = v.pad();
+        let (w, h) = (n.width, rows(n) * n.size * 1.2);
+        let from = [(-pad, -pad), (w + pad, -pad), (w + pad, h + pad), (-pad, h + pad)].map(|p| (at.0 + p.0, at.1 + p.1));
+        if let Some(cut) = px.and_then(|px| cut_out(ctx, px, from, v)) {
+            self.ghost_new.push(GhostNew { k, at, cut });
         }
     }
 }
@@ -62,22 +89,104 @@ fn rows(n: &NewBox) -> f64 {
     n.text.lines().map(|l| (l.chars().count() as f64 * em / n.width.max(1.0)).ceil().max(1.0)).sum::<f64>().max(1.0)
 }
 
-/// Draws the ghost of added box `n`: the part of the old picture where it stood, now at `n.at`.
-pub(super) fn draw_new(painter: &egui::Painter, pic: Thumb, n: &NewBox, g: &GhostNew, v: &View) {
-    let pad = v.pad();
-    let (w, h) = (n.width, rows(n) * n.size * 1.2);
-    let local = [(-pad, -pad), (w + pad, -pad), (w + pad, h + pad), (-pad, h + pad)];
-    paint(painter, pic, local.map(|p| (g.at.0 + p.0, g.at.1 + p.1)), local.map(|p| (n.at.0 + p.0, n.at.1 + p.1)), v);
+/// Draws the ghost of added box `n`: the glyphs of the old picture where it stood, now at `n.at`.
+pub(super) fn draw_new(painter: &egui::Painter, n: &NewBox, g: &GhostNew, v: &View) {
+    let r = g.cut.rect;
+    let old = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])];
+    let (dx, dy) = (n.at.0 - g.at.0, n.at.1 - g.at.1);
+    paint(painter, &g.cut, old, old.map(|p| (p.0 + dx, p.1 + dy)), v);
 }
 
-/// A white patch over `from` (page points) and the old picture's part there drawn at `to`.
-fn paint(painter: &egui::Painter, pic: Thumb, from: [(f64, f64); 4], to: [(f64, f64); 4], v: &View) {
-    painter.add(Shape::convex_polygon(from.map(|p| v.screen(p)).to_vec(), Color32::WHITE, Stroke::NONE));
-    let mut mesh = egui::Mesh::with_texture(pic.tex);
-    for (dest, p) in to.into_iter().zip(from) {
-        let uv = pos2((p.0 / f64::from(v.w_pt.max(1.0))) as f32, (p.1 / f64::from(v.h_pt.max(1.0))) as f32);
-        mesh.vertices.push(egui::epaint::Vertex { pos: v.screen(dest), uv, color: Color32::WHITE });
+/// The paper colour painted over the old glyphs at `old`, then the glyphs at `new`.
+fn paint(painter: &egui::Painter, cut: &Cut, old: [(f64, f64); 4], new: [(f64, f64); 4], v: &View) {
+    for (tex, at) in [(&cut.erase, old), (&cut.text, new)] {
+        let mut mesh = egui::Mesh::with_texture(tex.id());
+        for (k, p) in at.into_iter().enumerate() {
+            let uv = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)][k];
+            mesh.vertices.push(egui::epaint::Vertex { pos: v.screen(p), uv, color: Color32::WHITE });
+        }
+        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        painter.add(Shape::mesh(mesh));
     }
-    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-    painter.add(Shape::mesh(mesh));
+}
+
+/// Smallest difference from the paper colour that counts as glyph, and the difference that counts as full ink.
+const MIN_DIFF: i32 = 14;
+const FULL_DIFF: i32 = 200;
+/// More than this share of the rectangle differing from its border colour = busy background: no ghost.
+const BUSY: f64 = 0.6;
+/// Largest rectangle cut out, in pixels.
+const MAX_AREA: u64 = 16_000_000;
+
+/// Cuts the glyphs out of the rectangle that `from` (page points) covers in `px`. `None` when the rectangle is empty or
+/// huge, or its background is not one plain colour.
+fn cut_out(ctx: &egui::Context, px: &Pixels, from: [(f64, f64); 4], v: &View) -> Option<Cut> {
+    let (w, h) = (px.w as usize, px.h as usize);
+    if w == 0 || h == 0 || px.rgba.len() != w * h * 4 {
+        return None;
+    }
+    let (sx, sy) = (w as f64 / f64::from(v.w_pt.max(1.0)), h as f64 / f64::from(v.h_pt.max(1.0)));
+    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for p in from {
+        lo = (lo.0.min(p.0 * sx), lo.1.min(p.1 * sy));
+        hi = (hi.0.max(p.0 * sx), hi.1.max(p.1 * sy));
+    }
+    let x0 = lo.0.floor().clamp(0.0, w as f64) as usize;
+    let y0 = lo.1.floor().clamp(0.0, h as f64) as usize;
+    let x1 = hi.0.ceil().clamp(0.0, w as f64) as usize;
+    let y1 = hi.1.ceil().clamp(0.0, h as f64) as usize;
+    if x1 <= x0 + 1 || y1 <= y0 + 1 || ((x1 - x0) * (y1 - y0)) as u64 > MAX_AREA {
+        return None;
+    }
+    let at = |x: usize, y: usize| -> [i32; 3] {
+        let k = (y * w + x) * 4;
+        [i32::from(px.rgba[k]), i32::from(px.rgba[k + 1]), i32::from(px.rgba[k + 2])]
+    };
+    // the paper colour: the commonest colour on the border of the rectangle
+    let mut votes: std::collections::HashMap<[i32; 3], (u32, [i64; 3])> = std::collections::HashMap::new();
+    let mut vote = |c: [i32; 3]| {
+        let e = votes.entry([c[0] >> 3, c[1] >> 3, c[2] >> 3]).or_insert((0, [0; 3]));
+        e.0 += 1;
+        for k in 0..3 {
+            e.1[k] += i64::from(c[k]);
+        }
+    };
+    for x in x0..x1 {
+        vote(at(x, y0));
+        vote(at(x, y1 - 1));
+    }
+    for y in y0..y1 {
+        vote(at(x0, y));
+        vote(at(x1 - 1, y));
+    }
+    let (n, sum) = votes.values().max_by_key(|e| e.0).map(|e| (i64::from(e.0), e.1))?;
+    let bg = [(sum[0] / n) as i32, (sum[1] / n) as i32, (sum[2] / n) as i32];
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut text = Vec::with_capacity(cw * ch * 4);
+    let mut erase = Vec::with_capacity(cw * ch * 4);
+    let mut ink = 0usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let c = at(x, y);
+            let d = (c[0] - bg[0]).abs().max((c[1] - bg[1]).abs()).max((c[2] - bg[2]).abs());
+            let a = if d < MIN_DIFF { 0 } else { (d * 255 / FULL_DIFF).min(255) };
+            if a > 0 {
+                ink += 1;
+            }
+            // colour of the glyph without the paper that shows through its soft edge
+            let un = |k: usize| (bg[k] + (c[k] - bg[k]) * 255 / a.max(1)).clamp(0, 255) as u8;
+            if a > 0 {
+                text.extend_from_slice(&[un(0), un(1), un(2), a as u8]);
+                erase.extend_from_slice(&[bg[0] as u8, bg[1] as u8, bg[2] as u8, (a * 2).min(255) as u8]);
+            } else {
+                text.extend_from_slice(&[0, 0, 0, 0]);
+                erase.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    if ink as f64 > BUSY * (cw * ch) as f64 {
+        return None;
+    }
+    let make = |name: &str, rgba: &[u8]| ctx.load_texture(name, ColorImage::from_rgba_unmultiplied([cw, ch], rgba), TextureOptions::LINEAR);
+    Some(Cut { rect: [x0 as f64 / sx, y0 as f64 / sy, x1 as f64 / sx, y1 as f64 / sy], text: make("ghost text", &text), erase: make("ghost erase", &erase) })
 }

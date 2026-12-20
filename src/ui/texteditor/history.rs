@@ -162,6 +162,11 @@ impl Live {
         };
     }
 
+    /// Key of the last picture that was ready (the one on the screen).
+    pub fn good_key(&self) -> u64 {
+        self.good
+    }
+
     /// True when the picture on the screen is the one of the state asked for.
     pub fn ready(&self) -> bool {
         self.good == self.page.key

@@ -81,6 +81,16 @@ pub struct Thumbs {
     entries: HashMap<u64, Entry>,
     frame: u64,
     ctx: egui::Context,
+    /// Pixels of the pictures that are kept (the text tool asks for them, `keep_pixels`); `ghost.rs` cuts text out of them.
+    pixels: HashMap<u64, Arc<Pixels>>,
+    keep_px: bool,
+}
+
+/// A rendered picture as RGBA bytes (not premultiplied).
+pub struct Pixels {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
 }
 
 impl Thumbs {
@@ -97,7 +107,7 @@ impl Thumbs {
             let (shared, tx, ctx) = (shared.clone(), tx.clone(), ctx.clone());
             std::thread::spawn(move || worker(&shared, &tx, &ctx));
         }
-        Self { shared, results, entries: HashMap::new(), frame: 0, ctx: ctx.clone() }
+        Self { shared, results, entries: HashMap::new(), frame: 0, ctx: ctx.clone(), pixels: HashMap::new(), keep_px: false }
     }
 
     /// Start of a frame: takes finished results (a few per frame) and makes their textures.
@@ -112,6 +122,9 @@ impl Thumbs {
                 Some((w, h, rgba)) if w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4 => {
                     let image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                     let tex = self.ctx.load_texture("thumb", image, TextureOptions::LINEAR);
+                    if self.keep_px {
+                        self.pixels.insert(done.id, Arc::new(Pixels { w, h, rgba }));
+                    }
                     Entry::Ready { tex, bucket: done.bucket, px: [w, h], used: self.frame }
                 }
                 // a failed larger render keeps the good smaller picture (R50); its bucket is raised, so no retry loop
@@ -137,6 +150,23 @@ impl Thumbs {
         }
     }
 
+    /// The text tool wants the pixels of the pictures it keeps (`on`); off drops them.
+    pub fn keep_pixels(&mut self, on: bool) {
+        if on && !self.keep_px {
+            // the pictures made before were not kept: make them again
+            self.entries.clear();
+        }
+        self.keep_px = on;
+        if !on {
+            self.pixels.clear();
+        }
+    }
+
+    /// The pixels of picture `id`, when they were kept.
+    pub fn pixels(&self, id: u64) -> Option<Arc<Pixels>> {
+        self.pixels.get(&id).cloned()
+    }
+
     /// True when rendering this page failed (at the width asked for last).
     pub fn failed(&self, id: u64) -> bool {
         matches!(self.entries.get(&id), Some(Entry::Failed { .. }))
@@ -145,11 +175,13 @@ impl Thumbs {
     /// Drops every texture but the one of page `id` (the preview holds one big picture at a time).
     pub fn keep_only(&mut self, id: u64) {
         self.entries.retain(|k, _| *k == id);
+        self.pixels.retain(|k, _| *k == id);
     }
 
     /// Drops every texture but the ones of pages `a` and `b` (the text tool keeps the old picture until the new one is ready).
     pub fn keep_two(&mut self, a: u64, b: u64) {
         self.entries.retain(|k, _| *k == a || *k == b);
+        self.pixels.retain(|k, _| *k == a || *k == b);
     }
 
     /// The pages wanted now with the width each needs, nearest to the view first. Replaces the queue.
