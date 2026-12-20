@@ -19,11 +19,21 @@ pub const GAP: f32 = 12.0;
 const FULL_KEY: u64 = 1 << 63;
 /// Further bit for the picture without its straightening angle (the straighten tool turns it itself).
 const PLAIN_KEY: u64 = 1 << 62;
+/// Further bit for the whole PDF page of the crop tool (not the part kept).
+const WHOLE_KEY: u64 = 1 << 61;
 
 /// A page of the whole stored picture, with its own thumbnail key. Built once when a tool opens (R40), not per frame.
 /// `None` for a page that is not a picture.
 pub fn full_page(page: &Page) -> Option<Arc<Page>> {
     page.cropped(page.key ^ FULL_KEY, None).map(Arc::new)
+}
+
+/// The whole PDF page as it is, without its straightening angle and without the part kept by the crop tool: what the crop
+/// tool of a PDF page draws. `None` for a page that is not a PDF page, or has text edits.
+pub fn whole_page(page: &Page) -> Option<Arc<Page>> {
+    let mut whole = page.kept(page.key ^ FULL_KEY ^ WHOLE_KEY, None)?;
+    whole.skew = 0;
+    Some(Arc::new(whole))
 }
 
 /// As `full_page`, but without the straightening angle the page has: the picture as stored, or the PDF page as it is.

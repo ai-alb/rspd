@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::crop::Crop;
+use super::keep::Keep;
 use super::natsort;
 use super::page::{Item, Page, PageSrc};
 
@@ -85,6 +86,23 @@ pub fn set_crop(items: &mut [Item], i: usize, crop: Option<Crop>, next_id: &mut 
         return false;
     }
     let Some(page) = item.page.cropped(*next_id, crop) else {
+        return false;
+    };
+    *next_id += 1;
+    item.page = Arc::new(page);
+    true
+}
+
+/// Card `i` keeps only `keep` of its PDF page (`None` = the whole page again): the card gets a new page, turn and selection
+/// stay. False when the card is not a PDF page without text edits or the part is the one it has.
+pub fn set_keep(items: &mut [Item], i: usize, keep: Option<Keep>, next_id: &mut u64) -> bool {
+    let Some(item) = items.get_mut(i) else {
+        return false;
+    };
+    if item.page.keep == keep {
+        return false;
+    }
+    let Some(page) = item.page.kept(*next_id, keep) else {
         return false;
     };
     *next_id += 1;

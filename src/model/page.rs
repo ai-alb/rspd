@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use super::crop::Crop;
+use super::keep::Keep;
 use super::source::{Source, SourceKind};
 use crate::textedit::TextEdits;
 
@@ -29,6 +30,8 @@ pub struct Page {
     pub h: f32,
     /// The part of a picture that is kept (a picture page only). A crop is a new page: a `Page` never changes.
     pub crop: Option<Crop>,
+    /// The part of a PDF page that is kept (the rest is hidden, I12 for PDF pages); `w` and `h` are its size. A crop is a new page.
+    pub keep: Option<Keep>,
     /// Turn that straightens a scanned page, in hundredths of a degree, clockwise, 0 = none (not a blank page).
     /// A picture is turned whole (same canvas size) before the crop, so a crop stays valid; a PDF page keeps its box and its
     /// content is turned about the middle. A new angle is a new page.
@@ -43,7 +46,7 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
-        Self { id, key: id, src, w, h, crop: None, skew: 0, edits: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+        Self { id, key: id, src, w, h, crop: None, keep: None, skew: 0, edits: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
     /// A copy for a duplicated card: same source, size, thumbnail key and badge (when read already), new id.
@@ -51,6 +54,7 @@ impl Page {
         let mut copy = Self::new(id, self.src.clone(), self.w, self.h);
         copy.key = self.key;
         copy.crop = self.crop;
+        copy.keep = self.keep;
         copy.skew = self.skew;
         copy.edits = self.edits.clone();
         if let Some(badge) = self.badge.get() {
@@ -88,6 +92,25 @@ impl Page {
         Some(page)
     }
 
+    /// Size of the whole PDF page as shown: what `keep` was cut from, else `w` x `h`.
+    pub fn whole_size(&self) -> (f32, f32) {
+        self.keep.map_or((self.w, self.h), |k| (k.fw, k.fh))
+    }
+
+    /// A new page of the same PDF page keeping only `keep` (`None` = the whole page again), same straightening, new id and
+    /// own thumbnail key. `None` unless this is a PDF page without text edits (the two do not combine yet).
+    pub fn kept(&self, id: u64, keep: Option<Keep>) -> Option<Self> {
+        if !matches!(self.src, PageSrc::Pdf { .. }) || self.edits.is_some() {
+            return None;
+        }
+        let (fw, fh) = self.whole_size();
+        let (w, h) = keep.map_or((fw, fh), |k| (k.w, k.h));
+        let mut page = Self::new(id, self.src.clone(), w, h);
+        page.keep = keep;
+        page.skew = self.skew;
+        Some(page)
+    }
+
     /// The straightening turn in degrees (clockwise), 0 for none.
     pub fn skew_deg(&self) -> f32 {
         f32::from(self.skew) / 100.0
@@ -106,6 +129,7 @@ impl Page {
         }
         let mut page = Self::new(id, self.src.clone(), self.w, self.h);
         page.crop = self.crop;
+        page.keep = self.keep;
         page.skew = skew;
         page.edits = self.edits.clone();
         Some(page)
@@ -118,6 +142,7 @@ impl Page {
             return None;
         }
         let mut page = Self::new(id, self.src.clone(), self.w, self.h);
+        page.keep = self.keep;
         page.skew = self.skew;
         page.edits = edits;
         Some(page)
