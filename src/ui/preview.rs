@@ -6,6 +6,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
 use super::straightener::{self, StraightenEdit};
+use super::texteditor::{self, TextEdit};
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
 use super::look::{self, Role};
@@ -26,11 +27,13 @@ pub struct PvView {
     pub split: Option<SplitEdit>,
     /// The straighten tool is open on this page.
     pub straighten: Option<StraightenEdit>,
+    /// The text tool is open on this page.
+    pub text: Option<TextEdit>,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, text: None }
     }
 }
 
@@ -72,6 +75,7 @@ enum Act {
     Crop,
     Split,
     Straighten,
+    Text,
 }
 
 /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
@@ -143,6 +147,16 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
         };
     }
+    // and the text tool
+    if let Some(edit) = view.text.as_mut() {
+        return match texteditor::show(ctx, thumbs, item, edit) {
+            texteditor::Outcome::Stay => Answer::Waiting,
+            texteditor::Outcome::Close => {
+                view.text = None;
+                Answer::Waiting
+            }
+        };
+    }
     let screen = ctx.content_rect();
     let page = &item.page;
     let caption = match page.pdf_page_no() {
@@ -199,6 +213,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let mut open_crop = false;
     let mut open_split = false;
     let mut open_straighten = false;
+    let mut open_text = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -231,7 +246,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
         let is_picture = matches!(page.src, PageSrc::Image { .. });
-        let row: [(&str, Option<Glyph>, &str, bool, Act); 10] = [
+        let row: [(&str, Option<Glyph>, &str, bool, Act); 11] = [
             ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
             ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
             ("Next", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
@@ -241,6 +256,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
             ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
             ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
+            ("Edit text", None, "See the text boxes of this PDF page (changing text comes in the next versions)", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Text),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
@@ -260,6 +276,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
                     Act::Crop => open_crop = true,
                     Act::Split => open_split = true,
                     Act::Straighten => open_straighten = true,
+                    Act::Text => open_text = true,
                 }
             }
             x += w + 8.0;
@@ -285,6 +302,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     } else if open_straighten {
         *view = PvView::default();
         view.straighten = StraightenEdit::start(page);
+        ctx.request_repaint();
+    } else if open_text {
+        *view = PvView::default();
+        view.text = TextEdit::start(page);
         ctx.request_repaint();
     } else if fit_again {
         *view = PvView::default();

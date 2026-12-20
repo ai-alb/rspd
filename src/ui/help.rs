@@ -71,6 +71,7 @@ fn rows(km: &KeyMap) -> Vec<(Vec<String>, String)> {
         (vec![own("Crop")], own("in the preview: keep part of a picture; Auto trim puts the rectangle on the content (Enter: apply, Esc: cancel). Select menu: Trim pages does it for many")),
         (vec![own("Split")], own("in the preview: cut a picture in two pages; Auto fold puts the line on the fold (Enter, Esc)")),
         (vec![own("Straighten")], own("in the preview: turn a tilted picture straight, by hand or Auto (Enter, Esc). Select menu: Straighten pages does it for many, PDF pages too (there only the Select menu)")),
+        (vec![own("Edit text")], own("in the preview, PDF pages: outlines the text boxes of the page, click one to see it (read only for now; Esc closes)")),
         (vec![own("Esc")], own("cancel a drag, clear the selection")),
         (vec![k(Act::Help)], own("this help")),
         (vec![own("F1")], own("this help")),

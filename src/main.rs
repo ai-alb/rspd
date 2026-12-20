@@ -9,6 +9,7 @@ mod keys;
 mod model;
 mod settings;
 mod straighten;
+mod textedit;
 mod thumbs;
 mod ui;
 
