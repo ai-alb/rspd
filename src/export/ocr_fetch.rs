@@ -111,8 +111,12 @@ fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), S
             return Err(format!("{name} is missing or too small in the runtime file."));
         }
         let to = dir.join(name);
-        // a copy, then the old one is replaced: rename over a file the app has loaded would fail either way
-        std::fs::copy(&from, &to).map_err(|e| format!("Could not write {}: {e}", to.display()))?;
+        // copied to a `.part` file first: a stop half way must not leave a short dll under the real name
+        let part = PathBuf::from(format!("{}.part", to.display()));
+        if let Err(e) = std::fs::copy(&from, &part).and_then(|_| std::fs::rename(&part, &to)) {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("Could not write {}: {e}", to.display()));
+        }
     }
     Ok(())
 }
