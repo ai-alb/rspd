@@ -106,12 +106,19 @@ pub const CANCELLED: &str = "Cancelled";
 
 /// Writes the PDF to `w` as it is made (R8: the file is never whole in memory) and returns its size.
 /// `progress(done, total)` is called before each page; return false to stop. On `Err` what `w` got is garbage.
+/// What an export left out (shown in its note): links (I2) and bookmarks (R6a).
+#[derive(Default)]
+pub struct Left {
+    pub links: usize,
+    pub marks: usize,
+}
+
 /// `dropped` is increased by the number of links left out (I2: not allowed, or their page is not in the file).
-pub fn build(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped: &mut usize, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
+pub fn build(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped: &mut Left, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
     crate::guard::run(|| build_pdf(list, o, w, dropped, progress)).unwrap_or_else(|_| Err("A page could not be copied (internal error). Nothing was saved.".to_owned()))
 }
 
-fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped: &mut usize, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
+fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped: &mut Left, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<u64, String> {
     let mut out = Sink::new(w);
     let mut alloc = Alloc::new();
     let catalog = alloc.next();
@@ -177,7 +184,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let place = place::place(src_page, *own, o, page.skew_deg());
                 // black boxes (R5b): links under one are left out
                 let covered = page.edits.as_ref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
-                let annots = copier.links(&mut out, &mut alloc, src_page, &targets, dropped, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
+                let annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
                     (Some(t), None) => t.get(page, *own).and_then(|pt| {
@@ -298,6 +305,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
             c.outline(&targets, &cut, &mut tree_out);
         }
     }
+    dropped.marks += tree_out.lost;
     let outlines = outline::write(&mut out, &mut alloc, &tree_out)?;
     {
         let mut cat = out.catalog(catalog);

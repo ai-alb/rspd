@@ -11,6 +11,6 @@ pub fn bytes(page: &Page) -> Result<Vec<u8>, String> {
     let mut one = Page::new(0, page.src.clone(), page.w, page.h);
     one.edits = page.edits.clone();
     let mut out = Vec::new();
-    pdf::build(&[(Arc::new(one), 0)], &Options::default(), &mut out, &mut 0, &mut |_, _| true)?;
+    pdf::build(&[(Arc::new(one), 0)], &Options::default(), &mut out, &mut Default::default(), &mut |_, _| true)?;
     Ok(out)
 }

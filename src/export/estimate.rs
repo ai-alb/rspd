@@ -25,7 +25,7 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn 
     let mut total = 0.0_f64;
     if !copied.is_empty() {
         let mut size = Count(0);
-        pdf::build(&copied, &Options::default(), &mut size, &mut 0, &mut |_, _| !stop()).ok()?;
+        pdf::build(&copied, &Options::default(), &mut size, &mut Default::default(), &mut |_, _| !stop()).ok()?;
         total += size.0 as f64;
     } else {
         // header, catalog and page tree of a file with only pictures

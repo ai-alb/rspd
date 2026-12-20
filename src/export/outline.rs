@@ -53,6 +53,8 @@ struct Item {
 pub struct Out {
     items: Vec<Item>,
     top: Vec<usize>,
+    /// Bookmarks left out because of a black box: their title quotes cut text, or their page has a box (R6a).
+    pub lost: usize,
 }
 
 fn read_item(d: &Dict<'_>, parent: Option<usize>, names: &mut Names<'_>) -> Node {
@@ -149,6 +151,12 @@ pub fn collect(pdf: &Pdf, names: &mut Names<'_>, source: u64, targets: &Targets,
     let mut dead = vec![false; n];
     for i in 0..n {
         dead[i] = quotes(&nodes[i].title, cut) || nodes[i].parent.is_some_and(|p| dead[p]);
+    }
+    for i in 0..n {
+        let boxed = matches!(&nodes[i].go, Go::Page(d) if targets.get(source, d.page).is_some() && targets.covered(source, d.page));
+        if dead[i] || boxed {
+            out.lost += 1;
+        }
     }
     for i in (0..n).rev() {
         let own = !dead[i]

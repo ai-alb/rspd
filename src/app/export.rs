@@ -180,13 +180,16 @@ impl App {
 
     fn export_done(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Saved { path, pages, files, bytes, made, dropped } => {
+            Outcome::Saved { path, pages, files, bytes, made, dropped, marks } => {
                 let s = if pages == 1 { "" } else { "s" };
                 let mut note = if self.items.iter().any(|item| item.page.pdf_page_no().is_some()) {
                     " Form fields of the source PDFs are not carried over.".to_owned()
                 } else {
                     String::new()
                 };
+                if marks > 0 {
+                    note.push_str(&format!(" {marks} bookmark{} left out (under a black box, or quoting text that was cut).", if marks == 1 { "" } else { "s" }));
+                }
                 // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
                 if dropped > 0 {
                     note.push_str(&format!(" {dropped} link{} left out (page not in the file, not allowed, or under a black box).", if dropped == 1 { "" } else { "s" }));
