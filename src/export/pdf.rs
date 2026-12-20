@@ -202,7 +202,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                             x.finish();
                             images.push((crate::textedit::new_name(k), id));
                         }
-                        Some(Edit { stream, fonts, images, dropped: done.replaced.clone() })
+                        // scrub mode (R6a): the XObjects this page does not draw are not copied
+                        let used = if scrub { Some(crate::textedit::do_names(&done.content)) } else { None };
+                        Some(Edit { stream, fonts, images, dropped: done.replaced.clone(), used })
                     }
                     None => None,
                 };

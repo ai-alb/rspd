@@ -52,6 +52,8 @@ pub struct Edit {
     pub images: Vec<(String, Ref)>,
     /// Names of the page's own pictures that are not written (their pixels must not stay in the file).
     pub dropped: Vec<Vec<u8>>,
+    /// Scrub mode (R6a): names the new content draws with `Do`; XObjects of the page with other names are left out.
+    pub used: Option<Vec<Vec<u8>>>,
 }
 
 /// What a link does, after the safety filter.
@@ -241,6 +243,7 @@ impl<'a> Copier<'a> {
         }
         let images: Vec<(&[u8], Ref)> = edited.as_ref().map(|e| e.images.iter().map(|(n, r)| (n.as_bytes(), *r)).collect()).unwrap_or_default();
         let dropped: &[Vec<u8>] = edited.as_ref().map_or(&[][..], |e| e.dropped.as_slice());
+        let used: Option<&[Vec<u8>]> = edited.as_ref().and_then(|e| e.used.as_deref());
         let mut w = out.page(id);
         w.parent(parent);
         match place {
@@ -314,7 +317,7 @@ impl<'a> Copier<'a> {
         match raw.get_raw::<Object<'_>>(b"Resources") {
             Some(value) => match raw.get::<Dict<'_>>(b"Resources") {
                 // the own entry is rewritten (not shared) so the fonts can be added to it
-                Some(d) if !fonts.is_empty() || !images.is_empty() || !dropped.is_empty() => self.resources_with_fonts(&d, w.insert(Name(b"Resources")), alloc, &fonts, &images, dropped),
+                Some(d) if !fonts.is_empty() || !images.is_empty() || !dropped.is_empty() || used.is_some() => self.resources_with_fonts(&d, w.insert(Name(b"Resources")), alloc, &fonts, &images, dropped, used),
                 _ => self.value(value, w.insert(Name(b"Resources")), alloc, 0),
             },
             None => {
@@ -332,8 +335,8 @@ impl<'a> Copier<'a> {
                 ] {
                     if key == font_key && !fonts.is_empty() {
                         self.dict_with_fonts(dict, d.insert(Name(key)), alloc, 0, &fonts);
-                    } else if key == b"XObject" && (!images.is_empty() || !dropped.is_empty()) {
-                        self.dict_with_names(dict, d.insert(Name(key)), alloc, 0, &images, dropped);
+                    } else if key == b"XObject" && (!images.is_empty() || !dropped.is_empty() || used.is_some()) {
+                        self.dict_with_names(dict, d.insert(Name(key)), alloc, 0, &images, dropped, used);
                     } else if !dict.is_empty() {
                         self.dict(dict, d.insert(Name(key)), alloc, 0, false);
                     }
@@ -425,7 +428,7 @@ impl<'a> Copier<'a> {
     }
 
     /// The page resources `d` with the fonts added (a font group of the source is kept).
-    fn resources_with_fonts(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, fonts: &[(&[u8], Ref)], images: &[(&[u8], Ref)], dropped: &[Vec<u8>]) {
+    fn resources_with_fonts(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, fonts: &[(&[u8], Ref)], images: &[(&[u8], Ref)], dropped: &[Vec<u8>], used: Option<&[Vec<u8>]>) {
         let mut w = obj.dict();
         let mut has_fonts = false;
         let mut has_xobjects = false;
@@ -433,9 +436,9 @@ impl<'a> Copier<'a> {
             if &*key == b"Parent" {
                 continue;
             }
-            if &*key == b"XObject" && (!images.is_empty() || !dropped.is_empty()) {
+            if &*key == b"XObject" && (!images.is_empty() || !dropped.is_empty() || used.is_some()) {
                 if let Some(group) = d.get::<Dict<'_>>(b"XObject") {
-                    self.dict_with_names(&group, w.insert(Name(&key)), alloc, 1, images, dropped);
+                    self.dict_with_names(&group, w.insert(Name(&key)), alloc, 1, images, dropped, used);
                     has_xobjects = true;
                     continue;
                 }
@@ -465,10 +468,12 @@ impl<'a> Copier<'a> {
 
     /// An `XObject` group `d` without the entries named in `dropped`, with `images` added (an entry of the same name is
     /// replaced). Leaving a dropped picture out keeps its pixels out of the file (R3c).
-    fn dict_with_names(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize, images: &[(&[u8], Ref)], dropped: &[Vec<u8>]) {
+    fn dict_with_names(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize, images: &[(&[u8], Ref)], dropped: &[Vec<u8>], used: Option<&[Vec<u8>]>) {
         let mut w = obj.dict();
+        // a drawn form without own `Resources` uses the page's (hayro form.rs): then nothing is pruned
+        let used = used.filter(|u| u.iter().all(|n| !d.get::<Stream<'_>>(n.as_slice()).is_some_and(|s| s.dict().get::<[f32; 4]>(b"BBox").is_some() && s.dict().get::<Dict<'_>>(b"Resources").is_none())));
         for (key, value) in d.entries() {
-            if &*key == b"Parent" || dropped.iter().any(|n| n.as_slice() == &*key) || images.iter().any(|(n, _)| *n == &*key) {
+            if &*key == b"Parent" || dropped.iter().any(|n| n.as_slice() == &*key) || images.iter().any(|(n, _)| *n == &*key) || used.is_some_and(|u| !u.iter().any(|n| n.as_slice() == &*key)) {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, depth);

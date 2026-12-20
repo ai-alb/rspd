@@ -87,6 +87,21 @@ pub fn scan(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<ImgScan, String> {
     Ok(ImgScan { hits })
 }
 
+/// Names of all XObjects the content `d` draws with `Do` (R6a: the rest of the page's XObject group is not copied).
+pub fn do_names(d: &[u8]) -> Vec<Vec<u8>> {
+    let mut v: Vec<Vec<u8>> = Vec::new();
+    for i in super::lex::parse(d) {
+        if i.op == b"Do" {
+            if let Some(super::lex::Arg::Name(n)) = i.args.first() {
+                if !v.contains(n) {
+                    v.push(n.clone());
+                }
+            }
+        }
+    }
+    v
+}
+
 /// Paints black every pixel of `rgb` (`w` x `h`, 3 bytes a pixel, first row = top of the picture) whose square meets a
 /// box. `dev` = unit square of the picture to device space. Returns the number of pixels painted.
 pub fn paint(rgb: &mut [u8], w: usize, h: usize, dev: &Mat, rects: &[Redact]) -> Result<usize, String> {
@@ -252,6 +267,12 @@ mod tests {
         let mut p = vec![255u8; 4 * 4 * 3];
         let n = paint(&mut p, 4, 4, &[0.0, 4.0, -4.0, 0.0, 4.0, 0.0], &[red(0.0, 0.0, 1.0, 1.0)]).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn do_names_lists_each_once() {
+        let n = do_names(b"q /Im1 Do Q /Fm2 Do /Im1 Do BT (x) Tj ET");
+        assert_eq!(n, vec![b"Im1".to_vec(), b"Fm2".to_vec()]);
     }
 
     #[test]

@@ -26,7 +26,7 @@ mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
 pub use redapply::{prove, CallGlyphs};
-pub use redimg::{new_name, Pic};
+pub use redimg::{do_names, new_name, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
 pub use fontembed::{EditFont, FAMILY_NAMES};
