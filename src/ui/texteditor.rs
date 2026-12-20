@@ -1,17 +1,18 @@
 //! The Edit text tool of the page preview: the page with an outline round every text box the finder found. Click a box
-//! to see its text and size, drag it to move it, Delete removes it, Apply makes the edit a new page (E2c). Resize,
-//! rotate and changing the text come later (E2d, E3).
+//! to see its text and size, drag it to move it, drag a corner to scale it, drag the round handle to turn it (E2d),
+//! Delete removes it, Apply makes the edit a new page (E2c). Reflow and changing the text come later (E3, E4).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eframe::egui::{self, pos2, Color32, Id, Key, Order, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 
 use super::glyph::Glyph;
 use super::look::Role;
 use super::stage::{self, Btn};
+use super::theme;
 use crate::model::page::{Item, Page, PageSrc};
 use crate::model::source::SourceKind;
-use crate::textedit::{self, BoxEdit, Found, TextEdits};
+use crate::textedit::{self, BoxEdit, Found, Mat, Pose, TextBox, TextEdits};
 use crate::thumbs::Thumbs;
 
 /// The finder on its own thread.
@@ -34,6 +35,8 @@ pub struct TextEdit {
     edits: Vec<BoxEdit>,
     /// The box being dragged.
     drag: Option<usize>,
+    /// The handle being dragged (scale or turn of the picked box).
+    grip: Option<Grip>,
     /// Why the last Apply was refused.
     error: Option<String>,
 }
@@ -52,7 +55,59 @@ impl TextEdit {
         let mut plain = stage::plain_page(page)?;
         Arc::get_mut(&mut plain)?.edits = None;
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
-        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, drag: None, error: None })
+        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, drag: None, grip: None, error: None })
+    }
+}
+
+/// Pick-up radius of a handle, in screen points.
+const GRAB: f32 = 10.0;
+/// Size of a corner handle.
+const HANDLE: f32 = 9.0;
+/// How far the turn handle stands out above the box, in screen points.
+const TURN_OFFSET: f32 = 26.0;
+/// Scale limits of one box.
+const MIN_SCALE: f64 = 0.1;
+const MAX_SCALE: f64 = 10.0;
+/// Shift held: the turn snaps to steps of this many degrees.
+const SNAP_DEG: f64 = 15.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Handle {
+    Scale,
+    Turn,
+}
+
+/// A handle taken by the pointer: the box, its pose then, and the start distance (scale) or angle (turn) from the centre.
+#[derive(Clone, Copy)]
+struct Grip {
+    handle: Handle,
+    i: usize,
+    from: Pose,
+    start: f64,
+}
+
+/// Page to screen: the page's size in points and where the page is drawn.
+struct View {
+    fit: Rect,
+    w_pt: f32,
+    h_pt: f32,
+}
+
+impl View {
+    fn screen(&self, p: (f64, f64)) -> Pos2 {
+        pos2(self.fit.left() + p.0 as f32 / self.w_pt.max(1.0) * self.fit.width(), self.fit.top() + p.1 as f32 / self.h_pt.max(1.0) * self.fit.height())
+    }
+
+    fn point(&self, p: Pos2) -> (f64, f64) {
+        (
+            f64::from((p.x - self.fit.left()) / self.fit.width().max(1.0) * self.w_pt),
+            f64::from((p.y - self.fit.top()) / self.fit.height().max(1.0) * self.h_pt),
+        )
+    }
+
+    /// 1.5 screen points, in page points.
+    fn pad(&self) -> f64 {
+        f64::from(1.5 / self.fit.width().max(1.0) * self.w_pt)
     }
 }
 
@@ -60,55 +115,108 @@ fn slot(edits: &[BoxEdit], calls: &[usize]) -> Option<usize> {
     edits.iter().position(|e| e.calls == calls)
 }
 
-/// Move of a box in points (right, down).
-fn shift(edits: &[BoxEdit], calls: &[usize]) -> (f64, f64) {
-    slot(edits, calls).map_or((0.0, 0.0), |k| (edits[k].t[4], edits[k].t[5]))
+/// The box as the page has it, in page points: left, top, right, bottom.
+fn bounds(b: &TextBox, v: &View) -> [f64; 4] {
+    [f64::from(b.x0 * v.w_pt), f64::from(b.y0 * v.h_pt), f64::from(b.x1 * v.w_pt), f64::from(b.y1 * v.h_pt)]
+}
+
+fn centre(b: &TextBox, v: &View) -> (f64, f64) {
+    let r = bounds(b, v);
+    ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0)
+}
+
+fn matrix_of(edits: &[BoxEdit], calls: &[usize]) -> Mat {
+    slot(edits, calls).map_or(textedit::IDENTITY, |k| edits[k].t)
+}
+
+fn pose_of(edits: &[BoxEdit], b: &TextBox, v: &View) -> Pose {
+    textedit::pose(centre(b, v), &matrix_of(edits, &b.calls))
+}
+
+/// Gives box `b` the pose `p` (a new edit when it has none yet).
+fn put(edits: &mut Vec<BoxEdit>, b: &TextBox, p: &Pose, v: &View) {
+    let t = textedit::matrix(centre(b, v), p);
+    match slot(edits, &b.calls) {
+        Some(k) => edits[k].t = t,
+        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true }),
+    }
 }
 
 fn deleted(edits: &[BoxEdit], calls: &[usize]) -> bool {
     slot(edits, calls).is_some_and(|k| !edits[k].keep)
 }
 
-fn nudge(edits: &mut Vec<BoxEdit>, calls: &[usize], dx: f64, dy: f64) {
-    match slot(edits, calls) {
-        Some(k) => {
-            edits[k].t[4] += dx;
-            edits[k].t[5] += dy;
-        }
-        None => edits.push(BoxEdit { calls: calls.to_vec(), t: [1.0, 0.0, 0.0, 1.0, dx, dy], keep: true }),
-    }
+/// A box the person can change: the finder could read it and it is not deleted.
+fn editable(b: &TextBox, edits: &[BoxEdit]) -> bool {
+    b.lock.is_none() && !deleted(edits, &b.calls)
 }
 
 fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
     match slot(edits, calls) {
         Some(k) => edits[k].keep = false,
-        None => edits.push(BoxEdit { calls: calls.to_vec(), t: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], keep: false }),
+        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false }),
     }
 }
 
 /// The edits that change something, `None` when there are none.
 fn result(edits: &[BoxEdit]) -> Option<Arc<TextEdits>> {
-    let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || e.t[4].abs() > 0.01 || e.t[5].abs() > 0.01).cloned().collect();
+    let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || !textedit::is_identity(&e.t)).cloned().collect();
     (!boxes.is_empty()).then(|| Arc::new(TextEdits { boxes }))
 }
 
-/// Where box `b` is drawn: its place on the page, moved by its edit.
-fn box_rect(b: &textedit::TextBox, edits: &[BoxEdit], fit: Rect, w_pt: f32, h_pt: f32) -> Rect {
-    let (dx, dy) = shift(edits, &b.calls);
-    let (fx, fy) = (dx as f32 / w_pt.max(1.0), dy as f32 / h_pt.max(1.0));
-    Rect::from_min_max(pos2(fit.left() + (b.x0 + fx) * fit.width(), fit.top() + (b.y0 + fy) * fit.height()), pos2(fit.left() + (b.x1 + fx) * fit.width(), fit.top() + (b.y1 + fy) * fit.height()))
+/// Corners of box `b` under matrix `t`, on the screen: top left, top right, bottom right, bottom left.
+fn quad(b: &TextBox, t: &Mat, v: &View) -> [Pos2; 4] {
+    let (r, pad) = (bounds(b, v), v.pad());
+    [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)].map(|p| v.screen(textedit::map(t, p)))
+}
+
+/// Does screen point `p` lie in box `b` under matrix `t`?
+fn contains(b: &TextBox, t: &Mat, p: Pos2, v: &View) -> bool {
+    let Some(q) = textedit::unmap(t, v.point(p)) else { return false };
+    let (r, pad) = (bounds(b, v), v.pad());
+    q.0 >= r[0] - pad && q.0 <= r[2] + pad && q.1 >= r[1] - pad && q.1 <= r[3] + pad
 }
 
 /// The smallest box at `p` (boxes can lie inside each other).
-fn hit(found: &Found, edits: &[BoxEdit], p: egui::Pos2, fit: Rect, w_pt: f32, h_pt: f32) -> Option<usize> {
+fn hit(found: &Found, edits: &[BoxEdit], p: Pos2, v: &View) -> Option<usize> {
     found
         .boxes
         .iter()
         .enumerate()
-        .map(|(i, b)| (i, box_rect(b, edits, fit, w_pt, h_pt)))
-        .filter(|(_, r)| r.contains(p))
-        .min_by(|a, b| (a.1.width() * a.1.height()).total_cmp(&(b.1.width() * b.1.height())))
+        .filter_map(|(i, b)| {
+            let t = matrix_of(edits, &b.calls);
+            let r = bounds(b, v);
+            contains(b, &t, p, v).then(|| (i, (r[2] - r[0]) * (r[3] - r[1]) * (t[0] * t[3] - t[1] * t[2]).abs()))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
+}
+
+/// The handles of a box on the screen: its four corners (scale) and the turn handle above the top edge.
+fn grips(b: &TextBox, t: &Mat, v: &View) -> ([Pos2; 4], Pos2) {
+    let q = quad(b, t, v);
+    let (top, mid) = (q[0].lerp(q[1], 0.5), q[0].lerp(q[2], 0.5));
+    (q, top + (top - mid).normalized() * TURN_OFFSET)
+}
+
+fn handle_at(g: &([Pos2; 4], Pos2), p: Pos2) -> Option<Handle> {
+    if g.1.distance(p) <= GRAB {
+        Some(Handle::Turn)
+    } else if g.0.iter().any(|c| c.distance(p) <= GRAB) {
+        Some(Handle::Scale)
+    } else {
+        None
+    }
+}
+
+/// An angle in radians as -pi..=pi.
+fn wrap(a: f64) -> f64 {
+    let r = a.rem_euclid(std::f64::consts::TAU);
+    if r > std::f64::consts::PI {
+        r - std::f64::consts::TAU
+    } else {
+        r
+    }
 }
 
 /// Checks that the edits can be written for this page (the export would stop otherwise).
@@ -157,7 +265,7 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
 /// One line of the caption about the picked box.
 fn describe(found: &Found, picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("Edit text: {} text boxes found. Click one to see it, drag it to move it, Delete removes it.", found.boxes.len());
+        return format!("Edit text: {} text boxes found. Click one to see it, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it.", found.boxes.len());
     };
     let snippet: String = b.text.replace('\n', " ").chars().take(60).collect();
     let more = if b.text.chars().count() > 60 { "\u{2026}" } else { "" };
@@ -191,32 +299,80 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
 
         let mut caption = note;
         if let Some(found) = &found {
-            let (w_pt, h_pt) = (plain.w, plain.h);
+            let v = View { fit, w_pt: plain.w, h_pt: plain.h };
+            let shift = ctx.input(|i| i.modifiers.shift);
             let hover = ctx.input(|i| i.pointer.hover_pos());
-            let under = hover.and_then(|p| hit(found, &edit.edits, p, fit, w_pt, h_pt));
-            // drag: the box under the press moves with the pointer (a box that cannot be edited stays)
+            let under = hover.and_then(|p| hit(found, &edit.edits, p, &v));
+            // the handles of the picked box, where the pointer can take them
+            let picked_box = |edit: &TextEdit| edit.picked.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits));
+            let handles = picked_box(edit).map(|(_, b)| grips(b, &matrix_of(&edit.edits, &b.calls), &v));
+            let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p));
+            if let Some(h) = edit.grip.map(|g| g.handle).or(over_handle) {
+                ctx.set_cursor_icon(if h == Handle::Turn { CursorIcon::Grab } else { CursorIcon::ResizeNwSe });
+            }
+            // press: a handle of the picked box, else the box under the pointer (a box that cannot be edited stays)
             if bg.drag_started() {
-                let at = ctx.input(|i| i.pointer.press_origin()).and_then(|p| hit(found, &edit.edits, p, fit, w_pt, h_pt));
-                edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| b.lock.is_none() && !deleted(&edit.edits, &b.calls)));
-                if edit.drag.is_some() {
-                    edit.picked = edit.drag;
-                    edit.error = None;
+                edit.grip = None;
+                edit.drag = None;
+                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                    let taken = picked_box(edit).zip(handles.as_ref()).and_then(|((i, b), g)| handle_at(g, p).map(|h| (i, b, h)));
+                    if let Some((i, b, handle)) = taken {
+                        let from = pose_of(&edit.edits, b, &v);
+                        let (c, q) = (centre(b, &v), v.point(p));
+                        let (rx, ry) = (q.0 - (c.0 + from.dx), q.1 - (c.1 + from.dy));
+                        let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
+                        edit.grip = Some(Grip { handle, i, from, start });
+                        edit.error = None;
+                    } else {
+                        let at = hit(found, &edit.edits, p, &v);
+                        edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
+                        if edit.drag.is_some() {
+                            edit.picked = edit.drag;
+                            edit.error = None;
+                        }
+                    }
                 }
             }
-            if let (true, Some(b)) = (bg.dragged(), edit.drag.and_then(|i| found.boxes.get(i))) {
-                let d = bg.drag_delta();
-                nudge(&mut edit.edits, &b.calls, f64::from(d.x / fit.width().max(1.0) * w_pt), f64::from(d.y / fit.height().max(1.0) * h_pt));
+            if bg.dragged() {
+                if let Some((g, p)) = edit.grip.zip(bg.interact_pointer_pos()) {
+                    if let Some(b) = found.boxes.get(g.i) {
+                        let (c, q) = (centre(b, &v), v.point(p));
+                        let (rx, ry) = (q.0 - (c.0 + g.from.dx), q.1 - (c.1 + g.from.dy));
+                        let mut pose = g.from;
+                        if g.handle == Handle::Scale {
+                            if g.start > 1e-6 {
+                                pose.scale = (g.from.scale * rx.hypot(ry) / g.start).clamp(MIN_SCALE, MAX_SCALE);
+                            }
+                        } else {
+                            let mut turn = g.from.turn + (ry.atan2(rx) - g.start);
+                            if shift {
+                                let step = SNAP_DEG.to_radians();
+                                turn = (turn / step).round() * step;
+                            }
+                            pose.turn = wrap(turn);
+                        }
+                        put(&mut edit.edits, b, &pose, &v);
+                    }
+                } else if let Some(b) = edit.drag.and_then(|i| found.boxes.get(i)) {
+                    let d = bg.drag_delta();
+                    let mut pose = pose_of(&edit.edits, b, &v);
+                    pose.dx += f64::from(d.x / fit.width().max(1.0) * v.w_pt);
+                    pose.dy += f64::from(d.y / fit.height().max(1.0) * v.h_pt);
+                    put(&mut edit.edits, b, &pose, &v);
+                }
             }
             if bg.drag_stopped() {
                 edit.drag = None;
+                edit.grip = None;
             }
-            if bg.clicked() {
+            if bg.clicked() && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) {
                 edit.picked = under;
             }
             for (i, b) in found.boxes.iter().enumerate() {
-                let r = box_rect(b, &edit.edits, fit, w_pt, h_pt).expand(1.5);
+                let t = matrix_of(&edit.edits, &b.calls);
+                let q = quad(b, &t, &v);
                 let gone = deleted(&edit.edits, &b.calls);
-                let moved = shift(&edit.edits, &b.calls) != (0.0, 0.0);
+                let changed = !textedit::is_identity(&t);
                 let colour = if gone {
                     Color32::from_rgb(0xd0, 0x30, 0x30)
                 } else if b.lock.is_some() {
@@ -226,25 +382,49 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 };
                 let on = edit.picked == Some(i);
                 if on || under == Some(i) {
-                    clip.rect_filled(r, 0.0, colour.gamma_multiply(if on { 0.22 } else { 0.12 }));
+                    clip.add(Shape::convex_polygon(q.to_vec(), colour.gamma_multiply(if on { 0.22 } else { 0.12 }), Stroke::NONE));
                 }
-                if moved || gone {
+                if changed || gone {
                     // where the text was: a grey outline, and the page's picture of it stays until Apply
-                    let home = box_rect(b, &[], fit, w_pt, h_pt).expand(1.5);
-                    clip.rect_stroke(home, 0.0, Stroke::new(1.0, Color32::from_gray(140)), StrokeKind::Outside);
+                    let home = quad(b, &textedit::IDENTITY, &v);
+                    for k in 0..4 {
+                        clip.line_segment([home[k], home[(k + 1) % 4]], Stroke::new(1.0, Color32::from_gray(140)));
+                    }
                 }
-                clip.rect_stroke(r, 0.0, Stroke::new(if on { 2.0 } else { 1.0 }, colour), StrokeKind::Outside);
+                let line = Stroke::new(if on { 2.0 } else { 1.0 }, colour);
+                for k in 0..4 {
+                    clip.line_segment([q[k], q[(k + 1) % 4]], line);
+                }
                 if gone {
-                    clip.line_segment([r.left_top(), r.right_bottom()], Stroke::new(1.0, colour));
-                    clip.line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.0, colour));
+                    clip.line_segment([q[0], q[2]], Stroke::new(1.0, colour));
+                    clip.line_segment([q[3], q[1]], Stroke::new(1.0, colour));
+                }
+            }
+            // handles of the picked box, drawn from the edits as they are after this frame's drag
+            if let Some((_, b)) = picked_box(edit) {
+                let (corners, turn) = grips(b, &matrix_of(&edit.edits, &b.calls), &v);
+                let top = corners[0].lerp(corners[1], 0.5);
+                painter.line_segment([top, turn], Stroke::new(1.0, theme::ACCENT));
+                painter.circle(turn, HANDLE * 0.6, Color32::WHITE, Stroke::new(1.0, theme::ACCENT));
+                for c in corners {
+                    painter.rect(Rect::from_center_size(c, vec2(HANDLE, HANDLE)), 2.0, Color32::WHITE, Stroke::new(1.0, theme::ACCENT), StrokeKind::Outside);
                 }
             }
             caption = describe(found, edit.picked, plain.h);
             if let Some(b) = edit.picked.and_then(|i| found.boxes.get(i)) {
                 if deleted(&edit.edits, &b.calls) {
                     caption.push_str(" Deleted.");
-                } else if shift(&edit.edits, &b.calls) != (0.0, 0.0) {
-                    caption.push_str(" Moved.");
+                } else {
+                    let p = pose_of(&edit.edits, b, &v);
+                    if p.dx.hypot(p.dy) > 0.01 {
+                        caption.push_str(" Moved.");
+                    }
+                    if (p.scale - 1.0).abs() > 0.0005 {
+                        caption.push_str(&format!(" Scaled to {:.0}%.", p.scale * 100.0));
+                    }
+                    if p.turn.abs() > 0.0005 {
+                        caption.push_str(&format!(" Turned {:.0}\u{b0}.", p.turn.to_degrees()));
+                    }
                 }
             }
             if found.hidden > 0 {
@@ -259,12 +439,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         }
         stage::caption(&painter, screen, cap_y, caption);
         let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
-        let can_edit = pick.is_some_and(|b| b.lock.is_none() && !deleted(&edit.edits, &b.calls));
+        let can_edit = pick.is_some_and(|b| editable(b, &edit.edits));
         let has_edit = pick.is_some_and(|b| slot(&edit.edits, &b.calls).is_some());
         let row = [
             Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Make the page with these edits (Enter). The original text stays in the file as hidden text.", role: Role::Primary, enabled: true },
             Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text.", role: Role::Danger, enabled: can_edit },
-            Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was", role: Role::Secondary, enabled: has_edit },
+            Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         clicked = stage::button_row(ui, screen, cap_y, &row);
@@ -272,7 +452,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let (enter, del, esc) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Delete), i.key_pressed(Key::Escape)));
     let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
     if clicked == Some(1) || del {
-        if let Some(b) = pick.filter(|b| b.lock.is_none() && !deleted(&edit.edits, &b.calls)) {
+        if let Some(b) = pick.filter(|b| editable(b, &edit.edits)) {
             remove_box(&mut edit.edits, &b.calls);
         }
     }
