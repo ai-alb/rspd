@@ -78,6 +78,7 @@ enum Act {
     Split,
     Straighten,
     Text,
+    Black,
 }
 
 /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
@@ -220,6 +221,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let mut open_split = false;
     let mut open_straighten = false;
     let mut open_text = false;
+    let mut open_black = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -252,7 +254,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
         let is_picture = matches!(page.src, PageSrc::Image { .. });
-        let row: [(&str, Option<Glyph>, &str, bool, Act); 11] = [
+        let row: [(&str, Option<Glyph>, &str, bool, Act); 12] = [
             ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
             ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
             ("Next", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
@@ -262,7 +264,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
             ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
             ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
-            ("Edit text", None, "Move or delete the text boxes of this PDF page (changing the text comes in the next versions)", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Text),
+            ("Edit text", None, "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Text),
+            ("Black box", None, "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Black),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
@@ -283,6 +286,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
                     Act::Split => open_split = true,
                     Act::Straighten => open_straighten = true,
                     Act::Text => open_text = true,
+                    Act::Black => open_black = true,
                 }
             }
             x += w + 8.0;
@@ -311,7 +315,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         ctx.request_repaint();
     } else if open_text {
         *view = PvView::default();
-        view.text = TextEdit::start(page);
+        view.text = TextEdit::start(page, false);
+        ctx.request_repaint();
+    } else if open_black {
+        *view = PvView::default();
+        view.text = TextEdit::start(page, true);
         ctx.request_repaint();
     } else if fit_again {
         *view = PvView::default();

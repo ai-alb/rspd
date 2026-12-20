@@ -114,8 +114,9 @@ impl Live {
     }
 
     /// Asks for a new picture when the state changed (during a drag: not more often than `EVERY`).
-    pub fn update(&mut self, plain: &Arc<Page>, now: &Snap, busy: bool) {
-        if *now == self.asked || (busy && self.at.elapsed() < EVERY) {
+    /// `frozen` = a box is in hand: no new picture (its text is drawn from the old one, `ghost.rs`).
+    pub fn update(&mut self, plain: &Arc<Page>, now: &Snap, busy: bool, frozen: bool) {
+        if *now == self.asked || frozen || (busy && self.at.elapsed() < EVERY) {
             return;
         }
         self.asked = now.clone();
@@ -127,6 +128,11 @@ impl Live {
                 plain.with_edits(key, Some(edits)).map_or_else(|| plain.clone(), Arc::new)
             }
         };
+    }
+
+    /// True when the picture on the screen is the one of the state asked for.
+    pub fn ready(&self) -> bool {
+        self.good == self.page.key
     }
 
     /// The picture to draw, whether there is none at all, and whether the edits could not be drawn (the older picture is

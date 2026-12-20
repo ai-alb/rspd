@@ -16,11 +16,14 @@ use crate::model::source::SourceKind;
 use crate::textedit::{self, Align, BoxEdit, Found, Mat, NewBox, Pose, TextBox, TextEdits};
 use crate::thumbs::Thumbs;
 
+mod cursor;
+mod ghost;
 mod history;
 mod redact;
 mod scan;
 mod typing;
 mod zoom;
+use ghost::Ghost;
 use history::{Hist, Live};
 use redact::Reds;
 use scan::{lock_scan, Scan};
@@ -72,6 +75,10 @@ pub struct TextEdit {
     zoom_by: f32,
     /// Zoom and pan of the page (v7.0).
     zoom: Zoom,
+    /// Boxes whose text is drawn from the old picture while the new one is made (v7.2).
+    ghosts: Vec<Ghost>,
+    /// The Black box tool (v7.2): only black boxes can be drawn, picked and deleted; the text boxes are not shown.
+    black: bool,
 }
 
 fn lock(m: &Mutex<Load>) -> MutexGuard<'_, Load> {
@@ -80,7 +87,7 @@ fn lock(m: &Mutex<Load>) -> MutexGuard<'_, Load> {
 
 impl TextEdit {
     /// `None` unless the page is a PDF page.
-    pub fn start(page: &Page) -> Option<Self> {
+    pub fn start(page: &Page, black: bool) -> Option<Self> {
         if !matches!(page.src, PageSrc::Pdf { .. }) {
             return None;
         }
@@ -89,9 +96,10 @@ impl TextEdit {
         Arc::get_mut(&mut plain)?.edits = None;
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
-        let reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
+        let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
+        reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0 };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), black };
         me.hist = Hist::new(me.snap());
         Some(me)
     }
@@ -122,6 +130,8 @@ struct Grip {
     i: usize,
     from: Pose,
     start: f64,
+    /// The corner taken (scale), for the pointer shape.
+    corner: usize,
 }
 
 /// Page to screen: the page's size in points and where the page is drawn.
@@ -244,24 +254,6 @@ fn grips(b: &TextBox, t: &Mat, v: &View) -> ([Pos2; 4], Pos2) {
     (q, top + (top - mid).normalized() * TURN_OFFSET)
 }
 
-/// The resize arrow of the corner of the box nearest to `p`: along the line from the box's centre to that corner, as it
-/// stands on the screen (a turned box has other diagonals).
-fn corner_icon(g: &([Pos2; 4], Pos2), p: Pos2) -> CursorIcon {
-    let centre = g.0[0].lerp(g.0[2], 0.5);
-    let near = g.0.iter().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).copied().unwrap_or(centre);
-    let d = near - centre;
-    let a = d.y.atan2(d.x).to_degrees().rem_euclid(180.0);
-    if !(22.5..157.5).contains(&a) {
-        CursorIcon::ResizeHorizontal
-    } else if a < 67.5 {
-        CursorIcon::ResizeNwSe
-    } else if a < 112.5 {
-        CursorIcon::ResizeVertical
-    } else {
-        CursorIcon::ResizeNeSw
-    }
-}
-
 fn handle_at(g: &([Pos2; 4], Pos2), p: Pos2) -> Option<Handle> {
     if g.1.distance(p) <= GRAB {
         Some(Handle::Turn)
@@ -301,8 +293,13 @@ const REDO: usize = 6;
 const ZOUT: usize = 7;
 const ZFIT: usize = 8;
 const ZIN: usize = 9;
-const BLACK: usize = 10;
 const CANCEL: usize = 11;
+
+/// Ctrl (Cmd) with `key`, read from the key events: the key as the layout names it, or the key at that place on the
+/// keyboard (a Greek or Russian layout names Z something else).
+fn ctrl_key(i: &egui::InputState, key: Key) -> bool {
+    i.modifiers.command && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, physical_key, pressed: true, .. } if *k == key || *physical_key == Some(key)))
+}
 
 /// What the person did this frame.
 pub enum Outcome {
@@ -363,8 +360,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.reds.drawing();
     let now = edit.snap();
     edit.hist.track(&now, busy);
-    edit.live.update(&plain, &now, busy);
+    // a box in hand: the picture is not asked for again, its text is drawn from the old one (ghost.rs)
+    let in_hand = edit.grip.is_some() || edit.drag.is_some();
+    edit.live.update(&plain, &now, busy, in_hand);
     let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
+    if !in_hand && (edit.live.ready() || undrawn) {
+        edit.ghosts.clear();
+    }
 
     if matches!(*lock(&edit.load), Load::Idle) {
         begin(ctx, &plain, &edit.load);
@@ -403,12 +405,14 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p));
             let on_box = under.and_then(|i| found.boxes.get(i)).is_some_and(|b| editable(b, &edit.edits)) || hover.is_some_and(|p| edit.added.iter().any(|n| added_rect(n, &v).contains(p)));
             if let Some(h) = edit.grip.map(|g| g.handle).or(over_handle) {
-                let icon = if h == Handle::Turn {
-                    if edit.grip.is_some() { CursorIcon::Grabbing } else { CursorIcon::Grab }
-                } else {
-                    handles.as_ref().zip(hover).map_or(CursorIcon::ResizeNwSe, |(g, p)| corner_icon(g, p))
-                };
-                ctx.set_cursor_icon(icon);
+                if h == Handle::Turn {
+                    if let Some(at) = hover.or_else(|| ctx.input(|i| i.pointer.latest_pos())) {
+                        cursor::rotate(ctx, at);
+                    }
+                } else if let Some(g) = handles.as_ref() {
+                    let k = edit.grip.map(|g| g.corner).or_else(|| hover.map(|p| cursor::nearest(g, p))).unwrap_or(0);
+                    ctx.set_cursor_icon(cursor::corner_icon(&g.0, k));
+                }
             } else if edit.drag.is_some() || edit.drag_new.is_some() || (on_box && !edit.reds.on && !edit.adding) {
                 ctx.set_cursor_icon(CursorIcon::Move);
             } else if edit.zoom.zoomed() && !edit.reds.on && !edit.adding && hover.is_some_and(|p| area.contains(p)) {
@@ -429,7 +433,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let (c, q) = (centre(b, &v), v.point(p));
                         let (rx, ry) = (q.0 - (c.0 + from.dx), q.1 - (c.1 + from.dy));
                         let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
-                        edit.grip = Some(Grip { handle, i, from, start });
+                        let corner = handles.as_ref().map_or(0, |g| cursor::nearest(g, p));
+                        let t0 = matrix_of(&edit.edits, &b.calls);
+                        edit.hold(i, t0);
+                        edit.grip = Some(Grip { handle, i, from, start, corner });
                         edit.error = None;
                     } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
                         // an added box moves with the pointer (E5)
@@ -440,7 +447,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     } else {
                         let at = hit(found, &edit.edits, p, &v);
                         edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
-                        if edit.drag.is_some() {
+                        if let Some((i, b)) = edit.drag.and_then(|i| found.boxes.get(i).map(|b| (i, b))) {
+                            let t0 = matrix_of(&edit.edits, &b.calls);
+                            edit.hold(i, t0);
                             edit.picked = edit.drag;
                             edit.error = None;
                         }
@@ -538,7 +547,14 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             if edit.adding {
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
             }
-            if let Some(ls) = &lines {
+            if let Some(pic) = thumb {
+                for g in &edit.ghosts {
+                    if let Some(b) = found.boxes.get(g.i).filter(|b| !deleted(&edit.edits, &b.calls)) {
+                        ghost::draw(&clip, pic, b, g, &matrix_of(&edit.edits, &b.calls), &v);
+                    }
+                }
+            }
+            if let Some(ls) = lines.as_ref().filter(|_| !edit.black) {
                 scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
             }
             for (k, n) in edit.added.iter().enumerate() {
@@ -550,7 +566,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
                 clip.rect_stroke(r, 0.0, Stroke::new(if on { 2.0 } else { 1.0 }, green), StrokeKind::Inside);
             }
-            for (i, b) in found.boxes.iter().enumerate() {
+            for (i, b) in found.boxes.iter().enumerate().filter(|_| !edit.black) {
                 let t = matrix_of(&edit.edits, &b.calls);
                 let q = quad(b, &t, &v);
                 let gone = deleted(&edit.edits, &b.calls);
@@ -567,10 +583,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     clip.add(Shape::convex_polygon(q.to_vec(), colour.gamma_multiply(if on { 0.22 } else { 0.12 }), Stroke::NONE));
                 }
                 if changed || gone {
-                    // where the text was: a grey outline
+                    // where the text was: a faint outline (by design, kept quiet since v7.2)
                     let home = quad(b, &textedit::IDENTITY, &v);
                     for k in 0..4 {
-                        clip.line_segment([home[k], home[(k + 1) % 4]], Stroke::new(1.0, Color32::from_gray(140)));
+                        clip.line_segment([home[k], home[(k + 1) % 4]], Stroke::new(0.75, Color32::from_white_alpha(38)));
                     }
                 }
                 let line = Stroke::new(if on { 2.0 } else { 1.0 }, colour);
@@ -583,7 +599,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             // handles of the picked box, drawn from the edits as they are after this frame's drag
-            if let Some((_, b)) = picked_box(edit) {
+            if let Some((_, b)) = picked_box(edit).filter(|_| !edit.black) {
                 let (corners, turn) = grips(b, &matrix_of(&edit.edits, &b.calls), &v);
                 let top = corners[0].lerp(corners[1], 0.5);
                 over_area.line_segment([top, turn], Stroke::new(1.0, theme::ACCENT));
@@ -633,7 +649,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         if edit.reds.on {
             caption = redact::caption(&edit.reds);
         } else if !edit.reds.list.is_empty() {
-            caption.push_str(&format!(" {} black box{}.", edit.reds.list.len(), if edit.reds.list.len() == 1 { "" } else { "es" }));
+            caption.push_str(&format!(" {} black box{} (the Black box tool changes them).", edit.reds.list.len(), if edit.reds.list.len() == 1 { "" } else { "es" }));
         }
         if let Some(why) = &edit.error {
             caption = why.clone();
@@ -642,21 +658,40 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
         let can_edit = pick.is_some_and(|b| editable(b, &edit.edits));
         let has_edit = pick.is_some_and(|b| slot(&edit.edits, &b.calls).is_some());
-        let row = [
-            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Make the page with these edits (Enter). The original text stays in the file as hidden text.", role: Role::Primary, enabled: true },
-            Btn { label: "Add text", icon: None, tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() },
-            Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading },
-            Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() || (edit.reds.on && edit.reds.picked.is_some()) },
-            Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
-            Btn { label: "Undo", icon: None, tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) },
-            Btn { label: "Redo", icon: None, tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() },
-            Btn { label: "-", icon: None, tip: "Zoom out (- key, or the mouse wheel over the page)", role: Role::Secondary, enabled: edit.zoom.zoomed() },
-            Btn { label: "Fit", icon: None, tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.zoomed() },
-            Btn { label: "+", icon: None, tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 },
-            Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. Apply removes what is under a box from the file (text, hidden text, pictures, lines, links), or stops and says why. Bookmark titles are not changed.", role: Role::Secondary, enabled: found.is_some() },
-            Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
-        ];
-        clicked = stage::button_row(ui, screen, cap_y, &row);
+        let black = edit.black;
+        let apply_tip = if black { "Make the page with these black boxes (Enter). What is under a box is removed from the file, or Apply stops and says why." } else { "Make the page with these edits (Enter). The original text stays in the file as hidden text." };
+        let delete = if black {
+            Btn { label: "Delete box", icon: Some(Glyph::Trash), tip: "Remove the picked black box (Delete)", role: Role::Danger, enabled: edit.reds.picked.is_some() }
+        } else {
+            Btn { label: "Delete box", icon: Some(Glyph::Trash), tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() }
+        };
+        // (id of the button as the code below reads it, the button), in groups
+        let mut groups: Vec<Vec<(usize, Btn)>> = vec![vec![(0, Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: true })]];
+        if !black {
+            groups.push(vec![
+                (1, Btn { label: "Add text", icon: None, tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() }),
+                (2, Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading }),
+            ]);
+        }
+        let mut edit_group = vec![(3, delete)];
+        if !black {
+            edit_group.push((4, Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit }));
+        }
+        groups.push(edit_group);
+        groups.push(vec![
+            (UNDO, Btn { label: "Undo", icon: Some(Glyph::Undo), tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) }),
+            (REDO, Btn { label: "Redo", icon: Some(Glyph::Redo), tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() }),
+        ]);
+        groups.push(vec![
+            (ZOUT, Btn { label: "-", icon: None, tip: "Zoom out (- key, or the mouse wheel over the page)", role: Role::Secondary, enabled: edit.zoom.zoomed() }),
+            (ZFIT, Btn { label: "Fit", icon: None, tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.zoomed() }),
+            (ZIN, Btn { label: "+", icon: None, tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 }),
+        ]);
+        groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
+        let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
+        let buttons: Vec<Vec<Btn>> = groups.into_iter().map(|g| g.into_iter().map(|(_, b)| b).collect()).collect();
+        let refs: Vec<&[Btn]> = buttons.iter().map(Vec::as_slice).collect();
+        clicked = stage::button_groups(ui, screen, cap_y, &refs).and_then(|k| ids.get(k).copied());
     });
     // while the words are typed (also in the frame that ends it), Enter, Delete and Esc belong to the field
     let typing = edit.typing.is_some();
@@ -667,7 +702,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
     if clicked == Some(1) {
         edit.adding = true;
-        edit.reds.on = false;
         edit.error = None;
     }
     if clicked == Some(2) {
@@ -681,11 +715,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     } else if clicked == Some(ZFIT) {
         edit.zoom = Zoom::default();
     }
-    if clicked == Some(BLACK) {
-        edit.reds.on = !edit.reds.on;
-        edit.adding = false;
-        edit.error = None;
-    }
     if clicked == Some(3) || del {
         if edit.reds.on {
             edit.reds.remove();
@@ -696,7 +725,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             remove_box(&mut edit.edits, &b.calls);
         }
     }
-    let keys = ctx.input(|i| (i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::Z), i.modifiers.command && ((i.modifiers.shift && i.key_pressed(Key::Z)) || i.key_pressed(Key::Y))));
+    let keys = ctx.input(|i| (ctrl_key(i, Key::Z) && !i.modifiers.shift, (ctrl_key(i, Key::Z) && i.modifiers.shift) || ctrl_key(i, Key::Y)));
     // the words field has its own undo; a drag in progress is not a step yet
     if !busy && !typing {
         if clicked == Some(UNDO) || keys.0 {
@@ -729,7 +758,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     }
     if esc && edit.adding {
         edit.adding = false;
-    } else if esc && edit.reds.on {
+    } else if esc && edit.reds.on && !edit.black {
         edit.reds.on = false;
     } else if matches!(outcome, Outcome::Stay) && (clicked == Some(CANCEL) || esc) {
         outcome = Outcome::Close;

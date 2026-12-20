@@ -120,3 +120,33 @@ pub fn button_row(ui: &mut Ui, screen: Rect, cap_y: f32, row: &[Btn]) -> Option<
     }
     clicked
 }
+
+/// As `button_row`, in groups: a thin line and a wide gap between groups, a narrow gap inside one (v7.2). The index
+/// returned counts the buttons over all groups, in order.
+pub fn button_groups(ui: &mut Ui, screen: Rect, cap_y: f32, groups: &[&[Btn]]) -> Option<usize> {
+    const INNER: f32 = 4.0;
+    const BETWEEN: f32 = 24.0;
+    let width = |ui: &Ui, b: &Btn| look::width(ui, b.icon.is_some(), b.label).max(if b.icon.is_some() { 0.0 } else { 34.0 });
+    let group_w = |ui: &Ui, g: &[Btn]| g.iter().map(|b| width(ui, b)).sum::<f32>() + INNER * g.len().saturating_sub(1) as f32;
+    let total = groups.iter().map(|g| group_w(&*ui, g)).sum::<f32>() + BETWEEN * groups.len().saturating_sub(1) as f32;
+    let mut x = screen.center().x - total / 2.0;
+    let y = cap_y + CAPTION_H + GAP;
+    let (mut clicked, mut n) = (None, 0);
+    for (gi, g) in groups.iter().enumerate() {
+        if gi > 0 {
+            let line = x - BETWEEN / 2.0;
+            ui.painter().line_segment([pos2(line, y + 5.0), pos2(line, y + BUTTON_H - 5.0)], Stroke::new(1.0, theme::LINE2));
+        }
+        for b in g.iter() {
+            let w = width(&*ui, b);
+            let rect = Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H));
+            if look::button(ui, rect, b.role, b.icon, b.label, b.tip, b.enabled) {
+                clicked = Some(n);
+            }
+            x += w + INNER;
+            n += 1;
+        }
+        x += BETWEEN - INNER;
+    }
+    clicked
+}
