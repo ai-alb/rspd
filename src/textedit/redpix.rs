@@ -13,10 +13,13 @@ use hayro_syntax::page::Page;
 
 use super::apply::{mul, Mat, Redact};
 use super::redform;
+use super::paper;
 use super::redimg::{self, Alpha, Pic};
 
 /// Pixels kept at most from one page (a hostile page): 60 million = 180 MB of RGB.
 const MAX_PIXELS: usize = 60_000_000;
+
+const NO_PICTURE: &str = "A line to erase does not lie on one picture of the page, so its old pixels cannot be replaced.";
 
 /// Pictures with their pixels painted, and the content that draws them.
 pub struct Redone {
@@ -111,7 +114,7 @@ impl<'a> Device<'a> for Grab<'_> {
 
 /// `content` = the content stream of `page` (the text cut may already be in it; the pictures are read from `page`
 /// itself, the places come from `content`, and a cut keeps every place). `rects` = black boxes in device space.
-pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone, String> {
+pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact], erase: &[Redact]) -> Result<Redone, String> {
     let (w, h) = page.render_dimensions();
     // also false for NaN
     if !(w >= 1.0 && h >= 1.0) {
@@ -120,31 +123,50 @@ pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone,
     let init = page.initial_transform(true).to_kurbo().as_coeffs();
     let xo = page.resources().x_objects.clone();
     let is_form = |n: &[u8]| redform::form_of(&xo, n).is_some();
-    let sc = redimg::scan(content, &init, rects, &is_form)?;
+    // black boxes and the old pictures of scanned lines (E6c) meet the same pictures: one scan, one grab
+    let all: Vec<Redact> = rects.iter().chain(erase).copied().collect();
+    let sc = redimg::scan(content, &init, &all, &is_form)?;
     if sc.hits.is_empty() && !sc.forms_under {
+        if !erase.is_empty() {
+            return Err(NO_PICTURE.to_owned());
+        }
         return Ok(Redone { content: content.to_vec(), pics: Vec::new(), replaced: Vec::new() });
     }
     let cache = InterpreterCache::new();
     let mut ctx = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), &cache, page.xref(), InterpreterSettings::default());
-    let mut dev = Grab { rects, pics: Vec::new(), pixels: 0, err: None };
+    let mut dev = Grab { rects: &all, pics: Vec::new(), pixels: 0, err: None };
     interpret_page(page, &mut ctx, &mut dev);
     if let Some(e) = dev.err {
         return Err(e);
     }
     let mut pics = redimg::match_up(&sc.hits, dev.pics)?;
     for p in &mut pics {
+        let on_line = redimg::over(redimg::unit_box(&p.dev), erase);
         if p.stencil {
+            if on_line {
+                return Err("A stencil picture under a line to erase cannot be filled with paper.".to_owned());
+            }
             let Some(a) = &mut p.alpha else {
                 return Err("A stencil picture under a black box has lost its data.".to_owned());
             };
             redimg::paint_mask(a, &p.dev, rects)?;
         } else {
+            // the paper first, black over it where both meet (E6c)
+            if on_line {
+                paper::paint_paper(&mut p.rgb, p.w, p.h, &p.dev, erase)?;
+            }
             redimg::paint(&mut p.rgb, p.w, p.h, &p.dev, rects)?;
             if let Some(a) = &mut p.alpha {
                 redimg::paint_alpha(a, &p.dev, rects)?;
             }
         }
         redimg::verify(p, rects)?;
+    }
+    // every line to erase must lie on a picture that was filled, else its old pixels would stay
+    for r in erase {
+        if !pics.iter().any(|p| redimg::over(redimg::unit_box(&p.dev), std::slice::from_ref(r))) {
+            return Err(NO_PICTURE.to_owned());
+        }
     }
     let content = redimg::rewrite(content, &sc.hits)?;
     let mut replaced: Vec<Vec<u8>> = Vec::new();

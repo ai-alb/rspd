@@ -28,8 +28,15 @@ pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -
     if let Some(raw) = &e.raw {
         return Ok(Edited { content: raw.content.to_vec(), fonts: raw.fonts.to_vec(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new(), forms: raw.forms.to_vec() });
     }
+    let erase = e.erase_rects();
     if e.redact.is_empty() {
-        return textedit::edited_content(src, e);
+        let done = textedit::edited_content(src, e)?;
+        if erase.is_empty() {
+            return Ok(done);
+        }
+        // the old picture of scanned lines (E6c): replaced by paper in the page picture, the new words stay on top
+        let px = textedit::redo(src, &done.content, &[], &erase).map_err(|why| format!("The old picture of a line could not be filled with paper. {why}"))?;
+        return Ok(Edited { content: px.content, pics: px.pics, replaced: px.replaced, ..done });
     }
     let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new(), pics: e.pics.clone(), raw: None };
     let (removed, fonts) = if first.boxes.is_empty() && first.added.is_empty() && first.pics.is_empty() {
@@ -47,6 +54,6 @@ pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -
     let after = with_page(&check, textedit::glyphs)?;
     textedit::prove(&before, &after, &e.redact).map_err(|why| format!("The text under a black box could not be removed safely. {why}"))?;
     // pictures under the boxes (R3): painted out, drawn as new pictures; the page's pictures are read from `src`
-    let px = textedit::redo(src, &content, &e.redact).map_err(|why| format!("A picture under a black box could not be painted out. {why}"))?;
+    let px = textedit::redo(src, &content, &e.redact, &erase).map_err(|why| format!("A picture under a black box could not be painted out. {why}"))?;
     Ok(Edited { content: px.content, fonts, pics: px.pics, replaced: px.replaced, cut_words: textedit::cut_words(&before, &e.redact), font_cuts, forms })
 }

@@ -84,6 +84,16 @@ pub struct NewBox {
     pub family: u8,
     /// A rectangle of this colour is drawn under the text (E6a). `None` = none.
     pub cover: Option<[u8; 3]>,
+    /// The old picture of a scanned line (E6c): the pixels of the page picture under this box (device space) are replaced
+    /// by the paper round it at export. `None` = none.
+    pub erase: Option<Redact>,
+}
+
+impl TextEdits {
+    /// The boxes whose old picture is filled with paper (E6c), from the added boxes.
+    pub fn erase_rects(&self) -> Vec<Redact> {
+        self.added.iter().filter_map(|n| n.erase).collect()
+    }
 }
 
 /// The job of an added box. `init` = the page's initial transform (from the finder).
@@ -312,7 +322,7 @@ mod tests {
 
     #[test]
     fn added_box_job() {
-        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None };
+        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
         let j = new_job(&n, &INIT).unwrap();
         assert_eq!(j.style, 17);
         assert_eq!(j.colour, b"1 0 0 rg\n");

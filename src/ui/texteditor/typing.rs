@@ -184,10 +184,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             let (size, rgb, width, cover) = (f64::from(size), own.then_some(rgb), f64::from(wide), cover.then_some(cover_rgb));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
                 // retyped: the place stays
-                *old = NewBox { text, at: old.at, size, width, align, rgb, bold, italic, family, cover };
+                *old = NewBox { text, at: old.at, size, width, align, rgb, bold, italic, family, cover, erase: old.erase };
                 edit.pick_new = which;
             } else {
-                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family, cover });
+                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family, cover, erase: None });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
         }

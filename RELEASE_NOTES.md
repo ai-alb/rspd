@@ -1,2 +1,2 @@
-# v9.13
-- Edit text on scans, groundwork: the program can now fill the old picture of a line with the paper round it, so a shaded scan shows no flat patch. Nothing to see yet, the tool uses it in a later version.
+# v9.14
+- Edit text on scans, groundwork: the export can replace the old picture of a scanned line with the paper round it, a smooth fill that follows the shading of the scan, before the new words are drawn. The tool does not offer it yet.
