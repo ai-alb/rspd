@@ -14,9 +14,7 @@ mod walk;
 mod ocrbox;
 #[allow(dead_code)]
 mod redapply;
-#[allow(dead_code)] // R3a: used by R3b (wip-5.4)
 mod redimg;
-#[allow(dead_code)] // R3b: used by R3c (wip-5.4)
 mod redpix;
 #[allow(dead_code)]
 mod redtext;
@@ -26,6 +24,8 @@ mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
 pub use redapply::{prove, CallGlyphs};
+pub use redimg::{new_name, Pic};
+pub use redpix::redo;
 pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
@@ -37,6 +37,10 @@ pub use xform::{is_identity, map, matrix, pose, unmap, Pose, IDENTITY};
 pub struct Edited {
     pub content: Vec<u8>,
     pub fonts: Vec<EditFont>,
+    /// Pictures painted under black boxes (R3): drawn as `/RdPx<k> Do` by `content`.
+    pub pics: Vec<Pic>,
+    /// Names of the page's own pictures that `content` no longer draws: the copier must leave them out.
+    pub replaced: Vec<Vec<u8>>,
 }
 
 /// The content stream of `page` with `edits` applied (E2b, E3b). `Err` = why this page cannot be edited safely: the export
@@ -55,13 +59,13 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     if done.jobs.is_empty() {
         done.content.push(b'\n');
         done.content.extend_from_slice(&boxes);
-        return Ok(Edited { content: done.content, fonts: Vec::new() });
+        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new() });
     }
     let (blocks, fonts) = fontembed::embed_all(&done.jobs)?;
     done.content.push(b'\n');
     done.content.extend_from_slice(&blocks);
     done.content.extend_from_slice(&boxes);
-    Ok(Edited { content: done.content, fonts })
+    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new() })
 }
 
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs

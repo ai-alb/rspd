@@ -105,6 +105,7 @@ pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone,
     let mut pics = redimg::match_up(&sc.hits, dev.pics)?;
     for p in &mut pics {
         redimg::paint(&mut p.rgb, p.w, p.h, &p.dev, rects)?;
+        redimg::verify(p, rects)?;
     }
     let content = redimg::rewrite(content, &sc.hits)?;
     let mut replaced: Vec<Vec<u8>> = Vec::new();

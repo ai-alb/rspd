@@ -152,6 +152,29 @@ pub fn match_up(hits: &[ImgHit], pics: Vec<Pic>) -> Result<Vec<Pic>, String> {
     Ok(out)
 }
 
+/// The proof of a painted picture: no pixel whose square meets a box is anything but black. `Err` = why not.
+pub fn verify(p: &Pic, rects: &[Redact]) -> Result<(), String> {
+    if p.rgb.len() != p.w * p.h * 3 {
+        return Err("A painted picture has data that does not match its size.".to_owned());
+    }
+    for j in 0..p.h {
+        let (v0, v1) = (1.0 - (j + 1) as f64 / p.h as f64, 1.0 - j as f64 / p.h as f64);
+        for i in 0..p.w {
+            let (u0, u1) = (i as f64 / p.w as f64, (i + 1) as f64 / p.w as f64);
+            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
+                let (x, y) = (p.dev[0] * u + p.dev[2] * v + p.dev[4], p.dev[1] * u + p.dev[3] * v + p.dev[5]);
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            let k = (j * p.w + i) * 3;
+            if over(b, rects) && p.rgb[k..k + 3] != [0, 0, 0] {
+                return Err("A pixel under a black box is not black after painting.".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Name of the new picture number `n`.
 pub fn new_name(n: usize) -> String {
     format!("RdPx{n}")
@@ -240,6 +263,15 @@ mod tests {
         assert_eq!(got[1].dev[4], 50.0);
         assert!(match_up(&[hit(5.0)], vec![pic(5.0), pic(50.0)]).is_err());
         assert!(match_up(&[hit(5.0)], vec![pic(80.0)]).is_err());
+    }
+
+    #[test]
+    fn verify_accepts_painted_and_refuses_plain() {
+        let r = [red(0.0, 0.0, 2.0, 2.0)];
+        let mut p = Pic { dev: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0], w: 4, h: 4, rgb: vec![255; 48] };
+        assert!(verify(&p, &r).is_err());
+        paint(&mut p.rgb, 4, 4, &p.dev.clone(), &r).unwrap();
+        assert!(verify(&p, &r).is_ok());
     }
 
     #[test]

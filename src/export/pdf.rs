@@ -187,7 +187,18 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                         let stream = alloc.next();
                         out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
                         let fonts: Vec<(String, Ref)> = done.fonts.iter().map(|f| (f.name.clone(), editfont::write(&mut out, &mut alloc, f))).collect();
-                        Some(Edit { stream, fonts })
+                        // pictures painted under black boxes (R3c): new objects, flate RGB; the old ones are left out by the copier
+                        let mut images: Vec<(String, Ref)> = Vec::new();
+                        for (k, p) in done.pics.iter().enumerate() {
+                            let (id, z) = (alloc.next(), imgpage::flate(&p.rgb));
+                            let mut x = out.image_xobject(id, &z);
+                            x.width(p.w as i32).height(p.h as i32).bits_per_component(8);
+                            x.color_space().device_rgb();
+                            x.filter(Filter::FlateDecode);
+                            x.finish();
+                            images.push((crate::textedit::new_name(k), id));
+                        }
+                        Some(Edit { stream, fonts, images, dropped: done.replaced.clone() })
                     }
                     None => None,
                 };

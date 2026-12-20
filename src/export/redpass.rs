@@ -26,7 +26,7 @@ fn with_page<T>(one: &Page, f: impl FnOnce(&hayro_syntax::page::Page<'_>) -> Res
 /// written: the export stops and says so (nothing is dropped silently).
 pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -> Result<Edited, String> {
     if let Some(raw) = &e.raw {
-        return Ok(Edited { content: raw.content.to_vec(), fonts: raw.fonts.to_vec() });
+        return Ok(Edited { content: raw.content.to_vec(), fonts: raw.fonts.to_vec(), pics: Vec::new(), replaced: Vec::new() });
     }
     if e.redact.is_empty() {
         return textedit::edited_content(src, e);
@@ -45,5 +45,7 @@ pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -
     check.edits = Some(Arc::new(TextEdits { raw: Some(Raw { content: Arc::new(content.clone()), fonts: Arc::new(fonts.clone()) }), ..TextEdits::default() }));
     let after = with_page(&check, textedit::glyphs)?;
     textedit::prove(&before, &after, &e.redact).map_err(|why| format!("The text under a black box could not be removed safely. {why}"))?;
-    Ok(Edited { content, fonts })
+    // pictures under the boxes (R3): painted out, drawn as new pictures; the page's pictures are read from `src`
+    let px = textedit::redo(src, &content, &e.redact).map_err(|why| format!("A picture under a black box could not be painted out. {why}"))?;
+    Ok(Edited { content: px.content, fonts, pics: px.pics, replaced: px.replaced })
 }
