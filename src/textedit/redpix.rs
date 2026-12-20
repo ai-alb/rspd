@@ -13,7 +13,7 @@ use hayro_syntax::page::Page;
 
 use super::apply::{mul, Mat, Redact};
 use super::redform;
-use super::redimg::{self, Pic};
+use super::redimg::{self, Alpha, Pic};
 
 /// Pixels kept at most from one page (a hostile page): 60 million = 180 MB of RGB.
 const MAX_PIXELS: usize = 60_000_000;
@@ -62,11 +62,20 @@ impl<'a> Device<'a> for Grab<'_> {
             Some(g) => g,
             None => return self.fail("A picture under a black box could not be decoded."),
         };
-        if alpha.is_some() {
-            return self.fail("A picture under a black box has transparency, which the program does not redact yet.");
-        }
         let (w, h) = (data.width() as usize, data.height() as usize);
         self.pixels = self.pixels.saturating_add(w.saturating_mul(h));
+        // transparency (R6d): its own size, one byte a pixel
+        let alpha = match alpha {
+            None => None,
+            Some(a) => {
+                let (aw, ah) = (a.width as usize, a.height as usize);
+                if aw == 0 || ah == 0 || a.data.len() != aw.saturating_mul(ah) {
+                    return self.fail("A picture under a black box has transparency data that does not match its size.");
+                }
+                self.pixels = self.pixels.saturating_add(aw.saturating_mul(ah));
+                Some(Alpha { w: aw, h: ah, data: a.data })
+            }
+        };
         if self.pixels > MAX_PIXELS {
             return self.fail("The pictures under the black boxes are too big.");
         }
@@ -77,7 +86,7 @@ impl<'a> Device<'a> for Grab<'_> {
         if w == 0 || h == 0 || rgb.len() != w * h * 3 {
             return self.fail("A picture under a black box has data that does not match its size.");
         }
-        self.pics.push(Pic { dev, w, h, rgb });
+        self.pics.push(Pic { dev, w, h, rgb, alpha });
     }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
@@ -108,6 +117,9 @@ pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone,
     let mut pics = redimg::match_up(&sc.hits, dev.pics)?;
     for p in &mut pics {
         redimg::paint(&mut p.rgb, p.w, p.h, &p.dev, rects)?;
+        if let Some(a) = &mut p.alpha {
+            redimg::paint_alpha(a, &p.dev, rects)?;
+        }
         redimg::verify(p, rects)?;
     }
     let content = redimg::rewrite(content, &sc.hits)?;

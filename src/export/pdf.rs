@@ -204,11 +204,24 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                         // pictures painted under black boxes (R3c): new objects, flate RGB; the old ones are left out by the copier
                         let mut images: Vec<(String, Ref)> = Vec::new();
                         for (k, p) in done.pics.iter().enumerate() {
+                            // transparency (R6d): a new gray soft mask of its own size, painted opaque under the boxes
+                            let mask = p.alpha.as_ref().map(|a| {
+                                let (mid, mz) = (alloc.next(), imgpage::flate(&a.data));
+                                let mut m = out.image_xobject(mid, &mz);
+                                m.width(a.w as i32).height(a.h as i32).bits_per_component(8);
+                                m.color_space().device_gray();
+                                m.filter(Filter::FlateDecode);
+                                m.finish();
+                                mid
+                            });
                             let (id, z) = (alloc.next(), imgpage::flate(&p.rgb));
                             let mut x = out.image_xobject(id, &z);
                             x.width(p.w as i32).height(p.h as i32).bits_per_component(8);
                             x.color_space().device_rgb();
                             x.filter(Filter::FlateDecode);
+                            if let Some(m) = mask {
+                                x.s_mask(m);
+                            }
                             x.finish();
                             images.push((crate::textedit::new_name(k), id));
                         }

@@ -1,3 +1,3 @@
-# v9.6
-- Black box: a page with a form (a page part some programs make) and no picture under the box is no longer refused as if it held a picture.
-- A picture inside a form under a box is still refused, with the reason.
+# v9.7
+- Black box: a picture with see-through parts (a soft edge, a cut-out) under a box is now painted out. The box area turns black and solid. Before, such a page was refused.
+- A picture that is only a stencil (one colour, cut by a mask) is still refused, with the reason.

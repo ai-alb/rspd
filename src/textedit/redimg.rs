@@ -125,22 +125,10 @@ pub fn paint(rgb: &mut [u8], w: usize, h: usize, dev: &Mat, rects: &[Redact]) ->
         return Err("The picture has no usable place on the page.".to_owned());
     }
     let mut n = 0;
-    for j in 0..h {
-        let (v0, v1) = (1.0 - (j + 1) as f64 / h as f64, 1.0 - j as f64 / h as f64);
-        for i in 0..w {
-            let (u0, u1) = (i as f64 / w as f64, (i + 1) as f64 / w as f64);
-            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-            for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
-                let (x, y) = (dev[0] * u + dev[2] * v + dev[4], dev[1] * u + dev[3] * v + dev[5]);
-                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-            }
-            if over(b, rects) {
-                let k = (j * w + i) * 3;
-                rgb[k..k + 3].fill(0);
-                n += 1;
-            }
-        }
-    }
+    for_cells_under(w, h, dev, rects, |k| {
+        rgb[k * 3..k * 3 + 3].fill(0);
+        n += 1;
+    });
     Ok(n)
 }
 
@@ -153,6 +141,51 @@ pub struct Pic {
     pub h: usize,
     /// 3 bytes a pixel, first row = top.
     pub rgb: Vec<u8>,
+    /// Transparency of the picture (soft mask, mask, colour key), when it has one (R6d).
+    pub alpha: Option<Alpha>,
+}
+
+/// An 8 bit alpha plane with its own size (a soft mask need not match the picture), first row = top.
+#[derive(Clone, Debug)]
+pub struct Alpha {
+    pub w: usize,
+    pub h: usize,
+    pub data: Vec<u8>,
+}
+
+/// Calls `f(index)` for every pixel of a `w` x `h` grid on the unit square under `dev` whose square meets a box.
+fn for_cells_under(w: usize, h: usize, dev: &Mat, rects: &[Redact], mut f: impl FnMut(usize)) {
+    for j in 0..h {
+        let (v0, v1) = (1.0 - (j + 1) as f64 / h as f64, 1.0 - j as f64 / h as f64);
+        for i in 0..w {
+            let (u0, u1) = (i as f64 / w as f64, (i + 1) as f64 / w as f64);
+            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
+                let (x, y) = (dev[0] * u + dev[2] * v + dev[4], dev[1] * u + dev[3] * v + dev[5]);
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            if over(b, rects) {
+                f(j * w + i);
+            }
+        }
+    }
+}
+
+/// Makes every alpha pixel under a box fully opaque (the black box must show). Returns the number of pixels set.
+pub fn paint_alpha(a: &mut Alpha, dev: &Mat, rects: &[Redact]) -> Result<usize, String> {
+    if a.w == 0 || a.h == 0 || a.data.len() != a.w.checked_mul(a.h).ok_or("The picture is too big.")? {
+        return Err("The transparency of a picture has a size that does not match its data.".to_owned());
+    }
+    if !dev.iter().all(|v| v.is_finite()) {
+        return Err("The picture has no usable place on the page.".to_owned());
+    }
+    let mut n = 0;
+    let data = &mut a.data;
+    for_cells_under(a.w, a.h, dev, rects, |k| {
+        data[k] = 255;
+        n += 1;
+    });
+    Ok(n)
 }
 
 /// How far two matrices may differ and still be the same placement (device points, the unit square is page sized).
@@ -185,19 +218,19 @@ pub fn verify(p: &Pic, rects: &[Redact]) -> Result<(), String> {
     if p.rgb.len() != p.w * p.h * 3 {
         return Err("A painted picture has data that does not match its size.".to_owned());
     }
-    for j in 0..p.h {
-        let (v0, v1) = (1.0 - (j + 1) as f64 / p.h as f64, 1.0 - j as f64 / p.h as f64);
-        for i in 0..p.w {
-            let (u0, u1) = (i as f64 / p.w as f64, (i + 1) as f64 / p.w as f64);
-            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-            for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
-                let (x, y) = (p.dev[0] * u + p.dev[2] * v + p.dev[4], p.dev[1] * u + p.dev[3] * v + p.dev[5]);
-                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-            }
-            let k = (j * p.w + i) * 3;
-            if over(b, rects) && p.rgb[k..k + 3] != [0, 0, 0] {
-                return Err("A pixel under a black box is not black after painting.".to_owned());
-            }
+    let mut bad = false;
+    for_cells_under(p.w, p.h, &p.dev, rects, |k| bad |= p.rgb[k * 3..k * 3 + 3] != [0, 0, 0]);
+    if bad {
+        return Err("A pixel under a black box is not black after painting.".to_owned());
+    }
+    if let Some(a) = &p.alpha {
+        if a.w == 0 || a.h == 0 || a.data.len() != a.w * a.h {
+            return Err("The transparency of a painted picture has data that does not match its size.".to_owned());
+        }
+        let mut thin = false;
+        for_cells_under(a.w, a.h, &p.dev, rects, |k| thin |= a.data[k] != 255);
+        if thin {
+            return Err("A pixel under a black box is not opaque after painting.".to_owned());
         }
     }
     Ok(())
@@ -302,7 +335,7 @@ mod tests {
     #[test]
     fn match_up_orders_and_fails_closed() {
         let hit = |x: f64| ImgHit { start: 0, end: 1, name: b"A".to_vec(), dev: [10.0, 0.0, 0.0, 10.0, x, 0.0] };
-        let pic = |x: f64| Pic { dev: [10.0, 0.0, 0.0, 10.0, x, 0.0], w: 1, h: 1, rgb: vec![1, 2, 3] };
+        let pic = |x: f64| Pic { dev: [10.0, 0.0, 0.0, 10.0, x, 0.0], w: 1, h: 1, rgb: vec![1, 2, 3], alpha: None };
         let got = match_up(&[hit(5.0), hit(50.0)], vec![pic(50.0), pic(5.0)]).unwrap();
         assert_eq!(got[0].dev[4], 5.0);
         assert_eq!(got[1].dev[4], 50.0);
@@ -313,10 +346,26 @@ mod tests {
     #[test]
     fn verify_accepts_painted_and_refuses_plain() {
         let r = [red(0.0, 0.0, 2.0, 2.0)];
-        let mut p = Pic { dev: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0], w: 4, h: 4, rgb: vec![255; 48] };
+        let mut p = Pic { dev: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0], w: 4, h: 4, rgb: vec![255; 48], alpha: None };
         assert!(verify(&p, &r).is_err());
         paint(&mut p.rgb, 4, 4, &p.dev.clone(), &r).unwrap();
         assert!(verify(&p, &r).is_ok());
+    }
+
+    #[test]
+    fn alpha_made_opaque_under_box_on_its_own_grid() {
+        let r = [red(0.0, 0.0, 2.0, 2.0)];
+        let dev = [4.0, 0.0, 0.0, 4.0, 0.0, 0.0];
+        // alpha plane 2 x 2 for a picture of 4 x 4: one alpha pixel covers 2 x 2 picture pixels
+        let mut p = Pic { dev, w: 4, h: 4, rgb: vec![0; 48], alpha: Some(Alpha { w: 2, h: 2, data: vec![0; 4] }) };
+        assert!(verify(&p, &r).is_err());
+        let n = paint_alpha(p.alpha.as_mut().unwrap(), &dev, &r).unwrap();
+        assert_eq!(n, 1);
+        assert!(verify(&p, &r).is_ok());
+        // the box covers the bottom left pixel (device y up): row 1, column 0
+        assert_eq!(p.alpha.as_ref().unwrap().data, vec![0, 0, 255, 0]);
+        let mut bad = Alpha { w: 2, h: 2, data: vec![0; 3] };
+        assert!(paint_alpha(&mut bad, &dev, &r).is_err());
     }
 
     #[test]
