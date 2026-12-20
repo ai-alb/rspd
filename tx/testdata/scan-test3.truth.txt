@@ -1,0 +1,104 @@
+Ground truth for scan-test3.pdf (Indian legal style: plaint, writ petition, written statement, affidavit). One line = one text line, reading order. Table rows: cells TAB separated.
+
+=== PAGE 1: plaint first page: centred court heading, cause title with right-hand party labels, numbered paragraphs ===
+IN THE COURT OF THE CIVIL JUDGE, DELHI
+SAKET COURTS, NEW DELHI
+CIVIL SUIT NO. 412 OF 2026
+Rajesh Kumar Sharma, S/o Late Shri Mohan Lal Sharma,
+R/o H.No. 45, Sector 12, Rohini, Delhi - 110085
+...Plaintiff
+VERSUS
+M/s Anand Traders, through its Proprietor Shri Anand Verma,
+having its office at 18, Nehru Place, New Delhi - 110019
+...Defendant
+SUIT FOR RECOVERY OF RS. 5,40,000/- ALONG WITH INTEREST
+MOST RESPECTFULLY SHOWETH:
+1. That the plaintiff is a law abiding citizen of India and is residing at the above
+mentioned address, and the defendant is a proprietorship firm engaged in the trading of
+building material in Delhi.
+2. That the plaintiff and the defendant have been known to each other since the year
+2019, and the plaintiff purchased tiles and sanitary ware from the defendant for his house on
+several occasions.
+3. That on 14.08.2025 the plaintiff paid a sum of Rs. 5,40,000/- by cheque no. 004517
+drawn on State Bank of India, Rohini Branch, as advance against the supply of material
+under invoice no. AT/2025/0871.
+4. That the defendant failed to supply the material within the agreed period of thirty
+days, despite repeated requests made by the plaintiff on telephone and through e-mail.
+
+=== PAGE 2: plaint continuation: numbered paras, indented sub-paras, prayer, date/place with right-hand signature block (PLACE and DATED lines first, then the signature block lines), verification ===
+5. That the plaintiff served a legal notice dated 02.12.2025 through his counsel upon the
+defendant under Section 80 read with Order VII Rule 1 of the Code of Civil Procedure,
+1908, calling upon the defendant to refund the amount, but no reply was received.
+6. That the cause of action arose on 14.08.2025 when the amount was paid, on
+14.09.2025 when the supply was due, and on 02.12.2025 when the notice was served, and it
+continues to subsist. This Hon'ble Court has territorial jurisdiction as the defendant carries
+on business within Delhi.
+PRAYER
+It is, therefore, most respectfully prayed that this Hon'ble Court may be pleased to pass:
+(a) a decree for recovery of Rs. 5,40,000/- in favour of the plaintiff and against the
+defendant;
+(b) a decree for pendente lite and future interest at the rate of 12% per annum till
+realisation;
+(c) the costs of the suit may also be awarded to the plaintiff.
+PLACE: New Delhi
+DATED: 12.03.2026
+PLAINTIFF
+THROUGH
+ADVOCATE
+VERIFICATION
+Verified at New Delhi on this 12th day of March 2026 that the contents of paras 1 to 6 of
+the plaint are true and correct to my knowledge and nothing material has been concealed
+therefrom.
+
+=== PAGE 3: writ petition: court heading, cause title, synopsis table Date/Event (rows tab separated) ===
+IN THE HIGH COURT OF DELHI AT NEW DELHI
+(EXTRAORDINARY WRIT JURISDICTION)
+W.P.(C) NO. 8841 OF 2026
+Smt. Kavita Devi, W/o Shri Ramesh Chand,
+R/o Village Khanpur, District Rewari, Haryana
+...Petitioner
+VERSUS
+Union of India, through the Secretary,
+Ministry of Home Affairs, North Block, New Delhi
+...Respondent
+SYNOPSIS AND LIST OF DATES
+Date	Event
+05.01.2024	Petitioner applied for a pension under the scheme.
+19.06.2024	Respondent rejected the application without giving reasons.
+11.10.2024	Representation filed by the petitioner, no reply received.
+27.02.2026	Present writ petition filed before this Hon'ble Court.
+The petitioner seeks a writ of mandamus directing the respondent to decide her
+representation within four weeks.
+
+=== PAGE 4: written statement: bold headings, para-wise reply, centred page number at the bottom ===
+IN THE COURT OF THE CIVIL JUDGE, DELHI
+WRITTEN STATEMENT ON BEHALF OF THE DEFENDANT
+PRELIMINARY OBJECTIONS:
+1. That the suit is not maintainable in the present form and is liable to be dismissed under
+Order VII Rule 11 of the Code of Civil Procedure, 1908.
+2. That the plaintiff has not come to this Hon'ble Court with clean hands and has
+suppressed material facts.
+REPLY ON MERITS:
+1. That the contents of para 1 of the plaint are matter of record and need no reply.
+2. That the contents of para 2 of the plaint are admitted to the extent that the parties are
+known to each other, rest of the contents are denied.
+3. That the contents of para 3 of the plaint are wrong and denied. It is denied that any
+advance of Rs. 5,40,000/- was received against invoice no. AT/2025/0871.
+Page 3 of 7
+
+=== PAGE 5: affidavit: stamp box top right (three lines), centred title, numbered paras, right-aligned DEPONENT lines ===
+INDIA NON JUDICIAL
+Rs. 100/-
+Delhi 2026
+AFFIDAVIT
+I, Rajesh Kumar Sharma, S/o Late Shri Mohan Lal Sharma, aged about 45 years, R/o
+H.No. 45, Sector 12, Rohini, Delhi - 110085, do hereby solemnly affirm and state as under:
+1. That I am the plaintiff in the above noted suit and am well conversant with the facts of
+the case.
+2. That the accompanying plaint has been drafted by my counsel on my instructions and
+its contents are true and correct.
+DEPONENT
+VERIFICATION
+Verified at New Delhi on this 12th day of March 2026 that the contents of the above
+affidavit are true and correct to my knowledge and belief.
+DEPONENT

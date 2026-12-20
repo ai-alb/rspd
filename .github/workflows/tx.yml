@@ -49,15 +49,16 @@ jobs:
           pip install --quiet pymupdf
           python -c "
           import fitz
-          for tag, f in (('a', 'scan-test'), ('b', 'scan-test2')):
+          for tag, f in (('a', 'scan-test'), ('b', 'scan-test2'), ('c', 'scan-test3')):
               d = fitz.open('tx/testdata/' + f + '.pdf')
               [p.get_pixmap(dpi=150).save('pages/%s%d.png' % (tag, i + 1)) for i, p in enumerate(d)]
           "
           cd pages
           exe=../tx/target/x86_64-pc-windows-msvc/release/rstx.exe
           { echo "== scan-test"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test.truth.txt --out out_a a1.png a2.png a3.png a4.png a5.png 2>&1
-            echo "== scan-test2"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test2.truth.txt --out out_b b1.png b2.png b3.png b4.png b5.png 2>&1; } | tee ../tx/test.log
-          for f in out_b/out_p*_boxes.txt; do echo "## $f"; cat "$f"; done > ../tx/boxes_b.txt 2>/dev/null || true
+            echo "== scan-test2"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test2.truth.txt --out out_b b1.png b2.png b3.png b4.png b5.png 2>&1
+            echo "== scan-test3"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test3.truth.txt --out out_c c1.png c2.png c3.png c4.png c5.png 2>&1; } | tee ../tx/test.log
+          for f in out_b/out_p*_boxes.txt out_c/out_p*_boxes.txt; do echo "## $f"; cat "$f"; done > ../tx/boxes_b.txt 2>/dev/null || true
           cd ..
           { echo '```'; cat tx/test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
