@@ -97,6 +97,7 @@ impl App {
         self.history.record(&self.items);
         if edit::set_keep(&mut self.items, i, keep, &mut self.next_page_id) {
             let text = match keep {
+                Some(k) if k.remove => format!("Cropped page {} to {} \u{d7} {} pt. The rest is deleted from the file when you export.", i + 1, k.w.round(), k.h.round()),
                 Some(k) => format!("Cropped page {} to {} \u{d7} {} pt. Cropped area is still in the file: it is only hidden.", i + 1, k.w.round(), k.h.round()),
                 None => format!("Page {} shows the whole page again.", i + 1),
             };

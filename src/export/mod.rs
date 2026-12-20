@@ -11,6 +11,7 @@ mod pngcheck;
 pub mod imgs;
 pub mod jpegenc;
 pub mod job;
+pub mod keepcut;
 pub mod links;
 pub mod lossless;
 pub mod names;

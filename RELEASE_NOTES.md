@@ -1,2 +1,2 @@
-# v9.16
-- Crop on a PDF page: the Crop button in the preview now works on PDF pages too. Drag the rectangle, Apply: the page shows only that part, in the cards, the preview and the exported PDF or images. The rest of the page is only hidden: it stays in the file, and the tool says so. Pages with edited text cannot be cropped yet, and a cropped page cannot get text edits until you take the crop off (Crop, Whole page, Apply).
+# v9.17
+- Crop on a PDF page, new Mode button: Hide (as before, the rest stays in the file) or Remove. Remove keeps only the rectangle and deletes the text, pictures and lines outside it from the exported file, like black boxes do. A frame or curve that crosses the edge of the rectangle stops the export with a message; use Hide for such a page. What lies beyond the page edge itself is not covered yet.

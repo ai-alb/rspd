@@ -125,7 +125,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let tree = alloc.next();
     let info = alloc.next();
     // scrub mode (R6a): any black box in the export = no hidden-text carriers (XMP, thumbnails, structure text) on any page
-    let scrub = list.iter().any(|(page, _)| page.edits.as_ref().is_some_and(|e| !e.redact.is_empty()));
+    let scrub = list.iter().any(|(page, _)| super::keepcut::edits_of(page).is_some_and(|e| !e.redact.is_empty()));
     // words cut by black boxes on any page: bookmarks that quote one are left out (R6a)
     let mut cut: Vec<String> = Vec::new();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
@@ -147,7 +147,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         if let SourceKind::Pdf { pdf, .. } = &source.kind {
             if let Some(num) = pdf.pages().get(*index).and_then(|p| p.raw().obj_id()) {
                 targets.add(source.id, num.obj_number, *id);
-                if page.edits.as_ref().is_some_and(|e| !e.redact.is_empty()) {
+                if super::keepcut::edits_of(page).is_some_and(|e| !e.redact.is_empty()) {
                     targets.cover(source.id, num.obj_number);
                 }
             }
@@ -183,7 +183,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, scrub));
                 let place = place::place(src_page, *own, o, page.skew_deg(), page.keep.as_ref()).map_err(|why| format!("\"{}\" page {} cannot be cropped. {why}", source.name, index + 1))?;
                 // black boxes (R5b): links under one are left out
-                let covered = page.edits.as_ref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
+                let page_edits = super::keepcut::edits_of(page);
+                let covered = page_edits.as_deref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
                 let annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
@@ -197,9 +198,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 };
                 // text edits (E2b): the page's content rewritten, written before the page object; an edit that cannot be applied
                 // stops the export with the reason (never dropped silently)
-                let edited = match &page.edits {
+                let edited = match page_edits.as_deref() {
                     Some(e) => {
-                        let done = super::redpass::content(page, src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
+                        let done = super::redpass::content(page, src_page, e).map_err(|why| if page.keep.is_some() { format!("The crop of \"{}\" page {} cannot be saved in remove mode. {why} Use hide mode, or take the crop off.", source.name, index + 1) } else { format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1) })?;
                         let stream = alloc.next();
                         out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
                         for word in &done.cut_words {

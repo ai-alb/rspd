@@ -12,6 +12,9 @@ pub struct Keep {
     /// The whole page.
     pub fw: f32,
     pub fh: f32,
+    /// Remove mode: what lies outside is deleted from the file on export (black bands, `export/keepcut.rs`). Off = hide mode:
+    /// the page box moves, the content stays in the file.
+    pub remove: bool,
 }
 
 impl Keep {
@@ -29,7 +32,7 @@ impl Keep {
         if left <= 0.5 && top <= 0.5 && right >= fw - 0.5 && bottom >= fh - 0.5 {
             return None;
         }
-        Some(Self { x: left, y: top, w: right - left, h: bottom - top, fw, fh })
+        Some(Self { x: left, y: top, w: right - left, h: bottom - top, fw, fh, remove: false })
     }
 
     /// The kept part on a picture of the whole page that is `w` x `h` px: left, top, width, height in pixels, inside the
