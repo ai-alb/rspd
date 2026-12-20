@@ -36,6 +36,26 @@ jobs:
           cp ocr/target/x86_64-pc-windows-msvc/release/rspocr.exe pack/
           cp ocr/target/x86_64-pc-windows-msvc/release/*.dll pack/ 2>/dev/null || true
           ls -l pack
+      - name: Test (CPU, test pages)
+        if: success()
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p models pages
+          base=https://github.com/GreatV/oar-ocr/releases/download/v0.7.0
+          for f in pp-ocrv6_small_det.onnx pp-ocrv6_small_rec.onnx ppocrv6_dict.txt; do
+            curl -sSfL -o "models/$f" "$base/$f"
+          done
+          pip install --quiet pymupdf
+          python -c "
+          import fitz
+          d = fitz.open('ocr/testdata/ocr-test-scan.pdf')
+          [p.get_pixmap(dpi=150).save('pages/p%d.png' % (i + 1)) for i, p in enumerate(d)]
+          "
+          cd pages
+          ../ocr/target/x86_64-pc-windows-msvc/release/rspocr.exe --models ../models --size small --device cpu --truth ../ocr/testdata/ocr-test-scan.truth.txt --out out p1.png p2.png p3.png p4.png p5.png 2>&1 | tee ../ocr/test.log
+          cd ..
+          { echo '```'; cat ocr/test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
         with:
@@ -51,12 +71,13 @@ jobs:
           bl="$RUNNER_TEMP/bl"
           rm -rf "$bl"; mkdir "$bl"
           cp ocr/build.log "$bl/build.log"
+          cp ocr/test.log "$bl/test.log" 2>/dev/null || true
           echo "$GITHUB_SHA" > "$bl/sha.txt"
           cd "$bl"
           git init -q
           git checkout -q --orphan buildlog-ocr
           git config user.name "build"
           git config user.email "build@example.com"
-          git add build.log sha.txt
+          git add .
           git commit -qm "build log for $GITHUB_SHA"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" buildlog-ocr
