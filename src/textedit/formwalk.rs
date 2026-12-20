@@ -3,6 +3,8 @@
 //! the form, then the rest. `drawing_order` lists the shows in that order, so they pair with the finder's runs one to one.
 //! Pure: the caller reads the forms (`redform::form_of`) through a closure. Unit tests.
 
+use super::apply::Redact;
+use super::redapply::{self, CallGlyphs};
 use super::walk::{self, Walk};
 
 /// Deepest form nesting followed (the page is depth 0).
@@ -55,24 +57,26 @@ fn grow(nodes: &mut Vec<Node>, n: usize, depth: usize, bytes: &mut usize, load: 
     Ok(())
 }
 
-/// Every show (not the hidden ones) as `(node, index in that node's walk.shows)`, in the order the interpreter draws them.
-pub fn drawing_order(nodes: &[Node]) -> Vec<(usize, usize)> {
+/// Every visible show (`hidden` = false) or every invisible one (`hidden` = true) as `(node, index in that node's
+/// walk.shows / walk.hidden)`, in the order the interpreter draws them.
+pub fn drawing_order(nodes: &[Node], hidden: bool) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     if !nodes.is_empty() {
-        order(nodes, 0, &mut out);
+        order(nodes, 0, hidden, &mut out);
     }
     out
 }
 
-fn order(nodes: &[Node], n: usize, out: &mut Vec<(usize, usize)>) {
+fn order(nodes: &[Node], n: usize, hidden: bool, out: &mut Vec<(usize, usize)>) {
     let node = &nodes[n];
+    let shows = if hidden { &node.walk.hidden } else { &node.walk.shows };
     // shows and `Do`s of one stream by position: a show draws before a `Do` that stands after it
     enum Ev {
         Show(usize),
         Form(usize),
     }
     let mut events: Vec<(usize, Ev)> = Vec::new();
-    for (k, s) in node.walk.shows.iter().enumerate() {
+    for (k, s) in shows.iter().enumerate() {
         events.push((s.start, Ev::Show(k)));
     }
     for (k, d) in node.walk.dos.iter().enumerate() {
@@ -84,9 +88,38 @@ fn order(nodes: &[Node], n: usize, out: &mut Vec<(usize, usize)>) {
     for (_, ev) in events {
         match ev {
             Ev::Show(k) => out.push((n, k)),
-            Ev::Form(child) => order(nodes, child, out),
+            Ev::Form(child) => order(nodes, child, hidden, out),
         }
     }
+}
+
+/// The runs the finder saw (`calls`, in drawing order) split into one list per node. `None` = the number of runs is not
+/// the number the operators make (a missing font, text the walk does not see).
+fn split(nodes: &[Node], calls: &[CallGlyphs], hidden: bool) -> Option<Vec<Vec<CallGlyphs>>> {
+    let mut per: Vec<Vec<CallGlyphs>> = vec![Vec::new(); nodes.len()];
+    let mut next = 0usize;
+    for (n, k) in drawing_order(nodes, hidden) {
+        let node = &nodes[n];
+        let runs = if hidden { node.walk.hidden[k].runs } else { node.walk.shows[k].runs };
+        let take = calls.get(next..next + runs)?;
+        per[n].extend_from_slice(take);
+        next += runs;
+    }
+    (next == calls.len()).then_some(per)
+}
+
+/// `remove_text` over the page and its forms: the content of every node with the glyphs under `rects` removed, in the order
+/// of `nodes`. `calls` / `hidden` = the finder's runs of the whole page, forms included. Any doubt = `Err`.
+pub fn remove_text_tree(nodes: &[Node], calls: &[CallGlyphs], hidden: &[CallGlyphs], truncated: bool, rects: &[Redact]) -> Result<Vec<Vec<u8>>, String> {
+    let both = (split(nodes, calls, false), split(nodes, hidden, true));
+    let (Some(calls), Some(hidden)) = both else {
+        return Err("The text operators of this page and its forms do not match the text the program sees, so the text under a black box cannot be removed.".to_owned());
+    };
+    let mut out = Vec::with_capacity(nodes.len());
+    for (n, node) in nodes.iter().enumerate() {
+        out.push(redapply::remove_text(&node.data, &node.walk, &calls[n], &hidden[n], truncated, rects)?);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -103,7 +136,7 @@ mod tests {
         let mut load = forms(&[("F1", "BT (x) Tj (y) Tj ET")]);
         let nodes = tree(page.as_bytes(), &mut load).unwrap();
         assert_eq!(nodes.len(), 2);
-        assert_eq!(drawing_order(&nodes), vec![(0, 0), (1, 0), (1, 1), (0, 1)]);
+        assert_eq!(drawing_order(&nodes, false), vec![(0, 0), (1, 0), (1, 1), (0, 1)]);
     }
 
     #[test]
@@ -111,7 +144,7 @@ mod tests {
         let mut load = forms(&[]);
         let nodes = tree(b"/Im1 Do BT (a) Tj ET", &mut load).unwrap();
         assert_eq!(nodes[0].kids, vec![None]);
-        assert_eq!(drawing_order(&nodes), vec![(0, 0)]);
+        assert_eq!(drawing_order(&nodes, false), vec![(0, 0)]);
     }
 
     #[test]
@@ -121,8 +154,8 @@ mod tests {
         let nodes = tree(page.as_bytes(), &mut load).unwrap();
         // two instances of A, each with its own B
         assert_eq!(nodes.len(), 5);
-        assert_eq!(drawing_order(&nodes).len(), 4);
-        let o = drawing_order(&nodes);
+        assert_eq!(drawing_order(&nodes, false).len(), 4);
+        let o = drawing_order(&nodes, false);
         assert_ne!(o[0].0, o[2].0);
     }
 
@@ -136,5 +169,36 @@ mod tests {
     fn refused_form_is_an_error() {
         let mut load = |_: usize, _: &[u8]| Some(Err("no".to_owned()));
         assert_eq!(tree(b"/A Do", &mut load).err().as_deref(), Some("no"));
+    }
+
+    use super::super::redapply::GlyphInfo;
+
+    /// One run of two glyphs 10 wide from `x`, at y 90..102.
+    fn run(x: f64) -> CallGlyphs {
+        let g = |k: f64, next: bool| GlyphInfo { rect: [x + 10.0 * k, 90.0, x + 10.0 * k + 10.0, 102.0], adv_next: next.then_some(1000.0), adv_font: 1000.0, text: String::new() };
+        CallGlyphs { glyphs: vec![g(0.0, true), g(1.0, false)], lock: None }
+    }
+
+    #[test]
+    fn text_in_a_form_is_cut() {
+        let page = "BT /F1 10 Tf (ab) Tj ET /F2 Do";
+        let mut load = forms(&[("F2", "BT /F1 10 Tf (cd) Tj ET")]);
+        let nodes = tree(page.as_bytes(), &mut load).unwrap();
+        // runs in drawing order: page text at x 100, form text at x 300; a box over the form text only
+        let calls = [run(100.0), run(300.0)];
+        let boxes = [Redact { at: (295.0, 80.0), w: 30.0, h: 30.0 }];
+        let out = remove_text_tree(&nodes, &calls, &[], false, &boxes).unwrap();
+        assert_eq!(out[0], nodes[0].data);
+        assert!(String::from_utf8(out[1].clone()).unwrap().contains("TJ"));
+        assert!(!String::from_utf8(out[1].clone()).unwrap().contains("(cd) Tj"));
+    }
+
+    #[test]
+    fn run_count_mismatch_is_refused() {
+        let mut load = forms(&[("F2", "BT /F1 10 Tf (cd) Tj ET")]);
+        let nodes = tree(b"BT /F1 10 Tf (ab) Tj ET /F2 Do", &mut load).unwrap();
+        let boxes = [Redact { at: (0.0, 0.0), w: 1.0, h: 1.0 }];
+        assert!(remove_text_tree(&nodes, &[run(100.0)], &[], false, &boxes).is_err());
+        assert!(remove_text_tree(&nodes, &[run(100.0), run(300.0), run(500.0)], &[], false, &boxes).is_err());
     }
 }
