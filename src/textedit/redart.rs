@@ -182,7 +182,9 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
     }
     let id: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let (mut ctm, mut lw) = (id, 1.0_f64);
-    let mut stack: Vec<(Mat, f64)> = Vec::new();
+    let mut stack: Vec<(Mat, f64, Option<R>)> = Vec::new();
+    // device box that the clip limits painting to (R6e): None = no clip seen, painting is unbounded
+    let mut clipbox: Option<R> = None;
     let mut path: Option<Path> = None;
     let mut clip = false;
     let mut out = Vec::with_capacity(d.len());
@@ -200,12 +202,13 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
                 if stack.len() >= MAX_STACK {
                     return Err("The page nests more saved states than the program reads.".to_owned());
                 }
-                stack.push((ctm, lw));
+                stack.push((ctm, lw, clipbox));
             }
             b"Q" => {
-                if let Some((m, w)) = stack.pop() {
+                if let Some((m, w, c)) = stack.pop() {
                     ctm = m;
                     lw = w;
+                    clipbox = c;
                 }
             }
             b"cm" => {
@@ -273,10 +276,20 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
                 }
             }
             b"W" | b"W*" => clip = true,
-            b"sh" => return Err("The page has a shading, which the program cannot cut out under a black box yet.".to_owned()),
+            // a shading paints its whole clip (R6e): fine when the clip box stays clear of every black box, else refused
+            b"sh" => {
+                if clipbox.is_none_or(|c| cut_boxes.iter().any(|x| over(c, *x))) {
+                    return Err("A colour gradient (shading) may paint under a black box. The program cannot cut it out yet.".to_owned());
+                }
+            }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
                 let was_clip = std::mem::take(&mut clip);
                 let Some(p) = path.take() else { continue };
+                // a clip limits what is painted after it (a curve's control points hold it: the box is a superset)
+                if was_clip && !p.pts.is_empty() {
+                    let c = bbox(&p.pts, &mul(init, &ctm), 0.0);
+                    clipbox = Some(clipbox.map_or(c, |o| [o[0].max(c[0]), o[1].max(c[1]), o[2].min(c[2]), o[3].min(c[3])]));
+                }
                 if op == b"n" || p.pts.is_empty() {
                     continue;
                 }
@@ -369,6 +382,10 @@ mod tests {
         assert!(cut(b"0 0 100 100 re S", &ID, &[red(90.0, 40.0, 20.0, 20.0)]).is_err());
         assert!(cut(b"0 0 100 100 re W f", &ID, &b).is_err());
         assert!(cut(b"/Sh1 sh", &ID, &b).is_err());
+        // a shading inside a clip that stays clear of the box is no leak (R6e); a clip over the box, or a Q that ends it, is
+        assert!(cut(b"q 0 0 20 20 re W n /Sh1 sh Q", &ID, &b).is_ok());
+        assert!(cut(b"q 0 0 50 50 re W n /Sh1 sh Q", &ID, &b).is_err());
+        assert!(cut(b"q 0 0 20 20 re W n Q /Sh1 sh", &ID, &b).is_err());
         // a clip that is not painted, and a path that ends with n, stay
         assert_eq!(s(cut(b"0 0 100 100 re W n", &ID, &b).unwrap()), "0 0 100 100 re W n");
     }
