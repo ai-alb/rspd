@@ -1,11 +1,14 @@
 //! R6b: a copy of a font dict whose `/Widths` and `/ToUnicode` no longer tell what a black box cut (PETS 2023 reads cut
 //! words back from them). The cut codes get the missing width, and the new ToUnicode map holds only the codes the page
 //! still draws. The font program (outlines) stays: the UI says so. Type0 fonts with Identity-H / Identity-V (code = CID): `/W` of the
-//! descendant is rewritten too (R6b-3); other encodings keep their `/W` (needs the code to CID map).
+//! descendant is rewritten too (R6b-3); other encodings with a CMap (predefined or embedded) and codes of one length (1 or 2 bytes) go through the
+//! CMap to CIDs (R6b-4); a mixed length keeps its `/W`.
 
 use std::fmt::Write as _;
 
-use hayro::hayro_interpret::hayro_cmap::{BfString, CMap};
+use std::collections::BTreeSet;
+
+use hayro::hayro_interpret::hayro_cmap::{load_embedded, BfString, CMap, CMapName};
 use hayro_syntax::object::{Array, Dict, MaybeRef, Name as SrcName, Object, Stream};
 use pdf_writer::{Name, Ref};
 
@@ -96,6 +99,25 @@ fn write_w(mut a: pdf_writer::Array<'_>, w: &[W]) {
     }
 }
 
+/// The CIDs of `cut.gone` for a Type0 font whose `/Encoding` is a CMap (name or stream) with codes of one length (R6b-4).
+/// A CID that a code the page still draws maps to stays. `None` = not readable this way (the caller keeps `/W`).
+fn cid_codes(font: &Dict<'_>, cut: &FontCut) -> Option<Vec<u32>> {
+    let map = if let Some(n) = font.get::<SrcName<'_>>(b"Encoding") {
+        let n: &[u8] = &n;
+        CMap::parse(load_embedded(CMapName::from_bytes(n))?, |m| load_embedded(m))?
+    } else {
+        let data = font.get::<Stream<'_>>(b"Encoding")?.decoded_data().ok()?;
+        CMap::parse(&data, |m| load_embedded(m))?
+    };
+    let mut lens = map.codespace_ranges().iter().map(|r| r.byte_len());
+    let len = lens.next()?;
+    if !(1..=2).contains(&len) || lens.any(|l| l != len) {
+        return None;
+    }
+    let kept: BTreeSet<u32> = cut.kept.iter().filter_map(|&c| map.lookup_cid_code(c, len)).collect();
+    Some(cut.gone.iter().filter_map(|&c| map.lookup_cid_code(c, len)).filter(|c| !kept.contains(c)).collect())
+}
+
 /// Writes the scrubbed copy of `font` as a new object. `None` = nothing to scrub in this font (the caller keeps the
 /// original) and nothing was written.
 pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, font: &Dict<'_>, cut: &FontCut) -> Option<Ref> {
@@ -124,7 +146,14 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, fon
         let n: &[u8] = &n;
         n == b"Identity-H" || n == b"Identity-V"
     });
-    let cid_font: Option<(Dict<'_>, Vec<W>)> = if type0 && identity {
+    let gone_cids: Option<Vec<u32>> = if !type0 {
+        None
+    } else if identity {
+        Some(cut.gone.clone())
+    } else {
+        cid_codes(font, cut)
+    };
+    let cid_font: Option<(Dict<'_>, Vec<W>)> = if gone_cids.is_some() {
         font.get::<Array<'_>>(b"DescendantFonts").and_then(|a| a.iter::<Dict<'_>>().next()).and_then(|desc| {
             let w = parse_w(&desc.get::<Array<'_>>(b"W")?)?;
             Some((desc, w))
@@ -168,7 +197,7 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, fon
                 }
                 copier.value(value, d.insert(Name(k)), alloc, 1);
             }
-            write_w(d.insert(Name(b"W")).array(), &cidw::scrub(w, &cut.gone));
+            write_w(d.insert(Name(b"W")).array(), &cidw::scrub(w, gone_cids.as_deref().unwrap_or(&cut.gone)));
             Some(did)
         }
         None => None,
