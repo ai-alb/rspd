@@ -1,3 +1,2 @@
-# v9.31
-- Shrink scans now also shrink picture files (JPG, PNG, WebP and so on) used as pages: a picture with more pixels per inch than the cap, at the size it is drawn on its page, is scaled down and saved as JPEG when that is smaller. The page keeps its size and look. Pictures with transparency are left alone.
-- Shrink scans: a damaged or hostile PDF picture that would unpack to far more data than its size says is now left alone instead of filling the memory.
+# v9.32
+- Edit text: a picture object (purple box) that is moved, scaled or turned now shows its own pixels at the new place at once, with no lag behind its box. The old place shows the old picture until you let go. A text box that lies over a picture still waits for the new page picture.

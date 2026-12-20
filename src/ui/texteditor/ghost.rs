@@ -35,6 +35,16 @@ impl TextEdit {
         if !ok || self.ghosts.iter().any(|g| g.i == i) {
             return;
         }
+        // a picture object (v9.32): its own footprint on the page, copied whole, drawn at the new pose; the old place keeps
+        // the old picture until the new one is ready
+        if super::picks::is_pic(b) {
+            let Some(p) = b.calls.first().and_then(|c| found.pics.iter().find(|p| p.n + super::picks::BASE == *c)) else { return };
+            let foot = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|u| textedit::map(&t0, textedit::map(&p.dev, u)));
+            if let Some(cut) = px.and_then(|px| cut_solid(ctx, px, foot, v)) {
+                self.ghosts.push(Ghost { i, t0, cut });
+            }
+            return;
+        }
         let (r, pad) = (bounds(b, v), v.pad());
         let local = [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)];
         // only what lies in the boxes of the glyphs can be ink: a fill or a line beside the text is not cut out with it
@@ -51,11 +61,11 @@ impl TextEdit {
     }
 }
 
-/// A ghost cuts the glyphs of the box out of the old picture. Not for a picture itself, nor for a box that overlaps one:
-/// those are drawn again from new pictures while the drag goes on (v7.9).
+/// A ghost cuts the glyphs of a text box out of the old picture; a picture object has its footprint copied (`cut_solid`).
+/// Not for a text box that overlaps a picture: that one is drawn again from new pictures while the drag goes on (v7.9).
 pub(super) fn ghostable(found: &Found, b: &TextBox) -> bool {
     let over = |o: &TextBox| o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1;
-    !super::picks::is_pic(b) && !found.boxes.iter().any(|o| super::picks::is_pic(o) && over(o))
+    super::picks::is_pic(b) || !found.boxes.iter().any(|o| super::picks::is_pic(o) && over(o))
 }
 
 /// Draws the ghost of box `b`, now under matrix `now`.
@@ -134,6 +144,45 @@ fn in_quad(q: &[(f64, f64); 4], p: (f64, f64)) -> bool {
         }
     }
     true
+}
+
+/// Copies the pixels inside the quadrilateral `quad` (page points, the footprint of a picture object) out of `px`: opaque
+/// inside, transparent outside. The `erase` texture is empty (the old place is not painted over).
+fn cut_solid(ctx: &egui::Context, px: &Pixels, quad: [(f64, f64); 4], v: &View) -> Option<Cut> {
+    let (w, h) = (px.w as usize, px.h as usize);
+    if w == 0 || h == 0 || px.rgba.len() != w * h * 4 {
+        return None;
+    }
+    let (sx, sy) = (w as f64 / f64::from(v.w_pt.max(1.0)), h as f64 / f64::from(v.h_pt.max(1.0)));
+    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for p in quad {
+        if !(p.0.is_finite() && p.1.is_finite()) {
+            return None;
+        }
+        lo = (lo.0.min(p.0 * sx), lo.1.min(p.1 * sy));
+        hi = (hi.0.max(p.0 * sx), hi.1.max(p.1 * sy));
+    }
+    let x0 = lo.0.floor().clamp(0.0, w as f64) as usize;
+    let y0 = lo.1.floor().clamp(0.0, h as f64) as usize;
+    let x1 = hi.0.ceil().clamp(0.0, w as f64) as usize;
+    let y1 = hi.1.ceil().clamp(0.0, h as f64) as usize;
+    if x1 <= x0 + 1 || y1 <= y0 + 1 || ((x1 - x0) * (y1 - y0)) as u64 > MAX_AREA {
+        return None;
+    }
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut rgba = Vec::with_capacity(cw * ch * 4);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if in_quad(&quad, ((x as f64 + 0.5) / sx, (y as f64 + 0.5) / sy)) {
+                let k = (y * w + x) * 4;
+                rgba.extend_from_slice(&[px.rgba[k], px.rgba[k + 1], px.rgba[k + 2], 255]);
+            } else {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    let make = |name: &str, size: [usize; 2], data: &[u8]| ctx.load_texture(name, ColorImage::from_rgba_unmultiplied(size, data), TextureOptions::LINEAR);
+    Some(Cut { rect: [x0 as f64 / sx, y0 as f64 / sy, x1 as f64 / sx, y1 as f64 / sy], text: make("ghost pic", [cw, ch], &rgba), erase: make("ghost none", [1, 1], &[0, 0, 0, 0]) })
 }
 
 /// Smallest difference from the paper colour that counts as glyph, and the difference that counts as full ink.
