@@ -6,6 +6,7 @@ mod apply;
 #[allow(dead_code)]
 mod fontembed;
 mod find;
+mod formwalk;
 mod group;
 #[allow(dead_code)]
 mod lex;
