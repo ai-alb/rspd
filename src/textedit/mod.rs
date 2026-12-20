@@ -15,6 +15,7 @@ mod ocrbox;
 #[allow(dead_code)]
 mod redapply;
 mod redart;
+mod redfont;
 mod redimg;
 mod redlink;
 mod redpix;
@@ -26,6 +27,7 @@ mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
 pub use redapply::{cut_words, prove, CallGlyphs};
+pub use redfont::{font_cuts, FontCut};
 pub use redimg::{do_names, new_name, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
@@ -46,6 +48,8 @@ pub struct Edited {
     pub replaced: Vec<Vec<u8>>,
     /// Words cut by black boxes on this page (R6a, `redapply::cut_words`): bookmarks that quote them are left out.
     pub cut_words: Vec<String>,
+    /// Codes each font lost on this page (R6b, `redfont::font_cuts`): `/Widths` and `/ToUnicode` are scrubbed from them.
+    pub font_cuts: Vec<FontCut>,
 }
 
 /// The content stream of `page` with `edits` applied (E2b, E3b). `Err` = why this page cannot be edited safely: the export
@@ -64,24 +68,26 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     if done.jobs.is_empty() {
         done.content.push(b'\n');
         done.content.extend_from_slice(&boxes);
-        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new() });
+        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new() });
     }
     let (blocks, fonts) = fontembed::embed_all(&done.jobs)?;
     done.content.push(b'\n');
     done.content.extend_from_slice(&blocks);
     done.content.extend_from_slice(&boxes);
-    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new() })
+    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new() })
 }
 
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
 /// the page drew before the cut (for `prove`). `page` is the page as the file will hold it (edits already in its content).
 /// `Err` = why this page cannot be cleaned: never a half cut.
-pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<(Vec<u8>, Vec<CallGlyphs>), String> {
+pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<(Vec<u8>, Vec<CallGlyphs>, Vec<FontCut>), String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     let stream = page.page_stream().ok_or("The page has no content.")?;
     let stream: &[u8] = &stream;
     let w = walk::walk(stream);
     let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;
+    // the codes each font lost on this page (R6b)
+    let font_cuts = redfont::font_cuts(stream, &w, &found.calls, &found.hidden_calls, rects);
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
     let mut out = redart::cut(&out, &found.init, rects)?;
     out.push(b'\n');
@@ -89,7 +95,7 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     // the proof reads the visible runs, then the invisible ones (`glyphs` gives the same order)
     let mut before = found.calls;
     before.extend(found.hidden_calls);
-    Ok((out, before))
+    Ok((out, before, font_cuts))
 }
 
 /// The matrix from the user space of `page` to device points (from the top left, page as turned): the space the black

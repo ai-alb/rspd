@@ -61,7 +61,7 @@ pub fn cut_words(runs: &[CallGlyphs], rects: &[Redact]) -> Vec<String> {
 /// A glyph box is shrunk this much on the left and right before the test, so a glyph that only touches a box stays.
 const SIDE_SHRINK: f64 = 0.08;
 
-fn hits(g: &GlyphInfo, rects: &[Redact]) -> bool {
+pub(super) fn hits(g: &GlyphInfo, rects: &[Redact]) -> bool {
     let w = g.rect[2] - g.rect[0];
     let (x0, x1) = (g.rect[0] + w * SIDE_SHRINK, g.rect[2] - w * SIDE_SHRINK);
     rects.iter().any(|r| x0 < r.at.0 + r.w && x1 > r.at.0 && g.rect[1] < r.at.1 + r.h && g.rect[3] > r.at.1)
