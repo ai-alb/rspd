@@ -122,6 +122,75 @@ pub fn remove_text_tree(nodes: &[Node], calls: &[CallGlyphs], hidden: &[CallGlyp
     Ok(out)
 }
 
+/// A form of the page written again for a black-box pass (R6c-3c): the copier writes it as a new object under `name`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormCut {
+    /// The name the form had where it was drawn: in the `Resources` of the page, or of the outer form.
+    pub from: Vec<u8>,
+    /// The new name (`RdFm<k>`, unique on the page) the `Do` that draws the copy uses.
+    pub name: Vec<u8>,
+    /// The new content stream.
+    pub data: Vec<u8>,
+    /// Forms drawn inside it that were written again too: their `from` is a name in this form's own `Resources`.
+    pub kids: Vec<FormCut>,
+}
+
+/// The page content and the forms that must be written again.
+#[derive(Debug, PartialEq)]
+pub struct Cut {
+    pub page: Vec<u8>,
+    pub forms: Vec<FormCut>,
+}
+
+/// Name of the `k`-th copy of a form.
+pub fn copy_name(k: usize) -> Vec<u8> {
+    format!("RdFm{k}").into_bytes()
+}
+
+/// Puts the cut contents `cut` (one per node, as `remove_text_tree` gives them) together: a form whose content changed, or
+/// that draws a form which changed, becomes a `FormCut`, and the `Do` that draws it names the copy. A form left as it was
+/// stays where it is (the page keeps drawing the original).
+pub fn assemble(nodes: &[Node], cut: &[Vec<u8>]) -> Result<Cut, String> {
+    if nodes.is_empty() || cut.len() != nodes.len() {
+        return Err("The forms under a black box do not match.".to_owned());
+    }
+    let mut next = 0usize;
+    let (page, forms, _) = build(nodes, cut, 0, &mut next)?;
+    Ok(Cut { page, forms })
+}
+
+/// The new content of node `n`, the forms it draws that changed, and whether anything in it changed.
+fn build(nodes: &[Node], cut: &[Vec<u8>], n: usize, next: &mut usize) -> Result<(Vec<u8>, Vec<FormCut>, bool), String> {
+    let mut data = cut[n].clone();
+    let mut changed = data != nodes[n].data;
+    // the cut keeps every `Do`, in order: its own walk gives their places in the new bytes
+    let dos = walk::walk(&data).dos;
+    if dos.len() != nodes[n].walk.dos.len() {
+        return Err("A form under a black box could not be rewritten.".to_owned());
+    }
+    let mut forms = Vec::new();
+    let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+    for (k, kid) in nodes[n].kids.iter().enumerate() {
+        let Some(c) = *kid else { continue };
+        let (sub, subs, sub_changed) = build(nodes, cut, c, next)?;
+        if !sub_changed {
+            continue;
+        }
+        let name = copy_name(*next);
+        *next += 1;
+        let mut call = b"/".to_vec();
+        call.extend_from_slice(&name);
+        call.extend_from_slice(b" Do");
+        edits.push((dos[k].start, dos[k].end, call));
+        forms.push(FormCut { from: nodes[n].walk.dos[k].name.clone(), name, data: sub, kids: subs });
+        changed = true;
+    }
+    for (start, end, call) in edits.into_iter().rev() {
+        data.splice(start..end, call);
+    }
+    Ok((data, forms, changed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,5 +269,58 @@ mod tests {
         let boxes = [Redact { at: (0.0, 0.0), w: 1.0, h: 1.0 }];
         assert!(remove_text_tree(&nodes, &[run(100.0)], &[], false, &boxes).is_err());
         assert!(remove_text_tree(&nodes, &[run(100.0), run(300.0), run(500.0)], &[], false, &boxes).is_err());
+    }
+
+    #[test]
+    fn untouched_forms_stay() {
+        let mut load = forms(&[("F2", "BT (cd) Tj ET")]);
+        let nodes = tree(b"BT (ab) Tj ET /F2 Do", &mut load).unwrap();
+        let cut: Vec<Vec<u8>> = nodes.iter().map(|n| n.data.clone()).collect();
+        let c = assemble(&nodes, &cut).unwrap();
+        assert!(c.forms.is_empty());
+        assert_eq!(c.page, nodes[0].data);
+    }
+
+    #[test]
+    fn changed_form_is_renamed_in_the_page() {
+        let mut load = forms(&[("F2", "BT (cd) Tj ET"), ("F3", "BT (ef) Tj ET")]);
+        let nodes = tree(b"/F2 Do q /F3 Do Q", &mut load).unwrap();
+        let mut cut: Vec<Vec<u8>> = nodes.iter().map(|n| n.data.clone()).collect();
+        cut[1] = b"BT [<63>] TJ ET".to_vec();
+        let c = assemble(&nodes, &cut).unwrap();
+        assert_eq!(String::from_utf8(c.page).unwrap(), "/RdFm0 Do q /F3 Do Q");
+        assert_eq!(c.forms.len(), 1);
+        assert_eq!((c.forms[0].from.as_slice(), c.forms[0].name.as_slice()), (&b"F2"[..], &b"RdFm0"[..]));
+        assert_eq!(c.forms[0].data, b"BT [<63>] TJ ET");
+    }
+
+    #[test]
+    fn nested_change_copies_the_outer_form_too() {
+        let mut load = forms(&[("A", "(p) Tj /B Do"), ("B", "(q) Tj")]);
+        let nodes = tree(b"/A Do", &mut load).unwrap();
+        let mut cut: Vec<Vec<u8>> = nodes.iter().map(|n| n.data.clone()).collect();
+        // only the inner form changed
+        cut[2] = b"[] TJ".to_vec();
+        let c = assemble(&nodes, &cut).unwrap();
+        assert_eq!(c.forms.len(), 1);
+        let outer = &c.forms[0];
+        assert_eq!(outer.from, b"A");
+        // the outer copy draws the inner copy
+        assert_eq!(String::from_utf8(outer.data.clone()).unwrap(), "(p) Tj /RdFm0 Do");
+        assert_eq!(outer.kids.len(), 1);
+        assert_eq!((outer.kids[0].from.as_slice(), outer.kids[0].data.as_slice()), (&b"B"[..], &b"[] TJ"[..]));
+        assert_eq!(String::from_utf8(c.page).unwrap(), "/RdFm1 Do");
+    }
+
+    #[test]
+    fn same_form_twice_makes_two_copies() {
+        let mut load = forms(&[("A", "(p) Tj")]);
+        let nodes = tree(b"/A Do /A Do", &mut load).unwrap();
+        let mut cut: Vec<Vec<u8>> = nodes.iter().map(|n| n.data.clone()).collect();
+        cut[1] = b"[] TJ".to_vec();
+        cut[2] = b"[] TJ".to_vec();
+        let c = assemble(&nodes, &cut).unwrap();
+        assert_eq!(String::from_utf8(c.page).unwrap(), "/RdFm0 Do /RdFm1 Do");
+        assert_eq!(c.forms.len(), 2);
     }
 }
