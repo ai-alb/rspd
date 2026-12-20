@@ -2,5 +2,9 @@
 
 mod find;
 mod group;
+#[allow(dead_code)]
+mod lex;
+#[allow(dead_code)]
+mod walk;
 
 pub use find::{find, Found};

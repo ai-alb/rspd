@@ -1,0 +1,236 @@
+//! Walks a content stream and lists the text-showing operators that draw glyphs (E2a), with the graphics state a copy of
+//! the text needs (font, size, spacing, render mode, fill colour). No matrices: the place of a run comes from the
+//! interpreter (`find.rs`), only the state that decides how the text looks is kept here. Then `rewrite` hides chosen
+//! operators and appends moved copies. Pure, unit tests.
+
+use super::lex::{self, Arg, Inst};
+
+/// Saved states kept (the PDF limit is 28).
+const MAX_STACK: usize = 256;
+
+/// The text-showing operators.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShowOp {
+    Tj,
+    TJ,
+    Quote,
+    DoubleQuote,
+}
+
+/// One operator that draws glyphs.
+#[derive(Clone, Debug)]
+pub struct Show {
+    pub op: ShowOp,
+    /// All bytes of the instruction (operands and operator).
+    pub start: usize,
+    pub end: usize,
+    /// Span of the string or array that holds the text.
+    pub text: (usize, usize),
+    pub font: Option<Vec<u8>>,
+    pub size: f64,
+    pub tc: f64,
+    pub tw: f64,
+    pub tr: i64,
+    /// Fill colour: the `cs` and the `sc` / `g` / `rg` / `k` instruction that set it (byte spans).
+    pub cs: Option<(usize, usize)>,
+    pub val: Option<(usize, usize)>,
+    /// Number of device runs this operator makes: 2 for fill + stroke.
+    pub runs: usize,
+}
+
+/// What the walk found.
+pub struct Walk {
+    pub shows: Vec<Show>,
+    /// The page calls `Do`: a form may hold text the walk does not see.
+    pub has_do: bool,
+}
+
+#[derive(Clone)]
+struct Gs {
+    font: Option<Vec<u8>>,
+    size: f64,
+    tc: f64,
+    tw: f64,
+    tr: i64,
+    cs: Option<(usize, usize)>,
+    val: Option<(usize, usize)>,
+}
+
+fn num(i: &Inst, k: usize) -> Option<f64> {
+    match i.args.get(k) {
+        Some(Arg::Num(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// Walks `d`.
+pub fn walk(d: &[u8]) -> Walk {
+    let mut gs = Gs { font: None, size: 1.0, tc: 0.0, tw: 0.0, tr: 0, cs: None, val: None };
+    let mut stack: Vec<Gs> = Vec::new();
+    let (mut shows, mut has_do) = (Vec::new(), false);
+    for i in lex::parse(d) {
+        let span = (i.start, i.end);
+        let mut show: Option<(ShowOp, usize)> = None;
+        match i.op.as_slice() {
+            b"q" => {
+                if stack.len() < MAX_STACK {
+                    stack.push(gs.clone());
+                }
+            }
+            b"Q" => {
+                if let Some(g) = stack.pop() {
+                    gs = g;
+                }
+            }
+            b"Tf" => {
+                if let (Some(Arg::Name(n)), Some(s)) = (i.args.first(), num(&i, 1)) {
+                    gs.font = Some(n.clone());
+                    gs.size = s;
+                }
+            }
+            b"Tc" => gs.tc = num(&i, 0).unwrap_or(gs.tc),
+            b"Tw" => gs.tw = num(&i, 0).unwrap_or(gs.tw),
+            b"Tr" => gs.tr = num(&i, 0).map_or(gs.tr, |n| n as i64),
+            b"g" | b"rg" | b"k" => {
+                gs.cs = None;
+                gs.val = Some(span);
+            }
+            b"cs" => {
+                gs.cs = Some(span);
+                gs.val = None;
+            }
+            b"sc" | b"scn" => gs.val = Some(span),
+            b"Do" => has_do = true,
+            b"Tj" => show = Some((ShowOp::Tj, 0)),
+            b"TJ" => show = Some((ShowOp::TJ, 0)),
+            b"'" => show = Some((ShowOp::Quote, 0)),
+            b"\"" => {
+                gs.tw = num(&i, 0).unwrap_or(gs.tw);
+                gs.tc = num(&i, 1).unwrap_or(gs.tc);
+                show = Some((ShowOp::DoubleQuote, 2));
+            }
+            _ => {}
+        }
+        let Some((op, k)) = show else { continue };
+        let holds_glyphs = match i.args.get(k) {
+            Some(Arg::Str { len }) => *len > 0,
+            Some(Arg::Array { strings, .. }) => *strings > 0,
+            _ => false,
+        };
+        // invisible (3) and clip only (7) text reaches the interpreter's device as hidden: not a run
+        if !holds_glyphs || gs.tr == 3 || gs.tr == 7 {
+            continue;
+        }
+        let Some(&text) = i.spans.get(k) else { continue };
+        shows.push(Show {
+            op,
+            start: i.start,
+            end: i.end,
+            text,
+            font: gs.font.clone(),
+            size: gs.size,
+            tc: gs.tc,
+            tw: gs.tw,
+            tr: gs.tr,
+            cs: gs.cs,
+            val: gs.val,
+            runs: if gs.tr == 2 || gs.tr == 6 { 2 } else { 1 },
+        });
+    }
+    Walk { shows, has_do }
+}
+
+/// A copy of text to draw at the end of the page: the operator `show` of the walk, with the matrix that puts it where
+/// the first glyph of the run goes (`ctm` = the six numbers of a `cm`, built by the caller from the glyph transform).
+pub struct Copy {
+    pub show: usize,
+    pub ctm: [f64; 6],
+}
+
+fn n(x: f64) -> String {
+    if x == x.trunc() && x.abs() < 1e12 {
+        format!("{}", x as i64)
+    } else {
+        let t = format!("{x:.6}");
+        t.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+/// `d` with the operators in `hide` shown invisible (the text advance stays, so following operators keep their place)
+/// and the `copies` appended. `None` when a number cannot be written (not finite) or a show index is out of range.
+pub fn rewrite(d: &[u8], w: &Walk, hide: &[usize], copies: &[Copy]) -> Option<Vec<u8>> {
+    let mut order: Vec<usize> = hide.to_vec();
+    order.sort_unstable();
+    order.dedup();
+    let mut out = Vec::with_capacity(d.len() + 64 * (hide.len() + copies.len()));
+    let mut at = 0usize;
+    for &k in &order {
+        let s = w.shows.get(k)?;
+        out.extend_from_slice(d.get(at..s.start)?);
+        out.extend_from_slice(b"3 Tr ");
+        out.extend_from_slice(d.get(s.start..s.end)?);
+        out.extend_from_slice(format!(" {} Tr", s.tr).as_bytes());
+        at = s.end;
+    }
+    out.extend_from_slice(d.get(at..)?);
+    for c in copies {
+        let s = w.shows.get(c.show)?;
+        let font = s.font.as_ref()?;
+        if c.ctm.iter().any(|v| !v.is_finite()) || !(s.size.abs() > f64::EPSILON) {
+            return None;
+        }
+        out.extend_from_slice(b"\nq ");
+        for v in c.ctm {
+            out.extend_from_slice(n(v).as_bytes());
+            out.push(b' ');
+        }
+        out.extend_from_slice(b"cm\nBT\n/");
+        out.extend_from_slice(font);
+        out.extend_from_slice(format!(" 1 Tf {} Tc {} Tw 100 Tz 0 Ts {} Tr 1 0 0 1 0 0 Tm\n", n(s.tc / s.size), n(s.tw / s.size), s.tr).as_bytes());
+        for (a, b) in [s.cs, s.val].into_iter().flatten() {
+            out.extend_from_slice(d.get(a..b)?);
+            out.push(b'\n');
+        }
+        out.extend_from_slice(d.get(s.text.0..s.text.1)?);
+        out.extend_from_slice(if s.op == ShowOp::TJ { b" TJ\nET\nQ" } else { b" Tj\nET\nQ" });
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &[u8] = b"q 1 0 0 rg BT /F1 12 Tf 1 Tc 10 20 Td (Hi) Tj [(A) -20 (B)] TJ () Tj ET Q BT 3 Tr (x) Tj ET";
+
+    #[test]
+    fn lists_glyph_shows_only() {
+        let w = walk(PAGE);
+        assert_eq!(w.shows.len(), 2);
+        assert_eq!(w.shows[0].op, ShowOp::Tj);
+        assert_eq!(w.shows[1].op, ShowOp::TJ);
+        assert_eq!(w.shows[0].font.as_deref(), Some(&b"F1"[..]));
+        assert_eq!(w.shows[0].size, 12.0);
+        assert_eq!(w.shows[0].tc, 1.0);
+        assert_eq!(&PAGE[w.shows[0].start..w.shows[0].end], b"(Hi) Tj");
+        let v = w.shows[0].val.unwrap();
+        assert_eq!(&PAGE[v.0..v.1], b"1 0 0 rg");
+    }
+
+    #[test]
+    fn state_comes_back_after_q() {
+        let w = walk(b"BT /F1 10 Tf q /F2 20 Tf Q (a) Tj ET");
+        assert_eq!(w.shows[0].font.as_deref(), Some(&b"F1"[..]));
+        assert_eq!(w.shows[0].size, 10.0);
+    }
+
+    #[test]
+    fn rewrite_hides_and_copies() {
+        let w = walk(PAGE);
+        let out = rewrite(PAGE, &w, &[0], &[Copy { show: 0, ctm: [1.0, 0.0, 0.0, 1.0, 5.5, 0.0] }]).unwrap();
+        let t = String::from_utf8(out).unwrap();
+        assert!(t.contains("3 Tr (Hi) Tj 0 Tr [(A)"));
+        assert!(t.contains("\nq 1 0 0 1 5.5 0 cm\nBT\n/F1 1 Tf 0.083333 Tc 0 Tw 100 Tz 0 Ts 0 Tr"));
+        assert!(t.ends_with("(Hi) Tj\nET\nQ"));
+    }
+}
