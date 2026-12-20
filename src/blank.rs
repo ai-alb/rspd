@@ -123,7 +123,7 @@ impl Scan {
         match self.rx.try_recv() {
             Ok(found) => Some(found),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Found { hits: Vec::new(), skipped: 0, stopped: true, groups: None }),
+            Err(TryRecvError::Disconnected) => Some(Found { hits: Vec::new(), skipped: 0, stopped: true, groups: self.dupes.then_some(0) }),
         }
     }
 }

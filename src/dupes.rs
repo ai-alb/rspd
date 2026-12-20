@@ -72,7 +72,7 @@ impl Print {
         if profile > PROFILE_MAX {
             return false;
         }
-        score(self, other, dx, dy) < SAME
+        fits(self, other, dx, dy)
     }
 }
 
@@ -119,22 +119,32 @@ fn best_shift(a: &Print, b: &Print) -> (i32, i32, f32) {
     (dx, dy, (sc + sr) as f32 / all)
 }
 
-/// Share of marks left uncovered with `b` moved by `(dx, dy)`, tried at that shift and the 8 around it (the profile gives
-/// only about the place); the larger share of the two pages, the smallest over the shifts.
-fn score(a: &Print, b: &Print, dx: i32, dy: i32) -> f32 {
-    let mut best = 1.0_f32;
+/// `b` moved by `(dx, dy)` covers the marks of `a` and the other way round, tried at that shift and the 8 around it (the
+/// profile gives only about the place): at one of the shifts both pages leave less than `SAME` of their marks uncovered.
+fn fits(a: &Print, b: &Print, dx: i32, dy: i32) -> bool {
     for sy in dy - 1..=dy + 1 {
         for sx in dx - 1..=dx + 1 {
-            let f1 = uncovered(&a.ink, &b.dil, sx, sy) as f32 / a.on.max(1) as f32;
-            let f2 = uncovered(&b.ink, &a.dil, -sx, -sy) as f32 / b.on.max(1) as f32;
-            best = best.min(f1.max(f2));
+            if few(uncovered(&a.ink, &b.dil, sx, sy, cap(a.on)), a.on) && few(uncovered(&b.ink, &a.dil, -sx, -sy, cap(b.on)), b.on) {
+                return true;
+            }
         }
     }
-    best
+    false
 }
 
-/// Marks of `a` that `other` (grown, moved by `(dx, dy)`) does not cover: `a(x, y)` against `other(x - dx, y - dy)`.
-fn uncovered(a: &[u8], other: &[u8], dx: i32, dy: i32) -> u32 {
+/// Count of uncovered marks above which a page of `on` marks is surely not covered (`few` is then false).
+fn cap(on: u32) -> u32 {
+    (SAME * on as f32).ceil() as u32
+}
+
+/// `n` uncovered marks of `on` are less than `SAME` of them.
+fn few(n: u32, on: u32) -> bool {
+    (n as f32 / on.max(1) as f32) < SAME
+}
+
+/// Marks of `a` that `other` (grown, moved by `(dx, dy)`) does not cover: `a(x, y)` against `other(x - dx, y - dy)`. Stops
+/// counting at once when the count is above `cap` (the page is not covered, the exact number does not matter).
+fn uncovered(a: &[u8], other: &[u8], dx: i32, dy: i32, cap: u32) -> u32 {
     let mut n = 0_u32;
     for y in 0..H as i32 {
         for x in 0..W as i32 {
@@ -146,6 +156,9 @@ fn uncovered(a: &[u8], other: &[u8], dx: i32, dy: i32) -> u32 {
             let ov = if ox >= 0 && oy >= 0 && (ox as usize) < W && (oy as usize) < H { other[oy as usize * W + ox as usize] } else { 0 };
             if av.saturating_sub(ov) > ON {
                 n += 1;
+                if n > cap {
+                    return n;
+                }
             }
         }
     }
