@@ -72,6 +72,10 @@ pub struct App {
     split: Option<SplitAsk>,
     /// The Export settings popover is open.
     xopts: bool,
+    /// Download of the text files (models, runtime) in progress, started from the popover.
+    text_fetch: Option<crate::export::ocr_fetch::Fetch>,
+    /// Why the last download failed (shown in the popover until the next try).
+    text_err: Option<String>,
     /// Where the dock drew the `Export settings` button (the popover opens above it).
     settings_at: egui::Rect,
     /// The whole bottom bar (clicks in it keep the settings popover open).
@@ -128,6 +132,8 @@ impl App {
             export: None,
             split: None,
             xopts: false,
+            text_fetch: None,
+            text_err: None,
             settings_at: egui::Rect::NOTHING,
             dock_at: egui::Rect::NOTHING,
             fname: "combined".to_owned(),

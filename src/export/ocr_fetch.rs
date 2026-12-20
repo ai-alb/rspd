@@ -1,0 +1,163 @@
+//! Gets the text files that are not on the PC yet (models and the 3 runtime dlls) into the models folder, on a
+//! thread of its own, with the `curl.exe` and `tar.exe` that come with Windows (design.md s67). The models come from the
+//! oar-ocr release, the dlls from `text-runtime.zip` of the latest rspd release (made by the build, same files as
+//! `update.ps1 -Text`). A file is downloaded to a `.part` file, its size is checked, then it is renamed.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use super::ocr_engine::RUNTIME_FILES;
+
+const MODELS_URL: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/";
+const RUNTIME_URL: &str = "https://github.com/ai-alb/rspd/releases/latest/download/text-runtime.zip";
+/// `CREATE_NO_WINDOW`: no console window flashes up.
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
+
+/// Where a file comes from and the least size it must have (a smaller one is a failed download).
+fn min_size(name: &str) -> u64 {
+    match name {
+        "onnxruntime.dll" => 20_000_000,
+        "DirectML.dll" => 18_000_000,
+        "onnxruntime_providers_shared.dll" => 20_000,
+        "ppocrv6_dict.txt" => 50_000,
+        n if n.contains("small_det") => 9_000_000,
+        n if n.contains("small_rec") => 20_000_000,
+        n if n.contains("medium_det") => 60_000_000,
+        n if n.contains("medium_rec") => 70_000_000,
+        _ => 1,
+    }
+}
+
+/// What the thread is doing.
+#[derive(Clone, Debug)]
+pub enum State {
+    /// Text for the person: the file being fetched.
+    Running(String),
+    Done,
+    Failed(String),
+}
+
+/// A fetch in progress or finished.
+pub struct Fetch(Arc<Mutex<State>>);
+
+impl Fetch {
+    /// Starts fetching `lacking` (file names, as `ocr::missing` gives them) into `dir`.
+    pub fn start(dir: PathBuf, lacking: Vec<String>) -> Self {
+        let state = Arc::new(Mutex::new(State::Running("Starting".to_owned())));
+        let shared = Arc::clone(&state);
+        let spawned = thread::Builder::new().name("text-fetch".to_owned()).spawn(move || {
+            let end = match crate::guard::run(|| run(&dir, &lacking, &shared)) {
+                Ok(Ok(())) => State::Done,
+                Ok(Err(e)) => State::Failed(e),
+                Err(p) => State::Failed(format!("The download failed ({p}).")),
+            };
+            set(&shared, end);
+        });
+        if let Err(e) = spawned {
+            set(&state, State::Failed(format!("Could not start the download: {e}")));
+        }
+        Self(state)
+    }
+
+    pub fn state(&self) -> State {
+        self.0.lock().map_or_else(|p| p.into_inner().clone(), |s| s.clone())
+    }
+}
+
+fn set(state: &Mutex<State>, to: State) {
+    match state.lock() {
+        Ok(mut s) => *s = to,
+        Err(p) => *p.into_inner() = to,
+    }
+}
+
+fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
+    let (dlls, models): (Vec<&String>, Vec<&String>) = lacking.iter().partition(|f| RUNTIME_FILES.contains(&f.as_str()));
+    for name in models {
+        set(state, State::Running(format!("Downloading {name}")));
+        download(&format!("{MODELS_URL}{name}"), &dir.join(name), min_size(name))?;
+    }
+    if !dlls.is_empty() {
+        set(state, State::Running("Downloading the text runtime".to_owned()));
+        let zip = dir.join("text-runtime.zip");
+        let tmp = dir.join("text-runtime.tmp");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let done = runtime(dir, &zip, &tmp, &dlls);
+        let _ = std::fs::remove_file(&zip);
+        let _ = std::fs::remove_dir_all(&tmp);
+        done?;
+    }
+    Ok(())
+}
+
+fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), String> {
+    download(RUNTIME_URL, zip, 1_000_000)?;
+    std::fs::create_dir_all(tmp).map_err(|e| format!("Could not make a temp folder: {e}"))?;
+    let mut cmd = Command::new("tar.exe");
+    cmd.arg("-xf").arg(zip).arg("-C").arg(tmp);
+    quiet(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("Could not start tar.exe to open the runtime file: {e}"))?;
+    if !out.status.success() {
+        return Err("The runtime file could not be opened.".to_owned());
+    }
+    for name in dlls {
+        let from = tmp.join(name);
+        let size = std::fs::metadata(&from).map_or(0, |m| m.len());
+        if size < min_size(name) {
+            return Err(format!("{name} is missing or too small in the runtime file."));
+        }
+        let to = dir.join(name);
+        // a copy, then the old one is replaced: rename over a file the app has loaded would fail either way
+        std::fs::copy(&from, &to).map_err(|e| format!("Could not write {}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
+fn quiet(cmd: &mut Command) {
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+/// `url` to `to`, through a `.part` file; fails when the size is under `min`.
+fn download(url: &str, to: &Path, min: u64) -> Result<(), String> {
+    let part = PathBuf::from(format!("{}.part", to.display()));
+    let _ = std::fs::remove_file(&part);
+    let mut cmd = Command::new("curl.exe");
+    cmd.args(["-sS", "-L", "--fail", "--max-time", "3600", "-o"]).arg(&part).arg(url);
+    quiet(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("Could not start curl.exe: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&part);
+        let said = String::from_utf8_lossy(&out.stderr);
+        let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no message");
+        return Err(format!("The download of {url} failed: {last}"));
+    }
+    if std::fs::metadata(&part).map_or(0, |m| m.len()) < min {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("The download of {url} is too small."));
+    }
+    std::fs::rename(&part, to).map_err(|e| format!("Could not write {}: {e}", to.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_text_file_has_a_size_floor() {
+        for f in ["pp-ocrv6_small_det.onnx", "pp-ocrv6_medium_rec.onnx", "onnxruntime.dll", "DirectML.dll", "ppocrv6_dict.txt"] {
+            assert!(min_size(f) > 1, "{f}");
+        }
+        assert!(min_size("pp-ocrv6_medium_det.onnx") > min_size("pp-ocrv6_small_det.onnx"));
+    }
+}

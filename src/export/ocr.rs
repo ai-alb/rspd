@@ -51,7 +51,7 @@ pub struct Cfg {
 }
 
 /// Names of the files `model` needs in the models folder.
-fn files_for(model: Model) -> Vec<String> {
+pub(super) fn files_for(model: Model) -> Vec<String> {
     let w = model.word();
     let mut files: Vec<String> = RUNTIME_FILES.iter().map(|f| (*f).to_owned()).collect();
     files.push(format!("pp-ocrv6_{w}_det.onnx"));
@@ -61,8 +61,15 @@ fn files_for(model: Model) -> Vec<String> {
 }
 
 /// The files of `files` that are not in `dir`.
-fn missing(dir: &Path, files: &[String]) -> Vec<String> {
+pub(super) fn missing(dir: &Path, files: &[String]) -> Vec<String> {
     files.iter().filter(|f| !dir.join(f).is_file()).cloned().collect()
+}
+
+/// The models folder in the app data (where downloads go) and the files `model` still lacks there.
+pub fn lacking(model: Model) -> Option<(PathBuf, Vec<String>)> {
+    let dir = crate::settings::dir()?.join("models");
+    let lack = missing(&dir, &files_for(model));
+    Some((dir, lack))
 }
 
 /// The folder with the runtime files and the models, or the reason (for the person) that they are not all there.
@@ -84,8 +91,8 @@ pub fn find(model: Model, gpu: bool) -> Result<Cfg, String> {
         }
     }
     match best {
-        Some((dir, lack)) => Err(format!("The text files are not complete in {}. Missing: {}. Run update.ps1 -Text next to the app to get them.", dir.display(), lack.join(", "))),
-        None => Err("There is no models folder for the text files. Run update.ps1 -Text next to the app.".to_owned()),
+        Some((dir, lack)) => Err(format!("The text files are not complete in {}. Missing: {}.", dir.display(), lack.join(", "))),
+        None => Err("There is no models folder for the text files.".to_owned()),
     }
 }
 

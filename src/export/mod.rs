@@ -13,6 +13,7 @@ pub mod lossless;
 pub mod names;
 pub mod ocr;
 pub mod ocr_engine;
+pub mod ocr_fetch;
 mod ocr_order;
 pub mod orig;
 pub mod outline;

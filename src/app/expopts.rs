@@ -6,7 +6,9 @@ use eframe::egui;
 
 use super::App;
 use crate::export::ocr;
+use crate::export::ocr_fetch::{Fetch, State};
 use crate::export::pdf::Options;
+use crate::ui::expopts::TextState;
 use crate::ui::images::Info;
 
 impl App {
@@ -33,14 +35,51 @@ impl App {
             return;
         }
         let info = if self.prefs.bar_images { self.image_info() } else { Info::default() };
-        // why the text option cannot be used (runtime or model files missing), looked at while the popover is open
-        let ocr_off = ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).err();
-        let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info, ocr_off.as_deref());
+        let text = self.text_state(ctx);
+        let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info, &text);
+        if out.fetch {
+            self.start_text_fetch(ctx);
+        }
         if out.measure {
             self.start_measure(ctx);
         }
         if out.close {
             self.close_xopts();
+        }
+    }
+
+    /// Whether the text option can be used, looked at while the popover is open; follows a running download.
+    fn text_state(&mut self, ctx: &egui::Context) -> TextState {
+        if let Some(f) = &self.text_fetch {
+            match f.state() {
+                State::Running(what) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(300));
+                    return TextState::Busy(format!("{what} ..."));
+                }
+                State::Done => self.text_err = None,
+                State::Failed(e) => self.text_err = Some(e),
+            }
+            self.text_fetch = None;
+        }
+        match ocr::find(self.ocr_model(), !self.prefs.ocr_cpu) {
+            Ok(_) => TextState::Ready,
+            Err(why) => TextState::Missing(match &self.text_err {
+                Some(e) => format!("{e} {why}"),
+                None => why,
+            }),
+        }
+    }
+
+    fn start_text_fetch(&mut self, ctx: &egui::Context) {
+        if self.text_fetch.is_some() {
+            return;
+        }
+        if let Some((dir, lack)) = ocr::lacking(self.ocr_model()) {
+            if !lack.is_empty() {
+                self.text_err = None;
+                self.text_fetch = Some(Fetch::start(dir, lack));
+                ctx.request_repaint();
+            }
         }
     }
 

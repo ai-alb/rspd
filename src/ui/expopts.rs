@@ -42,6 +42,17 @@ pub struct Out {
     pub close: bool,
     /// The Measure button.
     pub measure: bool,
+    /// The button that downloads the text files.
+    pub fetch: bool,
+}
+
+/// Whether the text option can be used.
+pub enum TextState {
+    Ready,
+    /// Files missing (or the last download failed): the reason, shown with the download button.
+    Missing(String),
+    /// A download runs: what it is doing.
+    Busy(String),
 }
 
 fn muted(ui: &mut egui::Ui, text: &str) {
@@ -110,14 +121,14 @@ pub fn summary(p: &Prefs, name: &str) -> String {
 /// The popover, opening above `at` (the `Export settings` button). Edits `prefs` in place.
 /// Esc, a click outside it and outside the bottom bar (`bar`), and Done close it. A click in the bar (another
 /// format, the file name) keeps it open; the `Export settings` button itself toggles it.
-pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: Rect, info: &Info, ocr_off: Option<&str>) -> Out {
+pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: Rect, info: &Info, text: &TextState) -> Out {
     // Esc and clicks belong to an open list (sharpness, size) first
     let list_open = egui::Popup::is_any_open(ctx);
     let screen = ctx.content_rect();
     let width = 560.0_f32.min(screen.width() - 24.0).max(320.0);
     let left = at.left().min(screen.right() - width - 12.0).max(12.0);
     let room = (at.top() - 8.0 - 130.0).max(160.0);
-    let mut out = Out { close: false, measure: false };
+    let mut out = Out { close: false, measure: false, fetch: false };
     let shown = egui::Area::new(egui::Id::unique("export settings popover"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
@@ -140,7 +151,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     if prefs.bar_images {
                         out.measure = pictures(ui, prefs, name, info);
                     } else {
-                        pdf(ui, prefs, ocr_off);
+                        out.fetch = pdf(ui, prefs, text);
                     }
                 });
                 ui.add_space(14.0);
@@ -191,8 +202,9 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
 }
 
 /// PDF mode. Pages from PDFs keep their own size; these apply to picture pages.
-fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, ocr_off: Option<&str>) {
+fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     let mut first = true;
+    let mut fetch = false;
     muted(ui, "Size, orientation and margin apply to pictures. Pages from PDFs keep their size unless you resize them below.");
 
     heading(ui, &mut first, "Image page size");
@@ -237,20 +249,27 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, ocr_off: Option<&str>) {
     }
 
     heading(ui, &mut first, "Text");
-    ui.add_enabled_ui(ocr_off.is_none(), |ui| {
+    ui.add_enabled_ui(matches!(text, TextState::Ready), |ui| {
         look::check(ui, &mut prefs.pdf_ocr, "Add searchable text to pages without text", "Reads scans and pictures and adds invisible text over them, so the PDF can be searched and selected. Pages that have text are left alone");
     });
     ui.add_space(4.0);
-    match ocr_off {
-        Some(why) => muted(ui, why),
-        None if prefs.pdf_ocr => {
+    match text {
+        TextState::Missing(why) => {
+            muted(ui, why);
+            ui.add_space(6.0);
+            if look::dialog_button(ui, Role::Primary, "Download text files", "About 50 MB for the small model, 140 MB more for the medium model. Needs the internet, once") {
+                fetch = true;
+            }
+        }
+        TextState::Busy(what) => muted(ui, what),
+        TextState::Ready if prefs.pdf_ocr => {
             choose(ui, &[(false, "Graphics card if there is one", "Fastest; falls back to the processor"), (true, "Processor only", "Slower, needs no graphics card")], &mut prefs.ocr_cpu);
             ui.add_space(6.0);
             choose(ui, &[(false, "Small model", "Fast, about 0.3 s a page on a graphics card"), (true, "Medium model", "Slower, a little more memory")], &mut prefs.ocr_medium);
             ui.add_space(4.0);
             muted(ui, "English text. Pages that are resized or straightened get no text yet. Reading takes a few seconds a page.");
         }
-        None => muted(ui, "Off. Turn on to make scans searchable."),
+        TextState::Ready => muted(ui, "Off. Turn on to make scans searchable."),
     }
 
     heading(ui, &mut first, "Cards");
@@ -258,6 +277,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, ocr_off: Option<&str>) {
 
     ui.add_space(12.0);
     look::note(ui, "Links and bookmarks of source PDFs are kept when their page is in the file. Form fields are not carried over.", true);
+    fetch
 }
 
 /// A slider with its figure after it.
