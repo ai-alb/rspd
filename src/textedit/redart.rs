@@ -140,6 +140,40 @@ fn bbox(pts: &[(f64, f64)], m: &Mat, margin: f64) -> R {
     [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]
 }
 
+/// The CTM (in the space of `d`) at each `Do` with a name operand, in stream order: the order of `Walk::dos`. R6c-3d: a form is
+/// drawn with this CTM and its own `/Matrix` on top of the space of the stream that draws it.
+pub fn ctm_at_dos(d: &[u8]) -> Vec<Mat> {
+    let mut ctm: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut stack: Vec<Mat> = Vec::new();
+    let mut out = Vec::new();
+    for i in lex::parse(d) {
+        match i.op.as_slice() {
+            b"q" => {
+                if stack.len() < MAX_STACK {
+                    stack.push(ctm);
+                }
+            }
+            b"Q" => {
+                if let Some(m) = stack.pop() {
+                    ctm = m;
+                }
+            }
+            b"cm" => {
+                if let Some(n) = nums(&i, 6) {
+                    ctm = mul(&ctm, &[n[0], n[1], n[2], n[3], n[4], n[5]]);
+                }
+            }
+            b"Do" => {
+                if let Some(lex::Arg::Name(_)) = i.args.first() {
+                    out.push(ctm);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// `d` with the line art under `rects` (device space) removed. `init` = user space to device.
 pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
     let cut_boxes = boxes(rects);

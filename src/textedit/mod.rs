@@ -106,13 +106,23 @@ pub struct Removed {
 /// and line art in forms) flip it; until then a page with text in a form is refused as before.
 const FORMS_OPEN: bool = false;
 
-/// The page content `stream` and every form it draws, as a tree of walks, and per node the font group its text names resolve
-/// in. A form with `/OC` is refused: the viewer may hide it, so the runs the finder saw would not pair with the operators.
-fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<(Vec<formwalk::Node>, Vec<hayro_syntax::object::Dict<'a>>), String> {
+/// The page content and every form it draws (R6c-3c), with what each node needs besides its bytes.
+struct Tree<'a> {
+    nodes: Vec<formwalk::Node>,
+    /// Per node: the font group its text names resolve in.
+    fonts: Vec<hayro_syntax::object::Dict<'a>>,
+    /// Per node: its `/Matrix` (identity for the page).
+    mats: Vec<Mat>,
+}
+
+/// The page content `stream` and every form it draws, as a tree of walks. A form with `/OC` is refused: the viewer may hide
+/// it, so the runs the finder saw would not pair with the operators.
+fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<Tree<'a>, String> {
     // the XObject and font groups each node draws with, by node number: the page's, then for each form its own `/Resources` or,
     // when it has none, its caller's (hayro `form.rs`). `tree` numbers a node when `load` returns its data, so a push per form matches.
     let mut groups = vec![page.resources().x_objects.clone()];
     let mut fonts = vec![page.resources().fonts.clone()];
+    let mut mats: Vec<Mat> = vec![IDENTITY];
     let nodes = {
         let mut load = |parent: usize, name: &[u8]| -> Option<Result<Vec<u8>, String>> {
             let group = groups.get(parent)?.clone();
@@ -134,11 +144,27 @@ fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<
                     fonts.push(font_group);
                 }
             }
+            mats.push(form.matrix.map(f64::from));
             Some(Ok(form.data))
         };
         formwalk::tree(stream, &mut load)?
     };
-    Ok((nodes, fonts))
+    Ok(Tree { nodes, fonts, mats })
+}
+
+/// Per node, the matrix from its space to device (R6c-3d): the page's `init`; a form: its `/Matrix`, then the CTM of the `Do`
+/// that draws it in the stream that draws it, then that stream's own. A parent always comes before its forms in `nodes`.
+fn node_inits(t: &Tree<'_>, init: &Mat) -> Vec<Mat> {
+    let mut v = vec![*init; t.nodes.len()];
+    for (n, node) in t.nodes.iter().enumerate() {
+        let at = redart::ctm_at_dos(&node.data);
+        for (k, kid) in node.kids.iter().enumerate() {
+            if let (Some(c), Some(m)) = (*kid, at.get(k)) {
+                v[c] = apply::mul(&v[n], &apply::mul(m, &t.mats[c]));
+            }
+        }
+    }
+    v
 }
 
 /// The key a font is tallied under (R6c-3c(4)): on the page its resource name; in a form the name the page gives the same
@@ -163,11 +189,17 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let w = walk::walk(stream);
     let (out, forms, font_cuts) = if FORMS_OPEN {
         // the page and its forms: every node cut, a form that changed (or draws one that did) written again
-        let (nodes, fonts) = form_nodes(page, stream)?;
-        let cut = formwalk::remove_text_tree(&nodes, &found.calls, &found.hidden_calls, found.truncated, rects)?;
-        let done = formwalk::assemble(&nodes, &cut)?;
+        let tree = form_nodes(page, stream)?;
+        let (nodes, fonts) = (&tree.nodes, &tree.fonts);
+        let mut cut = formwalk::remove_text_tree(nodes, &found.calls, &found.hidden_calls, found.truncated, rects)?;
+        // line art under the boxes inside the forms (R4, R6c-3d); the page's own is cut below
+        let inits = node_inits(&tree, &found.init);
+        for n in 1..nodes.len() {
+            cut[n] = redart::cut(&cut[n], &inits[n], rects)?;
+        }
+        let done = formwalk::assemble(nodes, &cut)?;
         // the codes each font lost on the page and its forms (R6b)
-        let cuts = formwalk::font_cuts_tree(&nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(&fonts, n, name));
+        let cuts = formwalk::font_cuts_tree(nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(fonts, n, name));
         (done.page, done.forms, cuts)
     } else {
         let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;

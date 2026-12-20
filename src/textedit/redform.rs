@@ -10,6 +10,8 @@ const MAX_DATA: usize = 32 << 20;
 /// What the walk needs of one form.
 pub struct Form<'a> {
     pub data: Vec<u8>,
+    /// The form's `/Matrix` (identity when missing): form space to the space of its `Do`.
+    pub matrix: [f32; 6],
     /// The form's own `/Resources`; `None` = it draws with the caller's.
     pub resources: Option<Dict<'a>>,
     /// The form dict has `/OC`.
@@ -27,5 +29,6 @@ pub fn form_of<'a>(xobjects: &Dict<'a>, name: &[u8]) -> Option<Result<Form<'a>, 
     if data.len() > MAX_DATA {
         return Some(Err("A form under a black box is too large to read."));
     }
-    Some(Ok(Form { data: data.into_owned(), resources: d.get::<Dict<'a>>(b"Resources"), has_oc: d.contains_key(b"OC") }))
+    let matrix = d.get::<[f32; 6]>(b"Matrix").filter(|m| m.iter().all(|v| v.is_finite())).unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    Some(Ok(Form { data: data.into_owned(), matrix, resources: d.get::<Dict<'a>>(b"Resources"), has_oc: d.contains_key(b"OC") }))
 }
