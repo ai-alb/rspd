@@ -136,7 +136,7 @@ impl<'a> Device<'a> for Collect {
                 let p = t * Point::new(gx, gy);
                 rect = [rect[0].min(p.x), rect[1].min(p.y), rect[2].max(p.x), rect[3].max(p.y)];
             }
-            infos.push(GlyphInfo { rect, adv_next, adv_font });
+            infos.push(GlyphInfo { rect, adv_next, adv_font, text: s.clone() });
             if blank {
                 continue;
             }

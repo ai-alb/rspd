@@ -119,6 +119,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let info = alloc.next();
     // scrub mode (R6a): any black box in the export = no hidden-text carriers (XMP, thumbnails, structure text) on any page
     let scrub = list.iter().any(|(page, _)| page.edits.as_ref().is_some_and(|e| !e.redact.is_empty()));
+    // words cut by black boxes on any page: bookmarks that quote one are left out (R6a)
+    let mut cut: Vec<String> = Vec::new();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
     // a picture is embedded once per source, crop and skew
     let mut images: HashMap<(u64, Option<Crop>, i16), Img> = HashMap::new();
@@ -193,6 +195,11 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                         let done = super::redpass::content(page, src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
                         let stream = alloc.next();
                         out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
+                        for word in &done.cut_words {
+                            if !cut.contains(word) {
+                                cut.push(word.clone());
+                            }
+                        }
                         let fonts: Vec<(String, Ref)> = done.fonts.iter().map(|f| (f.name.clone(), editfont::write(&mut out, &mut alloc, f))).collect();
                         // pictures painted under black boxes (R3c): new objects, flate RGB; the old ones are left out by the copier
                         let mut images: Vec<(String, Ref)> = Vec::new();
@@ -257,7 +264,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let mut tree_out = outline::Out::default();
     for sid in &order {
         if let Some(c) = copiers.get_mut(sid) {
-            c.outline(&targets, &mut tree_out);
+            c.outline(&targets, &cut, &mut tree_out);
         }
     }
     let outlines = outline::write(&mut out, &mut alloc, &tree_out)?;

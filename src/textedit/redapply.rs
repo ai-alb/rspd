@@ -16,6 +16,8 @@ pub struct GlyphInfo {
     pub adv_next: Option<f64>,
     /// The font's own advance of this glyph, in the same units.
     pub adv_font: f64,
+    /// The text the glyph stands for (empty when the font gives none).
+    pub text: String,
 }
 
 /// The glyphs of one visible glyph run (one call of the device).
@@ -24,6 +26,36 @@ pub struct CallGlyphs {
     pub glyphs: Vec<GlyphInfo>,
     /// Why this run cannot be cut (Type 3, vertical, turned), `None` = it can.
     pub lock: Option<&'static str>,
+}
+
+/// Words of 4 or more letters or digits (lower case) in the glyphs under `rects`, over the runs `runs` (R6a: a bookmark
+/// title that shares one is left out). A glyph that is not under a box, or a space, ends a word.
+pub fn cut_words(runs: &[CallGlyphs], rects: &[Redact]) -> Vec<String> {
+    fn flush(cur: &mut String, out: &mut Vec<String>) {
+        if cur.chars().count() >= 4 && !out.contains(cur) {
+            out.push(cur.clone());
+        }
+        cur.clear();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for run in runs {
+        let mut cur = String::new();
+        for g in &run.glyphs {
+            if !hits(g, rects) {
+                flush(&mut cur, &mut out);
+                continue;
+            }
+            for c in g.text.chars() {
+                if c.is_alphanumeric() {
+                    cur.extend(c.to_lowercase());
+                } else {
+                    flush(&mut cur, &mut out);
+                }
+            }
+        }
+        flush(&mut cur, &mut out);
+    }
+    out
 }
 
 /// A glyph box is shrunk this much on the left and right before the test, so a glyph that only touches a box stays.
@@ -140,7 +172,7 @@ mod tests {
     /// Four glyphs 10 wide from x = 100, one run.
     fn run(adv_last: f64) -> CallGlyphs {
         let glyphs = (0..4)
-            .map(|k| GlyphInfo { rect: [100.0 + 10.0 * k as f64, 90.0, 110.0 + 10.0 * k as f64, 102.0], adv_next: (k < 3).then_some(800.0), adv_font: adv_last })
+            .map(|k| GlyphInfo { rect: [100.0 + 10.0 * k as f64, 90.0, 110.0 + 10.0 * k as f64, 102.0], adv_next: (k < 3).then_some(800.0), adv_font: adv_last, text: String::new() })
             .collect();
         CallGlyphs { glyphs, lock: None }
     }
@@ -172,6 +204,17 @@ mod tests {
         let out = remove_text(src, &w, &[run(500.0)], &[], false, &[red(131.0, 20.0)]).unwrap();
         // 500 + 2 / 10 x 1000 = 700
         assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 10 Tf 2 Tc 100 700 Td [<616263> -700] TJ ET");
+    }
+
+    #[test]
+    fn cut_words_from_glyphs_under_box() {
+        let mut r = run(500.0);
+        for (g, c) in r.glyphs.iter_mut().zip(["a", "b", "c", "d"]) {
+            g.text = c.to_owned();
+        }
+        // glyph boxes are 10 wide from x = 100: a box over all four gives one word, over the first three none (3 letters)
+        assert_eq!(cut_words(&[r.clone()], &[red(95.0, 50.0)]), vec!["abcd".to_owned()]);
+        assert!(cut_words(&[r], &[red(95.0, 28.0)]).is_empty());
     }
 
     #[test]

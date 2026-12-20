@@ -25,7 +25,7 @@ mod typeset;
 mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
-pub use redapply::{prove, CallGlyphs};
+pub use redapply::{cut_words, prove, CallGlyphs};
 pub use redimg::{do_names, new_name, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
@@ -44,6 +44,8 @@ pub struct Edited {
     pub pics: Vec<Pic>,
     /// Names of the page's own pictures that `content` no longer draws: the copier must leave them out.
     pub replaced: Vec<Vec<u8>>,
+    /// Words cut by black boxes on this page (R6a, `redapply::cut_words`): bookmarks that quote them are left out.
+    pub cut_words: Vec<String>,
 }
 
 /// The content stream of `page` with `edits` applied (E2b, E3b). `Err` = why this page cannot be edited safely: the export
@@ -62,13 +64,13 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     if done.jobs.is_empty() {
         done.content.push(b'\n');
         done.content.extend_from_slice(&boxes);
-        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new() });
+        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new() });
     }
     let (blocks, fonts) = fontembed::embed_all(&done.jobs)?;
     done.content.push(b'\n');
     done.content.extend_from_slice(&blocks);
     done.content.extend_from_slice(&boxes);
-    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new() })
+    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new() })
 }
 
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
