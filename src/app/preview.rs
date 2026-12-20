@@ -64,6 +64,7 @@ impl App {
             Answer::Save => self.save_preview(ctx, i),
             Answer::Crop(crop) => self.apply_crop(i, crop),
             Answer::Keep(keep) => self.apply_keep(i, keep),
+            Answer::Flatten(keep) => self.start_flatten(ctx, i, keep),
             Answer::Split(first, second) => self.apply_split(i, first, second),
             Answer::SplitKeep(first, second) => self.apply_split_keep(i, first, second),
             Answer::Straighten(skew) => self.apply_straighten(i, skew),

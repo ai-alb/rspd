@@ -60,6 +60,8 @@ pub enum Answer {
     Split(Crop, Crop),
     /// Split applied on a PDF page: the two parts, the earlier page first.
     SplitKeep(Keep, Keep),
+    /// Crop applied on a PDF page in Picture mode: the part to keep (`None` = the whole page); the page becomes a picture.
+    Flatten(Option<Keep>),
     /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
     Straighten(i16),
     /// Text edits applied: the edits of the page, `None` = none (the page as it is).
@@ -128,6 +130,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             cropper::Outcome::ApplyKeep(keep) => {
                 view.crop = None;
                 Answer::Keep(keep)
+            }
+            cropper::Outcome::ApplyPicture(keep) => {
+                view.crop = None;
+                Answer::Flatten(keep)
             }
         };
     }

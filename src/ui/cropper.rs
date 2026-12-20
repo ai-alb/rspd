@@ -1,6 +1,7 @@
 //! The crop tool of the page preview (I12): the whole picture with a rectangle on it. Drag an edge, a corner or the
 //! inside. Apply cuts the pixels outside the rectangle: the page gets a new, smaller picture, nothing is only hidden.
-//! On a PDF page (I12, hide mode) the rectangle is in points and Apply only hides the rest: it stays in the file.
+//! On a PDF page (I12) the rectangle is in points and Apply, by the Mode button, hides the rest (it stays in the file),
+//! deletes it from the exported file, or turns the page into a picture first (Picture mode, text lost).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -64,6 +65,8 @@ pub struct CropEdit {
     pdf: bool,
     /// PDF page: remove mode (what lies outside is deleted on export) instead of hide mode.
     remove: bool,
+    /// PDF page: picture mode (Apply draws the page as a picture and crops the picture; the text is lost). Wins over `remove`.
+    picture: bool,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -87,7 +90,7 @@ impl CropEdit {
             Some(c) => (c.x as f32, c.y as f32, (c.x + c.w) as f32, (c.y + c.h) as f32),
             None => (fw * 0.1, fh * 0.1, fw * 0.9, fh * 0.9),
         };
-        Some(Self { full: Some(stage::full_page(page)?), pdf: false, remove: false, x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
+        Some(Self { full: Some(stage::full_page(page)?), pdf: false, remove: false, picture: false, x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
     }
 
     /// The tool for a PDF page without text edits: starts on the part the page keeps, else on the page with a tenth cut off every
@@ -99,11 +102,24 @@ impl CropEdit {
             Some(k) => (k.x, k.y, k.x + k.w, k.y + k.h),
             None => (fw * 0.1, fh * 0.1, fw * 0.9, fh * 0.9),
         };
-        Some(Self { full: Some(full), pdf: true, remove: page.keep.is_some_and(|k| k.remove), x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
+        Some(Self { full: Some(full), pdf: true, remove: page.keep.is_some_and(|k| k.remove), picture: false, x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
     }
 
     fn keep(&self, fw: f32, fh: f32) -> Option<Keep> {
         Keep::new(self.x0, self.y0, self.x1, self.y1, fw, fh).map(|k| Keep { remove: self.remove, ..k })
+    }
+
+    /// The Mode button: Hide, then Remove, then Picture, then Hide again.
+    fn next_mode(&mut self) {
+        if self.picture {
+            self.picture = false;
+            self.remove = false;
+        } else if self.remove {
+            self.picture = true;
+            self.remove = false;
+        } else {
+            self.remove = true;
+        }
     }
 
     fn whole(&mut self, fw: f32, fh: f32) {
@@ -152,6 +168,17 @@ pub enum Outcome {
     Apply(Option<Crop>),
     /// Apply on a PDF page: the part to keep, `None` = the whole page.
     ApplyKeep(Option<Keep>),
+    /// Apply on a PDF page in Picture mode: the part to keep, `None` = the whole page; the page becomes a picture.
+    ApplyPicture(Option<Keep>),
+}
+
+/// The answer of Apply on a PDF page: the part to keep in the mode the tool is in.
+fn apply_pdf(edit: &CropEdit, keep: Option<Keep>) -> Outcome {
+    if edit.picture {
+        Outcome::ApplyPicture(keep)
+    } else {
+        Outcome::ApplyKeep(keep)
+    }
 }
 
 /// What the pointer at `p` would hold on the rectangle `r` (screen points).
@@ -250,14 +277,22 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         let (crop, keep) = if edit.pdf { (None, edit.keep(fwf, fhf)) } else { (edit.crop(fw, fh), None) };
         let caption = if edit.pdf {
             let (kw, kh) = keep.map_or((fwf, fhf), |k| (k.w, k.h));
-            let what = if edit.remove { "Remove mode: the rest is deleted from the file when you export" } else { "Hide mode: cropped area is still in the file, it is only hidden" };
+            let what = if edit.picture {
+                "Picture mode: the page becomes a picture, its text is lost, the rest is cut away"
+            } else if edit.remove {
+                "Remove mode: the rest is deleted from the file when you export"
+            } else {
+                "Hide mode: cropped area is still in the file, it is only hidden"
+            };
             format!("Crop: keep {} \u{d7} {} pt of {} \u{d7} {} pt. {what}. Drag an edge, a corner or the inside.", kw.round(), kh.round(), fwf.round(), fhf.round())
         } else {
             let (cw, ch) = crop.map_or((fw, fh), |c| (c.w, c.h));
             format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.{}", edit.note.unwrap_or(""))
         };
         stage::caption(&painter, screen, cap_y, caption);
-        let apply_tip = if edit.pdf && edit.remove {
+        let apply_tip = if edit.pdf && edit.picture {
+            "Draw the page as a picture and keep only the rectangle of it (Enter). The text of the page is lost and everything outside the rectangle is gone. Takes a moment."
+        } else if edit.pdf && edit.remove {
             "Keep only the rectangle (Enter). The text, pictures and lines outside are deleted from the file when you export. A frame or curve crossing the edge stops the export: then use hide mode."
         } else if edit.pdf {
             "Hide everything outside the rectangle (Enter). It is only hidden: the cropped area is still in the file and any tool can show it again."
@@ -266,8 +301,20 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         };
         let trim_tip = if edit.pdf { "Auto trim works on pictures only" } else { "Put the rectangle around the text or picture on the page and leave out dark scanner edges" };
 
-        let mode_tip = if edit.remove { "Remove mode: the part outside is deleted from the file. Click for hide mode" } else { "Hide mode: the part outside stays in the file, hidden. Click for remove mode" };
-        let mode_label = if edit.remove { "Mode: Remove" } else { "Mode: Hide" };
+        let mode_tip = if edit.picture {
+            "Picture mode: the page becomes a picture and the picture is cropped (text lost). Click for hide mode"
+        } else if edit.remove {
+            "Remove mode: the part outside is deleted from the file. Click for picture mode"
+        } else {
+            "Hide mode: the part outside stays in the file, hidden. Click for remove mode"
+        };
+        let mode_label = if edit.picture {
+            "Mode: Picture"
+        } else if edit.remove {
+            "Mode: Remove"
+        } else {
+            "Mode: Hide"
+        };
         // (action, button): 0 apply, 1 auto trim, 2 whole, 3 cancel, 4 mode
         let mut acts: Vec<u8> = vec![0];
         let mut btns: Vec<Btn> = vec![Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: true }];
@@ -283,10 +330,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         acts.push(3);
         btns.push(Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the crop tool, nothing changes (Esc)", role: Role::Secondary, enabled: true });
         match stage::button_row(ui, screen, cap_y, &btns).and_then(|i| acts.get(i).copied()) {
-            Some(0) => outcome = if edit.pdf { Outcome::ApplyKeep(keep) } else { Outcome::Apply(crop) },
+            Some(0) => outcome = if edit.pdf { apply_pdf(edit, keep) } else { Outcome::Apply(crop) },
             Some(1) => start_trim = true,
             Some(2) => edit.whole(fwf, fhf),
-            Some(4) => edit.remove = !edit.remove,
+            Some(4) => edit.next_mode(),
             Some(_) => outcome = Outcome::Cancel,
             None => {}
         }
@@ -306,7 +353,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         if esc {
             outcome = Outcome::Cancel;
         } else if enter {
-            outcome = if edit.pdf { Outcome::ApplyKeep(edit.keep(fwf, fhf)) } else { Outcome::Apply(edit.crop(fw, fh)) };
+            outcome = if edit.pdf { apply_pdf(edit, edit.keep(fwf, fhf)) } else { Outcome::Apply(edit.crop(fw, fh)) };
         }
     }
     outcome
@@ -329,8 +376,19 @@ mod tests {
     }
 
     #[test]
+    fn mode_button_goes_round_all_three() {
+        let mut e = CropEdit { full: None, pdf: true, remove: false, picture: false, x0: 0.0, y0: 0.0, x1: 10.0, y1: 10.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
+        e.next_mode();
+        assert!(e.remove && !e.picture);
+        e.next_mode();
+        assert!(e.picture && !e.remove);
+        e.next_mode();
+        assert!(!e.picture && !e.remove);
+    }
+
+    #[test]
     fn drag_stays_inside_and_keeps_size() {
-        let mut e = CropEdit { full: None, pdf: false, remove: false, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
+        let mut e = CropEdit { full: None, pdf: false, remove: false, picture: false, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
         e.drag(Grab::Move, vec2(1000.0, 1000.0), 100.0, 80.0);
         assert_eq!((e.x0, e.y0, e.x1, e.y1), (50.0, 50.0, 100.0, 80.0));
         e.drag(Grab::Edges { left: true, top: false, right: false, bottom: false }, vec2(1000.0, 0.0), 100.0, 80.0);

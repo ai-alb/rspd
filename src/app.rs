@@ -28,6 +28,7 @@ mod blank;
 mod estimate;
 mod export;
 mod expopts;
+mod flatten;
 mod images;
 mod leave;
 mod straighten;
@@ -90,6 +91,8 @@ pub struct App {
     scan: Option<crate::blank::Scan>,
     /// The straighten finder is running.
     straighten: Option<crate::straighten::Run>,
+    /// A PDF page is being drawn as a picture (crop tool, Picture mode).
+    flatten: Option<flatten::Flatten>,
     /// Remembered options, and what `settings.txt` holds now.
     prefs: Prefs,
     saved: Prefs,
@@ -141,6 +144,7 @@ impl App {
             leave: leave::Leave::default(),
             scan: None,
             straighten: None,
+            flatten: None,
             saved: prefs.clone(),
             prefs,
             preview: None,
@@ -572,6 +576,7 @@ impl eframe::App for App {
         self.poll_export(&ctx);
         self.poll_scan();
         self.poll_straighten();
+        self.poll_flatten();
         self.poll_pv_save();
         theme::sync_fonts(&ctx, &self.fname);
         self.update_estimate(&ctx);
