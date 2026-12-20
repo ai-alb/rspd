@@ -78,12 +78,14 @@ pub struct Options {
     pub ocr: Option<super::ocr::Cfg>,
     /// Document info (I13).
     pub meta: Meta,
+    /// Shrink the pictures of scan pages (I14), `None` = copy as they are.
+    pub shrink: Option<super::shrink::Shrink>,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None, meta: Meta::default() }
+        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None, meta: Meta::default(), shrink: None }
     }
 }
 
@@ -193,7 +195,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     return Err(format!("\"{}\" is not a PDF.", source.name));
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
-                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, scrub));
+                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, scrub, o.shrink));
                 let place = place::place(src_page, *own, o, page.skew_deg(), page.keep.as_ref()).map_err(|why| format!("\"{}\" page {} cannot be cropped. {why}", source.name, index + 1))?;
                 // black boxes (R5b): links under one are left out
                 let page_edits = super::keepcut::edits_of(page);

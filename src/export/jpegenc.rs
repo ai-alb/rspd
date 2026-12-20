@@ -26,6 +26,18 @@ pub fn encode_rgb(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>, St
     made.map_err(|e| e.to_string())
 }
 
+/// `gray` (1 byte a pixel, `w` x `h`) as a one-component JPEG of `quality` 1 to 100.
+pub fn encode_gray(gray: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 || w > 65535 || h > 65535 {
+        return Err(format!("a JPEG is 1 to 65535 pixels on a side, this picture is {w} x {h}"));
+    }
+    if gray.len() as u64 != u64::from(w) * u64::from(h) {
+        return Err("the picture data does not fit its size".to_owned());
+    }
+    let (w, h, quality) = (w as usize, h as usize, quality.clamp(1, 100));
+    compress_optimized(gray, w, h, PixelFormat::Grayscale, quality, Subsampling::S444).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::encode_rgb;

@@ -30,6 +30,9 @@ pub struct Prefs {
     pub pdf_margin: u32,
     pub pdf_mode: Mode,
     pub pdf_quality: f32,
+    /// Export settings, PDF: shrink the pictures of scan pages to this many pixels per inch (0 = off, 150, 200 or 300), and their JPEG quality 50 to 100.
+    pub pdf_shrink: u32,
+    pub shrink_quality: f32,
     /// Also put the pages of PDFs on pages of the chosen size (beyond html).
     pub pdf_fit: bool,
     /// Add a hidden text layer to pages without text (read inside the app, beyond html).
@@ -53,7 +56,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_shrink: 0, shrink_quality: 80.0, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false }
     }
 }
 
@@ -128,6 +131,12 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.pdf_quality != d.pdf_quality {
         out.push_str(&format!("pdf_quality = {}\n", p.pdf_quality.round() as u32));
+    }
+    if p.pdf_shrink != d.pdf_shrink {
+        out.push_str(&format!("pdf_shrink = {}\n", p.pdf_shrink));
+    }
+    if p.shrink_quality != d.shrink_quality {
+        out.push_str(&format!("shrink_quality = {}\n", p.shrink_quality.round() as u32));
     }
     if p.pdf_fit != d.pdf_fit {
         out.push_str(&format!("pdf_fit = {}\n", p.pdf_fit));
@@ -274,6 +283,20 @@ pub fn from_text(text: &str) -> Prefs {
                 "false" => p.bar_images = false,
                 _ => {}
             },
+            "pdf_shrink" => {
+                if let Ok(n) = value.parse::<u32>() {
+                    if matches!(n, 0 | 150 | 200 | 300) {
+                        p.pdf_shrink = n;
+                    }
+                }
+            }
+            "shrink_quality" => {
+                if let Ok(q) = value.parse::<u32>() {
+                    if (50..=100).contains(&q) {
+                        p.shrink_quality = q as f32;
+                    }
+                }
+            }
             "pdf_quality" => {
                 if let Ok(q) = value.parse::<u32>() {
                     if (50..=100).contains(&q) {

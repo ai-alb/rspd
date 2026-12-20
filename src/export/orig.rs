@@ -9,7 +9,7 @@ use hayro::hayro_interpret::{
 };
 use hayro_syntax::content::ops::TypedInstruction;
 use hayro_syntax::content::TypedIter;
-use hayro_syntax::object::{Dict, Name, Stream};
+use hayro_syntax::object::{Dict, MaybeRef, Name, Object, Stream};
 use hayro_syntax::page::{Page, Resources, Rotation};
 use hayro_syntax::Filter;
 
@@ -260,7 +260,7 @@ pub fn picture_facts(page: &Page<'_>) -> (Option<Pic>, Option<f64>) {
 
 /// Components of a colour space that may be saved as it is: 1 for gray, 3 for RGB, also as an ICC profile with 1 or 3
 /// components; CMYK stays out (html `csOk`). `None` = render the page instead.
-fn colour_comps(d: &Dict<'_>) -> Option<u8> {
+pub(super) fn colour_comps(d: &Dict<'_>) -> Option<u8> {
     if let Some(n) = d.get::<Name<'_>>(b"ColorSpace") {
         return if &*n == &b"DeviceRGB"[..] {
             Some(3)
@@ -359,4 +359,41 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
         return None;
     }
     Some(bytes)
+}
+
+/// The one picture of a scan page (I14): object key `(number, generation)` of the picture and the size in points it is drawn
+/// at. `None` for every other page: a form, a second picture, vector drawing, visible text, an unfinished walk, or a picture
+/// that is not an indirect object. Such a page is copied as it is.
+pub fn sole_picture(page: &Page<'_>) -> Option<((u32, i32), f64, f64)> {
+    let res = page.resources();
+    let mut found: Option<(Name<'_>, Stream<'_>)> = None;
+    for (name, _) in res.x_objects.entries() {
+        let s = res.x_objects.get::<Stream<'_>>(&name)?;
+        if is_name(s.dict(), b"Subtype", b"Image") {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((name, s));
+        } else {
+            // a form (or anything else) could hold more pictures
+            return None;
+        }
+    }
+    let (name, img) = found?;
+    let key = match res.x_objects.get_raw::<Object<'_>>(&name)? {
+        MaybeRef::Ref(r) => (r.obj_number, r.gen_number),
+        MaybeRef::NotRef(_) => return None,
+    };
+    let want = img.raw_data().len() as u64;
+    let (mut images, mut other, mut drawn, mut size) = (0_usize, false, 0_u64, (0.0_f64, 0.0_f64));
+    let complete = scan(page, &mut |s| match s {
+        Seen::Text | Seen::Paint => other = true,
+        Seen::Hidden => {}
+        Seen::Image { m, pic } => {
+            images += 1;
+            drawn = pic.bytes;
+            size = (m[0].hypot(m[1]), m[2].hypot(m[3]));
+        }
+    });
+    (complete && images == 1 && !other && drawn == want && size.0 > 0.0 && size.1 > 0.0).then_some((key, size.0, size.1))
 }

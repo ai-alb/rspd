@@ -12,6 +12,7 @@ use hayro_syntax::Pdf;
 use pdf_writer::{Filter, Name, Null, Obj, Rect, Ref, Str};
 
 use super::place::{degrees, Place};
+use super::shrink::{self, Shrink};
 use super::textlayer::FONT_NAME;
 
 use super::links::{dest_of, write_dest, Dest, Names, Targets};
@@ -79,6 +80,10 @@ pub struct Copier<'a> {
     unreadable: usize,
     /// Scrub mode (R6a): the export has a black box somewhere, so `SCRUB_KEYS` are not copied (same on every page).
     scrub: bool,
+    /// I14: shrink the picture of scan pages (`None` = copy every stream as it is).
+    shrink: Option<Shrink>,
+    /// I14: picture object -> size in points of the biggest place a scan page draws it at (the sharpest need wins).
+    sized: HashMap<(u32, i32), (f64, f64)>,
 }
 
 /// Hands out object numbers of the output file.
@@ -97,8 +102,8 @@ impl Alloc {
 }
 
 impl<'a> Copier<'a> {
-    pub fn new(pdf: &'a Pdf, source_id: u64, scrub: bool) -> Self {
-        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, scrub }
+    pub fn new(pdf: &'a Pdf, source_id: u64, scrub: bool, shrink: Option<Shrink>) -> Self {
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, scrub, shrink, sized: HashMap::new() }
     }
 
     pub fn pdf(&self) -> &'a Pdf {
@@ -230,6 +235,15 @@ impl<'a> Copier<'a> {
             out.stream(post, b"\nQ");
             (pre, post)
         });
+        // I14: a scan page's picture may be shrunk when the objects are written (`finish`); a page put on another size draws it scaled
+        if self.shrink.is_some() {
+            if let Some((key, w, h)) = super::orig::sole_picture(page) {
+                let k = place.map_or(1.0, |pl| pl.m[0].hypot(pl.m[1]));
+                let (w, h) = (w * k, h * k);
+                let e = self.sized.entry(key).or_insert((w, h));
+                *e = (e.0.max(w), e.1.max(h));
+            }
+        }
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
@@ -369,7 +383,7 @@ impl<'a> Copier<'a> {
             out.ok()?;
             let id = ObjectIdentifier::new(src.obj_number, src.gen_number);
             match self.pdf.xref().get::<Object<'_>>(id) {
-                Some(Object::Stream(stream)) => self.stream(out, alloc, &stream, dst),
+                Some(Object::Stream(stream)) => self.stream(out, alloc, &stream, dst, (src.obj_number, src.gen_number)),
                 Some(obj) => self.value(MaybeRef::NotRef(obj), out.indirect(dst), alloc, 0),
                 // a dangling reference is null, as every reader treats it
                 None => out.indirect(dst).primitive(Null),
@@ -560,8 +574,25 @@ impl<'a> Copier<'a> {
         Ok((adds, gone))
     }
 
-    fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {
+    fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref, key: (u32, i32)) {
         let data = s.raw_data();
+        // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
+        let plan = self.shrink.zip(self.sized.get(&key).copied());
+        if let Some((cfg, (w_pt, h_pt))) = plan {
+            if let Some(new) = shrunk(s, data.len(), w_pt, h_pt, cfg) {
+                let mut w = out.stream(id, &new.data);
+                for (k, value) in s.dict().entries() {
+                    if SHRINK_SKIP.iter().any(|x| *x == &*k) || self.scrubbed(&k) {
+                        continue;
+                    }
+                    self.value(value, w.insert(Name(&k)), alloc, 1);
+                }
+                w.filter(Filter::DctDecode);
+                w.insert(Name(b"Width")).primitive(new.w as i32);
+                w.insert(Name(b"Height")).primitive(new.h as i32);
+                return;
+            }
+        }
         // an empty stream with a declared length above 32 bytes (an AES stream with no content is 32) did not decrypt
         if data.is_empty() && s.dict().get::<u32>(b"Length").is_some_and(|n| n > 32) {
             self.unreadable += 1;
@@ -575,6 +606,42 @@ impl<'a> Copier<'a> {
             self.value(value, w.insert(Name(&key)), alloc, 1);
         }
     }
+}
+
+/// Keys of a picture stream that the shrunk copy sets itself.
+const SHRINK_SKIP: [&[u8]; 7] = [b"Length", b"Parent", b"Filter", b"DecodeParms", b"Width", b"Height", b"DL"];
+
+/// The picture stream `s` (`old` bytes in the file) saved smaller for a place of `w_pt` x `h_pt` points. `None` = copy it as it is:
+/// not a plain 8 bit grey or RGB picture, no mask or `Decode`, not Flate or DCT, under the cap, or not smaller after all.
+fn shrunk(s: &Stream<'_>, old: usize, w_pt: f64, h_pt: f64, cfg: Shrink) -> Option<shrink::Recoded> {
+    let d = s.dict();
+    if d.contains_key(b"SMask") || d.contains_key(b"Mask") || d.contains_key(b"Decode") || d.get::<bool>(b"ImageMask") == Some(true) {
+        return None;
+    }
+    if d.get::<u32>(b"BitsPerComponent") != Some(8) {
+        return None;
+    }
+    let (w, h) = (d.get::<u32>(b"Width")?, d.get::<u32>(b"Height")?);
+    // cheap test first: nothing to gain, no decoding
+    shrink::target(w, h, w_pt, h_pt, cfg.dpi)?;
+    let comps = super::orig::colour_comps(d)? as usize;
+    let filters = s.filters();
+    let pixels: Vec<u8> = match &filters[..] {
+        [hayro_syntax::Filter::DctDecode] => {
+            let img = image::load_from_memory_with_format(&s.raw_data(), image::ImageFormat::Jpeg).ok()?;
+            if (img.width(), img.height()) != (w, h) {
+                return None;
+            }
+            if comps == 3 { img.to_rgb8().into_raw() } else { img.to_luma8().into_raw() }
+        }
+        [hayro_syntax::Filter::FlateDecode] => s.decoded().ok()?.to_vec(),
+        _ => return None,
+    };
+    if pixels.len() != w as usize * h as usize * comps {
+        return None;
+    }
+    let new = shrink::recode(&pixels, comps, w, h, w_pt, h_pt, cfg)?;
+    (new.data.len() < old).then_some(new)
 }
 
 /// `Rect` (as the box around its four moved corners) or `QuadPoints` (every point moved) of a link on a resized page.

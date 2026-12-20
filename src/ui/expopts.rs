@@ -25,6 +25,8 @@ const ORIENTS: [(Orient, &str, &str); 3] = [(Orient::Auto, "Auto", "The page tur
 
 const MARGINS: [(u32, &str, &str); 3] = [(0, "None", ""), (18, "Small", ""), (36, "Medium", "")];
 
+const SHRINKS: [(u32, &str, &str); 4] = [(0, "Off", "Scans are copied as they are"), (150, "150 dpi", "Small file, fine for reading on screen"), (200, "200 dpi", "Good for reading and printing"), (300, "300 dpi", "Large file, sharp print")];
+
 /// Click-to-insert pieces of the file name pattern, with what each one stands for.
 const TOKENS: [(&str, &str); 4] = [
     ("{name}", "The Filename box"),
@@ -160,7 +162,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                 let changed = if prefs.bar_images {
                     prefs.dpi != d.dpi || prefs.quality != d.quality || prefs.pattern != d.pattern || prefs.zip != d.zip
                 } else {
-                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
+                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_shrink != d.pdf_shrink || prefs.shrink_quality != d.shrink_quality || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
                 };
                 look::button_row(ui, |ui| {
                     if look::flow(ui, Role::Secondary, None, "Done", "Close; the settings are remembered (Esc)", true) {
@@ -169,7 +171,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     let (tip, reset) = if prefs.bar_images {
                         ("Back to the default size, quality, name pattern and target", true)
                     } else {
-                        ("Back to the default page size, orientation, margin, PDF pages, picture data, quality and text", false)
+                        ("Back to the default page size, orientation, margin, PDF pages, picture data, quality, shrink and text", false)
                     };
                     if look::flow(ui, Role::Danger, None, "Reset", tip, changed) {
                         if reset {
@@ -183,6 +185,8 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                             prefs.pdf_margin = d.pdf_margin;
                             prefs.pdf_mode = d.pdf_mode;
                             prefs.pdf_quality = d.pdf_quality;
+                            prefs.pdf_shrink = d.pdf_shrink;
+                            prefs.shrink_quality = d.shrink_quality;
                             prefs.pdf_fit = d.pdf_fit;
                             prefs.pdf_ocr = d.pdf_ocr;
                             prefs.ocr_cpu = d.ocr_cpu;
@@ -248,6 +252,14 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     if !jpeg {
         muted(ui, "Quality is used only with Compressed JPEG.");
     }
+
+    heading(ui, &mut first, "Shrink scans");
+    choose(ui, &SHRINKS, &mut prefs.pdf_shrink);
+    ui.add_space(6.0);
+    let shrink = prefs.pdf_shrink > 0;
+    ui.add_enabled_ui(shrink, |ui| quality_row(ui, "Scan quality", &mut prefs.shrink_quality, "JPEG quality of the shrunk pictures"));
+    ui.add_space(4.0);
+    muted(ui, "Pages that are one scanned picture are saved at no more than this many pixels per inch, never bigger than before. Other pages are copied as they are.");
 
     heading(ui, &mut first, "OCR");
     ui.add_enabled_ui(matches!(text, TextState::Ready), |ui| {

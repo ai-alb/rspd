@@ -26,6 +26,7 @@ pub mod pdf;
 pub mod place;
 pub mod redpass;
 pub mod render;
+pub mod shrink;
 pub mod sink;
 pub mod split;
 pub mod textlayer;
