@@ -337,7 +337,7 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
 /// One line of the caption about the picked box.
 fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. Purple boxes are pictures and drawings: drag, scale, turn or delete them the same way. The wheel zooms.", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
+        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. Purple boxes are pictures and drawings: drag, scale, turn or delete them the same way. The wheel zooms. Space + drag (or the middle button) moves a zoomed page.", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
     };
     if picks::is_pic(b) {
         return "Picture or drawing. Drag it to move it, a corner to scale it, the round handle to turn it. Delete removes it.".to_owned();
@@ -408,7 +408,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             // the handles of the picked box, where the pointer can take them
             let picked_box = |edit: &TextEdit| edit.picked.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits));
             let handles = picked_box(edit).map(|(_, b)| grips(b, &matrix_of(&edit.edits, &b.calls), &v));
-            let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p));
+            // Space held (or the middle button) moves a zoomed page, even over a picture (v7.6)
+            let hand = edit.zoom.zoomed() && edit.typing.is_none() && ctx.input(|i| i.key_down(Key::Space));
+            let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p)).filter(|_| !hand);
             let on_box = under.and_then(|i| found.boxes.get(i)).is_some_and(|b| editable(b, &edit.edits)) || hover.is_some_and(|p| edit.added.iter().any(|n| added_rect(n, &v).contains(p)));
             if let Some(h) = edit.grip.map(|g| g.handle).or(over_handle) {
                 if h == Handle::Turn {
@@ -419,6 +421,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let k = edit.grip.map(|g| g.corner).or_else(|| hover.map(|p| cursor::nearest(g, p))).unwrap_or(0);
                     ctx.set_cursor_icon(cursor::corner_icon(&g.0, k));
                 }
+            } else if hand && hover.is_some_and(|p| area.contains(p)) {
+                ctx.set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
             } else if edit.drag.is_some() || edit.drag_new.is_some() || (on_box && !edit.reds.on && !edit.adding) {
                 ctx.set_cursor_icon(CursorIcon::Move);
             } else if edit.zoom.zoomed() && !edit.reds.on && !edit.adding && hover.is_some_and(|p| area.contains(p)) {
@@ -432,7 +436,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.drag = None;
                 edit.drag_new = None;
                 edit.pan = false;
-                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                if hand {
+                    edit.pan = true;
+                } else if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
                     let taken = picked_box(edit).zip(handles.as_ref()).and_then(|((i, b), g)| handle_at(g, p).map(|h| (i, b, h)));
                     if let Some((i, b, handle)) = taken {
                         let from = pose_of(&edit.edits, b, &v);
@@ -464,6 +470,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             if bg.dragged() && plain_mode && edit.pan {
+                edit.zoom.pan += bg.drag_delta();
+            } else if bg.dragged_by(egui::PointerButton::Middle) && edit.zoom.zoomed() {
                 edit.zoom.pan += bg.drag_delta();
             }
             if bg.dragged() && plain_mode && !edit.pan {
