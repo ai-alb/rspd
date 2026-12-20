@@ -36,7 +36,7 @@ fn load_runtime(dir: &Path) -> Result<(), String> {
     // loads onnxruntime.dll and keeps it for every later ort call; the environment itself is made by oar-ocr
     ort::init_from(dir.join(RUNTIME_FILES[0]))
         .map(drop)
-        .map_err(|e| format!("Could not load {} from {}: {e}. The Microsoft Visual C++ runtime may be missing.", RUNTIME_FILES[0], dir.display()))
+        .map_err(|e| format!("Could not load {} from {}: {e}. The Microsoft Visual C++ runtime may be missing. After installing it, close the app and open it again.", RUNTIME_FILES[0], dir.display()))
 }
 
 /// Models loaded, ready to read pages.

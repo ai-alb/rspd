@@ -148,6 +148,19 @@ fn work(list: &[(Arc<Page>, u16)], cfg: &Cfg, stop: &AtomicBool, tx: &Sender<Msg
     let _ = tx.send(end);
 }
 
+/// A worker is alive (also one that was given up on after Cancel or a time-out and is still on its page): a second
+/// one would load the models again, 4 GB of video memory twice.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Clears `BUSY` when the worker thread ends, by whatever way.
+struct Free;
+
+impl Drop for Free {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
 /// The sentence that ends every failure of the text step.
 const TAIL: &str = "Nothing was saved. Switch off the text option to export without it.";
 
@@ -161,13 +174,20 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
     }
     let total = wanted.len();
     progress(0, total);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err(format!("The text reader is still busy with the last export. Wait a moment and try again. {TAIL}"));
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = channel::<Msg>();
     {
         let (cfg, stop) = (cfg.clone(), Arc::clone(&stop));
+        let free = Free;
         thread::Builder::new()
             .name("text-reader".to_owned())
-            .spawn(move || work(&wanted, &cfg, &stop, &tx))
+            .spawn(move || {
+                let _free = free;
+                work(&wanted, &cfg, &stop, &tx);
+            })
             .map_err(|e| format!("Could not start the text reader: {e}. {TAIL}"))?;
     }
     let mut found: HashMap<(u64, u16), PageText> = HashMap::new();
