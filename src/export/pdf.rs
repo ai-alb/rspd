@@ -212,9 +212,14 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                             x.finish();
                             images.push((crate::textedit::new_name(k), id));
                         }
+                        // forms written again with their glyphs cut (R6c-3c): new objects, the originals left out
+                        let (form_adds, form_gone) = copier.cut_forms(&mut out, &mut alloc, &src_page.resources().x_objects, &done.forms, &done.content).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
+                        images.extend(form_adds);
+                        let mut replaced = done.replaced.clone();
+                        replaced.extend(form_gone);
                         // scrub mode (R6a): the XObjects this page does not draw are not copied
                         let used = if scrub { Some(crate::textedit::do_names(&done.content)) } else { None };
-                        Some(Edit { stream, fonts, images, dropped: done.replaced.clone(), used, font_cuts: done.font_cuts.clone() })
+                        Some(Edit { stream, fonts, images, dropped: replaced, used, font_cuts: done.font_cuts.clone() })
                     }
                     None => None,
                 };

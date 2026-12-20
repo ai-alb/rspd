@@ -1,5 +1,5 @@
-//! R6c: a Form XObject read for the redaction walk. hayro runs a form with the caller's graphics state, the form's own
-//! `/Matrix`, and its own `/Resources` (the caller's when it has none). A form with `/OC` may be hidden by the viewer:
+//! R6c: a Form XObject read for the redaction walk. hayro runs a form with the caller's graphics state and its own
+//! `/Resources` (the caller's when it has none). A form with `/OC` may be hidden by the viewer:
 //! the walk cannot know, so the caller refuses it (counts of runs would differ).
 
 use hayro_syntax::object::{Dict, Name, Stream};
@@ -10,7 +10,6 @@ const MAX_DATA: usize = 32 << 20;
 /// What the walk needs of one form.
 pub struct Form<'a> {
     pub data: Vec<u8>,
-    pub matrix: [f32; 6],
     /// The form's own `/Resources`; `None` = it draws with the caller's.
     pub resources: Option<Dict<'a>>,
     /// The form dict has `/OC`.
@@ -28,6 +27,5 @@ pub fn form_of<'a>(xobjects: &Dict<'a>, name: &[u8]) -> Option<Result<Form<'a>, 
     if data.len() > MAX_DATA {
         return Some(Err("A form under a black box is too large to read."));
     }
-    let matrix = d.get::<[f32; 6]>(b"Matrix").filter(|m| m.iter().all(|v| v.is_finite())).unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    Some(Ok(Form { data: data.into_owned(), matrix, resources: d.get::<Dict<'a>>(b"Resources"), has_oc: d.contains_key(b"OC") }))
+    Some(Ok(Form { data: data.into_owned(), resources: d.get::<Dict<'a>>(b"Resources"), has_oc: d.contains_key(b"OC") }))
 }

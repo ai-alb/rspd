@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use hayro_syntax::object::{Array, Dict, MaybeRef, Name as SrcName, Number, Object, ObjectIdentifier, ObjRef, Stream, String as SrcString};
 use hayro_syntax::page::Page;
 use hayro_syntax::Pdf;
-use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
+use pdf_writer::{Filter, Name, Null, Obj, Rect, Ref, Str};
 
 use super::place::{degrees, Place};
 use super::textlayer::FONT_NAME;
@@ -508,6 +508,56 @@ impl<'a> Copier<'a> {
         for (name, font) in fonts {
             w.pair(Name(name), *font);
         }
+    }
+
+    /// R6c-3c(3): the forms `cuts` (drawn from the XObject group `group`) written again with their cut content. Returns the
+    /// new entries for `group` (name, object) and the names of the originals that nothing draws any more (`content` = the cut
+    /// content of the stream that draws them): the caller leaves those out, else the cut text stays in the file. A form dict
+    /// is copied as it is (`/Length`, `/Filter`, `/DecodeParms` aside); a form with its own `/Resources` gets its cut kids
+    /// there. A form that has no `/Resources` of its own draws with its caller's, so kids to swap cannot be written: `Err`.
+    pub fn cut_forms(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, group: &Dict<'_>, cuts: &[crate::textedit::FormCut], content: &[u8]) -> Result<(Vec<(String, Ref)>, Vec<Vec<u8>>), String> {
+        let still = crate::textedit::do_names(content);
+        let (mut adds, mut gone): (Vec<(String, Ref)>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
+        for c in cuts {
+            let orig = group.get::<Stream<'_>>(c.from.as_slice()).ok_or("A form under a black box was not found where the page draws it.")?;
+            let d = orig.dict();
+            let own = d.get::<Dict<'_>>(b"Resources");
+            let (kid_adds, kid_gone) = match &own {
+                Some(r) => {
+                    let kids = r.get::<Dict<'_>>(b"XObject").unwrap_or_default();
+                    self.cut_forms(out, alloc, &kids, &c.kids, &c.data)?
+                }
+                None if c.kids.is_empty() => (Vec::new(), Vec::new()),
+                None => return Err("A form under a black box draws another form with the resources of the page, which the program cannot write again.".to_owned()),
+            };
+            let id = alloc.next();
+            let z = super::imgpage::flate(&c.data);
+            let mut w = out.stream(id, &z);
+            w.filter(Filter::FlateDecode);
+            for (key, value) in d.entries() {
+                let k: &[u8] = &key;
+                if matches!(k, b"Length" | b"Parent" | b"Filter" | b"DecodeParms") || self.scrubbed(k) {
+                    continue;
+                }
+                if k == b"Resources" {
+                    if let Some(r) = &own {
+                        if !kid_adds.is_empty() || !kid_gone.is_empty() {
+                            let imgs: Vec<(&[u8], Ref)> = kid_adds.iter().map(|(n, r)| (n.as_bytes(), *r)).collect();
+                            self.resources_with_fonts(r, w.insert(Name(k)), alloc, &[], &imgs, &kid_gone, None);
+                            continue;
+                        }
+                    }
+                }
+                self.value(value, w.insert(Name(k)), alloc, 1);
+            }
+            drop(w);
+            adds.push((String::from_utf8_lossy(&c.name).into_owned(), id));
+            // the original stays when another `Do` still draws it (the form drawn twice, only one under a box)
+            if !still.iter().any(|n| *n == c.from) {
+                gone.push(c.from.clone());
+            }
+        }
+        Ok((adds, gone))
     }
 
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {
