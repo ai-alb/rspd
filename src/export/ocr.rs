@@ -84,8 +84,8 @@ pub fn find(model: Model, gpu: bool) -> Result<Cfg, String> {
         }
     }
     match best {
-        Some((dir, lack)) => Err(format!("The text files are not complete in {}. Missing: {}.", dir.display(), lack.join(", "))),
-        None => Err("There is no models folder for the text files.".to_owned()),
+        Some((dir, lack)) => Err(format!("The text files are not complete in {}. Missing: {}. Run update.ps1 -Text next to the app to get them.", dir.display(), lack.join(", "))),
+        None => Err("There is no models folder for the text files. Run update.ps1 -Text next to the app.".to_owned()),
     }
 }
 
