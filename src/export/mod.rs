@@ -1,4 +1,5 @@
 pub mod copier;
+pub mod editfont;
 pub mod estimate;
 pub mod imgest;
 pub mod imgfacts;

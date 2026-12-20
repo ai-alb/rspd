@@ -43,10 +43,35 @@ pub struct BoxEdit {
     pub t: Mat,
     /// False = the box is deleted: its text is hidden and no copy is drawn.
     pub keep: bool,
+    /// New words (E3): the original runs are hidden and this text is drawn at `t`. `None` = the original runs stay.
+    pub text: Option<String>,
+    /// Top left of the box in device space (points), where the first line of `text` starts. Used with `text`.
+    pub at: (f64, f64),
+    /// Font size of `text` in points, before the scale of `t`. Used with `text`.
+    pub size: f64,
+}
+
+/// New text of a box, ready to be typeset (E3b).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub text: String,
+    pub size: f64,
+    /// Raw fill colour operators of the box's first run (empty = black).
+    pub colour: Vec<u8>,
+    /// Initial transform inverse x box transform: device space to the page's user space.
+    pub m: Mat,
+    pub at: (f64, f64),
+}
+
+/// `apply` result: the rewritten content, and the new texts still to be typeset and appended.
+#[derive(Debug)]
+pub struct Applied {
+    pub content: Vec<u8>,
+    pub jobs: Vec<Job>,
 }
 
 /// `content` with the edits applied. `frames` and `init` come from the finder of the same page.
-pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> Result<Vec<u8>, &'static str> {
+pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> Result<Applied, &'static str> {
     let w = walk::walk(content);
     let total: usize = w.shows.iter().map(|s| s.runs).sum();
     if total != frames.len() {
@@ -60,21 +85,34 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
         first.push(at);
         at += s.runs;
     }
-    let (mut hide, mut copies): (Vec<usize>, Vec<Copy>) = (Vec::new(), Vec::new());
+    let (mut hide, mut copies, mut jobs): (Vec<usize>, Vec<Copy>, Vec<Job>) = (Vec::new(), Vec::new(), Vec::new());
     for e in edits {
+        let mut first_show: Option<usize> = None;
         for (k, s) in w.shows.iter().enumerate() {
             let range = first[k]..first[k] + s.runs;
             if !e.calls.iter().any(|c| range.contains(c)) {
                 continue;
             }
             hide.push(k);
-            if e.keep {
+            first_show.get_or_insert(k);
+            if e.keep && e.text.is_none() {
                 let frame = frames.get(first[k]).ok_or("Text run missing.")?;
                 copies.push(Copy { show: k, ctm: mul(&mul(&init_inv, &e.t), frame) });
             }
         }
+        if let (true, Some(text)) = (e.keep, &e.text) {
+            let k = first_show.ok_or("A text box of the edit was not found on the page.")?;
+            let s = &w.shows[k];
+            let mut colour = Vec::new();
+            for (a, b) in [s.cs, s.val].into_iter().flatten() {
+                colour.extend_from_slice(content.get(a..b).ok_or("Colour of the text is out of range.")?);
+                colour.push(b'\n');
+            }
+            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at });
+        }
     }
-    walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")
+    let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
+    Ok(Applied { content, jobs })
 }
 
 #[cfg(test)]
@@ -82,6 +120,10 @@ mod tests {
     use super::*;
 
     const INIT: Mat = [1.0, 0.0, 0.0, -1.0, 0.0, 792.0];
+
+    fn edit(t: Mat, keep: bool) -> BoxEdit {
+        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0 }
+    }
 
     #[test]
     fn inverse_undoes() {
@@ -98,8 +140,8 @@ mod tests {
         let page = b"BT /F1 12 Tf 100 700 Td (Hi) Tj ET";
         // what the interpreter reports: device frame of the first glyph = initial transform x text matrix with size
         let frame = mul(&INIT, &[12.0, 0.0, 0.0, 12.0, 100.0, 700.0]);
-        let out = apply(page, &[frame], &INIT, &[BoxEdit { calls: vec![0], t: [1.0, 0.0, 0.0, 1.0, 50.0, 0.0], keep: true }]).unwrap();
-        let t = String::from_utf8(out).unwrap();
+        let out = apply(page, &[frame], &INIT, &[edit([1.0, 0.0, 0.0, 1.0, 50.0, 0.0], true)]).unwrap();
+        let t = String::from_utf8(out.content).unwrap();
         assert!(t.contains("3 Tr (Hi) Tj 0 Tr"), "{t}");
         assert!(t.contains("q 12 0 0 12 150 700 cm"), "{t}");
     }
@@ -108,9 +150,36 @@ mod tests {
     fn delete_hides_without_copy() {
         let page = b"BT /F1 12 Tf 100 700 Td (Hi) Tj ET";
         let frame = mul(&INIT, &[12.0, 0.0, 0.0, 12.0, 100.0, 700.0]);
-        let out = apply(page, &[frame], &INIT, &[BoxEdit { calls: vec![0], t: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], keep: false }]).unwrap();
-        let t = String::from_utf8(out).unwrap();
+        let out = apply(page, &[frame], &INIT, &[edit([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false)]).unwrap();
+        let t = String::from_utf8(out.content).unwrap();
         assert!(t.contains("3 Tr (Hi) Tj 0 Tr") && !t.contains(" cm"), "{t}");
+    }
+
+    #[test]
+    fn new_text_hides_the_original_and_makes_a_job() {
+        let page = b"BT /F1 12 Tf 1 0 0 rg 100 700 Td (Hi) Tj ET";
+        let frame = mul(&INIT, &[12.0, 0.0, 0.0, 12.0, 100.0, 700.0]);
+        let mut e = edit([1.0, 0.0, 0.0, 1.0, 5.0, 0.0], true);
+        e.text = Some("Yo".to_owned());
+        e.at = (100.0, 80.0);
+        e.size = 12.0;
+        let out = apply(page, &[frame], &INIT, &[e]).unwrap();
+        let t = String::from_utf8(out.content).unwrap();
+        assert!(t.contains("3 Tr (Hi) Tj 0 Tr") && !t.contains(" cm"), "{t}");
+        assert_eq!(out.jobs.len(), 1);
+        let j = &out.jobs[0];
+        assert_eq!((j.text.as_str(), j.size, j.at), ("Yo", 12.0, (100.0, 80.0)));
+        assert_eq!(j.colour, b"1 0 0 rg\n");
+        assert_eq!(j.m, mul(&inv(&INIT).unwrap(), &[1.0, 0.0, 0.0, 1.0, 5.0, 0.0]));
+    }
+
+    #[test]
+    fn deleted_box_makes_no_job() {
+        let page = b"BT /F1 12 Tf 100 700 Td (Hi) Tj ET";
+        let frame = mul(&INIT, &[12.0, 0.0, 0.0, 12.0, 100.0, 700.0]);
+        let mut e = edit([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false);
+        e.text = Some("Yo".to_owned());
+        assert!(apply(page, &[frame], &INIT, &[e]).unwrap().jobs.is_empty());
     }
 
     #[test]

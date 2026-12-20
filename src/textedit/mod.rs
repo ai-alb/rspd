@@ -16,14 +16,30 @@ mod typeset;
 mod xform;
 
 pub use apply::{BoxEdit, Mat, TextEdits};
+pub use fontembed::EditFont;
+pub use typeset::FONT_NAME;
 pub use find::{find, Found};
 pub use group::TextBox;
 pub use xform::{is_identity, map, matrix, pose, unmap, Pose, IDENTITY};
 
-/// The content stream of `page` with `edits` applied (E2b). `Err` = why this page cannot be edited safely: the export
+/// A page's content with the edits applied, and the font its new texts need.
+pub struct Edited {
+    pub content: Vec<u8>,
+    pub font: Option<EditFont>,
+}
+
+/// The content stream of `page` with `edits` applied (E2b, E3b). `Err` = why this page cannot be edited safely: the export
 /// stops and says so, an edit is never dropped silently.
-pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) -> Result<Vec<u8>, &'static str> {
+pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) -> Result<Edited, String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     let content = page.page_stream().ok_or("The page has no content.")?;
-    apply::apply(content, &found.frames, &found.init, &edits.boxes)
+    let mut done = apply::apply(content, &found.frames, &found.init, &edits.boxes)?;
+    if done.jobs.is_empty() {
+        return Ok(Edited { content: done.content, font: None });
+    }
+    let data = fontembed::system_font()?;
+    let (blocks, font) = fontembed::embed_all(&data, &done.jobs)?;
+    done.content.push(b'\n');
+    done.content.extend_from_slice(&blocks);
+    Ok(Edited { content: done.content, font })
 }

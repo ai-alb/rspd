@@ -13,6 +13,7 @@ use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
 
 use super::place::{degrees, Place};
 use super::textlayer::FONT_NAME;
+use crate::textedit::FONT_NAME as EDIT_FONT;
 
 use super::links::{dest_of, write_dest, Dest, Names, Targets};
 use super::outline;
@@ -36,6 +37,13 @@ const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"Qu
 pub struct Layer {
     pub stream: Ref,
     pub font: Ref,
+}
+
+/// A page's content stream rewritten by text edits (written already) and the font of its new text, when it has one.
+#[derive(Clone, Copy)]
+pub struct Edit {
+    pub stream: Ref,
+    pub font: Option<Ref>,
 }
 
 /// What a link does, after the safety filter.
@@ -185,8 +193,9 @@ impl<'a> Copier<'a> {
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    /// `edited` = the page's content stream rewritten by the text edits (written already): it stands in for the page's own streams.
-    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>, edited: Option<Ref>) {
+    /// `edited` = the page's content stream rewritten by the text edits (written already): it stands in for the page's own streams;
+    /// its font (new text) goes into the page resources next to the text layer font.
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>, edited: Option<Edit>) {
         // the two small streams around the page's own content (before the page writer holds `out`)
         let wrap = place.map(|pl| {
             let pre = alloc.next();
@@ -201,6 +210,14 @@ impl<'a> Copier<'a> {
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
+        let edited_stream = edited.map(|e| e.stream);
+        let mut fonts: Vec<(&[u8], Ref)> = Vec::new();
+        if let Some(l) = layer {
+            fonts.push((FONT_NAME.as_bytes(), l.font));
+        }
+        if let Some(f) = edited.and_then(|e| e.font) {
+            fonts.push((EDIT_FONT.as_bytes(), f));
+        }
         let mut w = out.page(id);
         w.parent(parent);
         match place {
@@ -227,7 +244,7 @@ impl<'a> Copier<'a> {
                 // [prefix, the page's own streams, suffix]; the own streams are not read or changed
                 let mut list = w.insert(Name(b"Contents")).array();
                 list.push().primitive(pre);
-                if let Some(c) = edited {
+                if let Some(c) = edited_stream {
                     list.push().primitive(c);
                 } else if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
@@ -241,7 +258,7 @@ impl<'a> Copier<'a> {
             // the text layer comes after the own streams (only for a page that is not placed)
             None if layer.is_some() => {
                 let mut list = w.insert(Name(b"Contents")).array();
-                if let Some(c) = edited {
+                if let Some(c) = edited_stream {
                     list.push().primitive(c);
                 } else if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
@@ -255,7 +272,7 @@ impl<'a> Copier<'a> {
                 }
             }
             None => {
-                if let Some(c) = edited {
+                if let Some(c) = edited_stream {
                     w.insert(Name(b"Contents")).primitive(c);
                 } else if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
                     self.value(value, w.insert(Name(b"Contents")), alloc, 0);
@@ -272,9 +289,9 @@ impl<'a> Copier<'a> {
         // `Resources` can be inherited: the own entry is copied as it is (shared when it is an indirect object),
         // else the inherited groups are rebuilt from the page
         match raw.get_raw::<Object<'_>>(b"Resources") {
-            Some(value) => match (layer, raw.get::<Dict<'_>>(b"Resources")) {
-                // the own entry is rewritten (not shared) so the text font can be added to it
-                (Some(l), Some(d)) => self.resources_with_font(&d, w.insert(Name(b"Resources")), alloc, l.font),
+            Some(value) => match raw.get::<Dict<'_>>(b"Resources") {
+                // the own entry is rewritten (not shared) so the fonts can be added to it
+                Some(d) if !fonts.is_empty() => self.resources_with_fonts(&d, w.insert(Name(b"Resources")), alloc, &fonts),
                 _ => self.value(value, w.insert(Name(b"Resources")), alloc, 0),
             },
             None => {
@@ -290,10 +307,10 @@ impl<'a> Copier<'a> {
                     (b"Shading", &res.shadings),
                     (b"Properties", &res.properties),
                 ] {
-                    match layer {
-                        Some(l) if key == font_key => self.dict_with_font(dict, d.insert(Name(key)), alloc, 0, l.font),
-                        _ if dict.is_empty() => {}
-                        _ => self.dict(dict, d.insert(Name(key)), alloc, 0, false),
+                    if key == font_key && !fonts.is_empty() {
+                        self.dict_with_fonts(dict, d.insert(Name(key)), alloc, 0, &fonts);
+                    } else if !dict.is_empty() {
+                        self.dict(dict, d.insert(Name(key)), alloc, 0, false);
                     }
                 }
             }
@@ -377,8 +394,8 @@ impl<'a> Copier<'a> {
         }
     }
 
-    /// The page resources `d` with the text font added (a font group of the source is kept).
-    fn resources_with_font(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, font: Ref) {
+    /// The page resources `d` with the fonts added (a font group of the source is kept).
+    fn resources_with_fonts(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, fonts: &[(&[u8], Ref)]) {
         let mut w = obj.dict();
         let mut has_fonts = false;
         for (key, value) in d.entries() {
@@ -386,8 +403,8 @@ impl<'a> Copier<'a> {
                 continue;
             }
             if &*key == b"Font" {
-                if let Some(fonts) = d.get::<Dict<'_>>(b"Font") {
-                    self.dict_with_font(&fonts, w.insert(Name(&key)), alloc, 1, font);
+                if let Some(group) = d.get::<Dict<'_>>(b"Font") {
+                    self.dict_with_fonts(&group, w.insert(Name(&key)), alloc, 1, fonts);
                     has_fonts = true;
                     continue;
                 }
@@ -395,20 +412,25 @@ impl<'a> Copier<'a> {
             self.value(value, w.insert(Name(&key)), alloc, 0);
         }
         if !has_fonts {
-            w.insert(Name(b"Font")).dict().pair(Name(FONT_NAME.as_bytes()), font);
+            let mut group = w.insert(Name(b"Font")).dict();
+            for (name, font) in fonts {
+                group.pair(Name(name), *font);
+            }
         }
     }
 
-    /// A font group `d` with the text font added.
-    fn dict_with_font(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize, font: Ref) {
+    /// A font group `d` with the fonts added (an entry of the same name is replaced).
+    fn dict_with_fonts(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize, fonts: &[(&[u8], Ref)]) {
         let mut w = obj.dict();
         for (key, value) in d.entries() {
-            if &*key == b"Parent" || &*key == FONT_NAME.as_bytes() {
+            if &*key == b"Parent" || fonts.iter().any(|(name, _)| *name == &*key) {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, depth);
         }
-        w.pair(Name(FONT_NAME.as_bytes()), font);
+        for (name, font) in fonts {
+            w.pair(Name(name), *font);
+        }
     }
 
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {

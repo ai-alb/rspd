@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use pdf_writer::{Content, Filter, Finish, Name, Rect, Ref, Str, TextStr};
 
-use super::copier::{Alloc, Copier, Layer};
+use super::copier::{Alloc, Copier, Edit, Layer};
+use super::editfont;
 use super::imgpage::{self, Img};
 use super::links::Targets;
 use super::outline;
@@ -182,10 +183,11 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 // stops the export with the reason (never dropped silently)
                 let edited = match &page.edits {
                     Some(e) => {
-                        let bytes = crate::textedit::edited_content(src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
+                        let done = crate::textedit::edited_content(src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
                         let stream = alloc.next();
-                        out.stream(stream, &imgpage::flate(&bytes)).filter(Filter::FlateDecode);
-                        Some(stream)
+                        out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
+                        let font = done.font.as_ref().map(|f| editfont::write(&mut out, &mut alloc, f));
+                        Some(Edit { stream, font })
                     }
                     None => None,
                 };

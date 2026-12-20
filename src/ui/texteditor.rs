@@ -138,7 +138,7 @@ fn put(edits: &mut Vec<BoxEdit>, b: &TextBox, p: &Pose, v: &View) {
     let t = textedit::matrix(centre(b, v), p);
     match slot(edits, &b.calls) {
         Some(k) => edits[k].t = t,
-        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true }),
+        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true, text: None, at: (0.0, 0.0), size: 0.0 }),
     }
 }
 
@@ -154,13 +154,13 @@ fn editable(b: &TextBox, edits: &[BoxEdit]) -> bool {
 fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
     match slot(edits, calls) {
         Some(k) => edits[k].keep = false,
-        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false }),
+        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false, text: None, at: (0.0, 0.0), size: 0.0 }),
     }
 }
 
 /// The edits that change something, `None` when there are none.
 fn result(edits: &[BoxEdit]) -> Option<Arc<TextEdits>> {
-    let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || !textedit::is_identity(&e.t)).cloned().collect();
+    let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || e.text.is_some() || !textedit::is_identity(&e.t)).cloned().collect();
     (!boxes.is_empty()).then(|| Arc::new(TextEdits { boxes }))
 }
 
