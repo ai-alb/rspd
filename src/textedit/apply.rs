@@ -54,6 +54,17 @@ pub struct BoxEdit {
     pub width: f64,
     /// How the lines sit in `width`. Used with `text`.
     pub align: Align,
+    /// Own colour (sRGB) of the new text; `None` = the colour of the box's first run. Used with `text`.
+    pub rgb: Option<[u8; 3]>,
+}
+
+/// `r g b rg` of an sRGB colour, as the fill colour operators of a job.
+fn rg(c: [u8; 3]) -> Vec<u8> {
+    let f = |v: u8| {
+        let t = format!("{:.4}", f64::from(v) / 255.0);
+        t.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    format!("{} {} {} rg\n", f(c[0]), f(c[1]), f(c[2])).into_bytes()
 }
 
 /// New text of a box, ready to be typeset (E3b).
@@ -115,6 +126,9 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
                 colour.extend_from_slice(content.get(a..b).ok_or("Colour of the text is out of range.")?);
                 colour.push(b'\n');
             }
+            if let Some(c) = e.rgb {
+                colour = rg(c);
+            }
             jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align });
         }
     }
@@ -129,7 +143,7 @@ mod tests {
     const INIT: Mat = [1.0, 0.0, 0.0, -1.0, 0.0, 792.0];
 
     fn edit(t: Mat, keep: bool) -> BoxEdit {
-        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left }
+        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None }
     }
 
     #[test]
@@ -178,6 +192,18 @@ mod tests {
         assert_eq!((j.text.as_str(), j.size, j.at), ("Yo", 12.0, (100.0, 80.0)));
         assert_eq!(j.colour, b"1 0 0 rg\n");
         assert_eq!(j.m, mul(&inv(&INIT).unwrap(), &[1.0, 0.0, 0.0, 1.0, 5.0, 0.0]));
+    }
+
+    #[test]
+    fn own_colour_replaces_the_original() {
+        let page = b"BT /F1 12 Tf 1 0 0 rg 100 700 Td (Hi) Tj ET";
+        let frame = mul(&INIT, &[12.0, 0.0, 0.0, 12.0, 100.0, 700.0]);
+        let mut e = edit([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], true);
+        e.text = Some("Yo".to_owned());
+        e.rgb = Some([255, 0, 51]);
+        let out = apply(page, &[frame], &INIT, &[e]).unwrap();
+        assert_eq!(out.jobs[0].colour, b"1 0 0.2 rg\n");
+        assert_eq!(rg([0, 128, 255]), b"0 0.502 1 rg\n");
     }
 
     #[test]
