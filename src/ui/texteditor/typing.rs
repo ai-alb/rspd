@@ -71,16 +71,16 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             ui.set_width(width_px);
             let hint = RichText::new("Type here").color(Color32::from_gray(150));
             let place = match align {
-                Align::Left => egui::Align::Min,
-                Align::Centre => egui::Align::Center,
-                Align::Right => egui::Align::Max,
+                Align::Left => egui::Align2::LEFT_TOP,
+                Align::Centre => egui::Align2::CENTER_TOP,
+                Align::Right => egui::Align2::RIGHT_TOP,
             };
             let out = egui::TextEdit::multiline(&mut buf)
                 .font(egui::FontId::proportional(px))
                 .text_color(text_colour)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
-                .horizontal_align(place)
+                .align(place)
                 .hint_text(hint)
                 .desired_width(width_px)
                 .desired_rows(rows.clamp(1, 24))
