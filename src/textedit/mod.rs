@@ -106,28 +106,51 @@ pub struct Removed {
 /// and line art in forms) flip it; until then a page with text in a form is refused as before.
 const FORMS_OPEN: bool = false;
 
-/// The page content `stream` and every form it draws, as a tree of walks. A form with `/OC` is refused: the viewer may hide
-/// it, so the runs the finder saw would not pair with the operators.
-fn form_nodes(page: &hayro_syntax::page::Page<'_>, stream: &[u8]) -> Result<Vec<formwalk::Node>, String> {
-    // the XObject group each node draws with, by node number: the page's, then for each form its own `/Resources` or, when it
-    // has none, its caller's (hayro `form.rs`). `tree` numbers a node when `load` returns its data, so a push per form matches.
+/// The page content `stream` and every form it draws, as a tree of walks, and per node the font group its text names resolve
+/// in. A form with `/OC` is refused: the viewer may hide it, so the runs the finder saw would not pair with the operators.
+fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<(Vec<formwalk::Node>, Vec<hayro_syntax::object::Dict<'a>>), String> {
+    // the XObject and font groups each node draws with, by node number: the page's, then for each form its own `/Resources` or,
+    // when it has none, its caller's (hayro `form.rs`). `tree` numbers a node when `load` returns its data, so a push per form matches.
     let mut groups = vec![page.resources().x_objects.clone()];
-    let mut load = |parent: usize, name: &[u8]| -> Option<Result<Vec<u8>, String>> {
-        let group = groups.get(parent)?.clone();
-        let form = match redform::form_of(&group, name)? {
-            Ok(f) => f,
-            Err(why) => return Some(Err(why.to_owned())),
+    let mut fonts = vec![page.resources().fonts.clone()];
+    let nodes = {
+        let mut load = |parent: usize, name: &[u8]| -> Option<Result<Vec<u8>, String>> {
+            let group = groups.get(parent)?.clone();
+            let font_group = fonts.get(parent)?.clone();
+            let form = match redform::form_of(&group, name)? {
+                Ok(f) => f,
+                Err(why) => return Some(Err(why.to_owned())),
+            };
+            if form.has_oc {
+                return Some(Err("A form under a black box can be hidden by the viewer, so it cannot be read.".to_owned()));
+            }
+            match &form.resources {
+                Some(r) => {
+                    groups.push(r.get::<hayro_syntax::object::Dict<'_>>(b"XObject").unwrap_or_default());
+                    fonts.push(r.get::<hayro_syntax::object::Dict<'_>>(b"Font").unwrap_or_default());
+                }
+                None => {
+                    groups.push(group);
+                    fonts.push(font_group);
+                }
+            }
+            Some(Ok(form.data))
         };
-        if form.has_oc {
-            return Some(Err("A form under a black box can be hidden by the viewer, so it cannot be read.".to_owned()));
-        }
-        groups.push(match &form.resources {
-            Some(r) => r.get::<hayro_syntax::object::Dict<'_>>(b"XObject").unwrap_or_default(),
-            None => group,
-        });
-        Some(Ok(form.data))
+        formwalk::tree(stream, &mut load)?
     };
-    formwalk::tree(stream, &mut load)
+    Ok((nodes, fonts))
+}
+
+/// The key a font is tallied under (R6c-3c(4)): on the page its resource name; in a form the name the page gives the same
+/// font object. `None` = a font of a form that the page does not use (or a direct dict): the copier cannot swap it, nothing
+/// of it is scrubbed.
+fn font_key(fonts: &[hayro_syntax::object::Dict<'_>], node: usize, name: &[u8]) -> Option<Vec<u8>> {
+    if node == 0 {
+        return Some(name.to_vec());
+    }
+    let page = fonts.first()?;
+    let r = fonts.get(node)?.get_ref(name)?;
+    page.keys().filter(|k| page.get_ref(&**k) == Some(r)).map(|k| k.to_vec()).min()
 }
 
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
@@ -138,17 +161,19 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let stream = walk::closed(page.page_stream().unwrap_or(&[]));
     let stream: &[u8] = &stream;
     let w = walk::walk(stream);
-    let (out, forms) = if FORMS_OPEN {
+    let (out, forms, font_cuts) = if FORMS_OPEN {
         // the page and its forms: every node cut, a form that changed (or draws one that did) written again
-        let nodes = form_nodes(page, stream)?;
+        let (nodes, fonts) = form_nodes(page, stream)?;
         let cut = formwalk::remove_text_tree(&nodes, &found.calls, &found.hidden_calls, found.truncated, rects)?;
         let done = formwalk::assemble(&nodes, &cut)?;
-        (done.page, done.forms)
+        // the codes each font lost on the page and its forms (R6b)
+        let cuts = formwalk::font_cuts_tree(&nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(&fonts, n, name));
+        (done.page, done.forms, cuts)
     } else {
-        (redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?, Vec::new())
+        let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;
+        // the codes each font lost on this page (R6b)
+        (out, Vec::new(), redfont::font_cuts(stream, &w, &found.calls, &found.hidden_calls, rects))
     };
-    // the codes each font lost on this page (R6b)
-    let font_cuts = redfont::font_cuts(stream, &w, &found.calls, &found.hidden_calls, rects);
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
     let mut out = redart::cut(&out, &found.init, rects)?;
     out.push(b'\n');

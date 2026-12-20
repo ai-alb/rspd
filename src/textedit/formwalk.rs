@@ -5,6 +5,7 @@
 
 use super::apply::Redact;
 use super::redapply::{self, CallGlyphs};
+use super::redfont;
 use super::walk::{self, Walk};
 
 /// Deepest form nesting followed (the page is depth 0).
@@ -121,6 +122,14 @@ pub fn remove_text_tree(nodes: &[Node], calls: &[CallGlyphs], hidden: &[CallGlyp
         out.push(redapply::remove_text(&node.data, &node.walk, &calls[n], &hidden[n], truncated, rects)?);
     }
     Ok(out)
+}
+
+/// `redfont::font_cuts_parts` over the nodes: `calls` / `hidden` = the finder's runs of the whole page (as `remove_text_tree`).
+/// Call after `remove_text_tree` succeeded (the runs then pair with the shows).
+pub fn font_cuts_tree(nodes: &[Node], calls: &[CallGlyphs], hidden: &[CallGlyphs], rects: &[Redact], id: &dyn Fn(usize, &[u8]) -> Option<Vec<u8>>) -> Vec<redfont::FontCut> {
+    let (Some(c), Some(h)) = (split(nodes, calls, false), split(nodes, hidden, true)) else { return Vec::new() };
+    let parts: Vec<redfont::Part<'_>> = nodes.iter().enumerate().map(|(n, node)| (node.data.as_slice(), &node.walk, c[n].as_slice(), h[n].as_slice())).collect();
+    redfont::font_cuts_parts(&parts, rects, id)
 }
 
 /// A form of the page written again for a black-box pass (R6c-3c): the copier writes it as a new object under `name`.

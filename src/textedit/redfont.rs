@@ -30,17 +30,19 @@ fn codes_of(d: &[u8], s: &Show, n: usize) -> Option<Vec<u32>> {
 
 type Tally = BTreeMap<Vec<u8>, (BTreeSet<u32>, BTreeSet<u32>)>;
 
-fn tally(d: &[u8], shows: &[Show], calls: &[CallGlyphs], rects: &[Redact], map: &mut Tally, bad: &mut BTreeSet<Vec<u8>>) {
+/// `id(font name)` = the key the font is tallied under (`None` = this font is not tallied, nothing of it is scrubbed).
+fn tally(d: &[u8], shows: &[Show], calls: &[CallGlyphs], rects: &[Redact], id: &dyn Fn(&[u8]) -> Option<Vec<u8>>, map: &mut Tally, bad: &mut BTreeSet<Vec<u8>>) {
     let mut call = 0usize;
     for s in shows {
         let first = call;
         call += s.runs;
         let (Some(font), Some(cg)) = (s.font.as_ref(), calls.get(first).filter(|_| s.runs > 0)) else { continue };
+        let Some(key) = id(font) else { continue };
         let Some(codes) = codes_of(d, s, cg.glyphs.len()) else {
-            bad.insert(font.clone());
+            bad.insert(key);
             continue;
         };
-        let e = map.entry(font.clone()).or_default();
+        let e = map.entry(key).or_default();
         for (g, c) in cg.glyphs.iter().zip(codes) {
             if hits(g, rects) {
                 e.0.insert(c);
@@ -51,12 +53,7 @@ fn tally(d: &[u8], shows: &[Show], calls: &[CallGlyphs], rects: &[Redact], map: 
     }
 }
 
-/// The fonts that lost a code on this page. A font with a show the program cannot split is left out (its kept codes are
-/// not known, so nothing may be scrubbed). Call after `remove_text` succeeded (shows and runs then match).
-pub fn font_cuts(d: &[u8], w: &Walk, calls: &[CallGlyphs], hidden: &[CallGlyphs], rects: &[Redact]) -> Vec<FontCut> {
-    let (mut map, mut bad) = (Tally::new(), BTreeSet::new());
-    tally(d, &w.shows, calls, rects, &mut map, &mut bad);
-    tally(d, &w.hidden, hidden, rects, &mut map, &mut bad);
+fn finish(map: Tally, bad: &BTreeSet<Vec<u8>>) -> Vec<FontCut> {
     map.into_iter()
         .filter(|(f, _)| !bad.contains(f))
         .filter_map(|(font, (cut, kept))| {
@@ -64,6 +61,31 @@ pub fn font_cuts(d: &[u8], w: &Walk, calls: &[CallGlyphs], hidden: &[CallGlyphs]
             (!gone.is_empty()).then(|| FontCut { font, gone, kept: kept.into_iter().collect() })
         })
         .collect()
+}
+
+/// The fonts that lost a code on this page. A font with a show the program cannot split is left out (its kept codes are
+/// not known, so nothing may be scrubbed). Call after `remove_text` succeeded (shows and runs then match).
+pub fn font_cuts(d: &[u8], w: &Walk, calls: &[CallGlyphs], hidden: &[CallGlyphs], rects: &[Redact]) -> Vec<FontCut> {
+    let (mut map, mut bad) = (Tally::new(), BTreeSet::new());
+    let same = |name: &[u8]| Some(name.to_vec());
+    tally(d, &w.shows, calls, rects, &same, &mut map, &mut bad);
+    tally(d, &w.hidden, hidden, rects, &same, &mut map, &mut bad);
+    finish(map, &bad)
+}
+
+/// One stream of a page tree (R6c-3c(4)): its bytes, walk, and the runs of its shows and of its hidden shows.
+pub type Part<'a> = (&'a [u8], &'a Walk, &'a [CallGlyphs], &'a [CallGlyphs]);
+
+/// `font_cuts` over the page and its forms: the codes a font draws in any stream count as kept, so a code cut on the page
+/// that a form still draws is not scrubbed. `id(part, font name)` gives the key of the font in that stream's resources.
+pub fn font_cuts_parts(parts: &[Part<'_>], rects: &[Redact], id: &dyn Fn(usize, &[u8]) -> Option<Vec<u8>>) -> Vec<FontCut> {
+    let (mut map, mut bad) = (Tally::new(), BTreeSet::new());
+    for (n, (d, w, calls, hidden)) in parts.iter().enumerate() {
+        let key = |name: &[u8]| id(n, name);
+        tally(d, &w.shows, calls, rects, &key, &mut map, &mut bad);
+        tally(d, &w.hidden, hidden, rects, &key, &mut map, &mut bad);
+    }
+    finish(map, &bad)
 }
 
 #[cfg(test)]
