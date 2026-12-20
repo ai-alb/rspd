@@ -1,0 +1,62 @@
+name: ocr-helper
+on:
+  push:
+    branches: ['wip-**']
+    paths: ['ocr/**', '.github/workflows/ocr.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ocr-helper-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Toolchain
+        shell: bash
+        run: rustup update stable --no-self-update
+      - name: Build
+        shell: bash
+        working-directory: ocr
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          rustc -V | tee build.log
+          cargo build --release --target x86_64-pc-windows-msvc 2>&1 | tee -a build.log
+          rc=${PIPESTATUS[0]}
+          echo "Crates compiled: $(grep -c '^ *Compiling' build.log)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: Collect
+        if: success()
+        shell: bash
+        run: |
+          mkdir -p pack
+          cp ocr/target/x86_64-pc-windows-msvc/release/rspocr.exe pack/
+          cp ocr/target/x86_64-pc-windows-msvc/release/*.dll pack/ 2>/dev/null || true
+          ls -l pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success()
+        with:
+          name: rspocr
+          path: pack
+          if-no-files-found: error
+      - name: Publish build log (branch buildlog-ocr)
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bl="$RUNNER_TEMP/bl"
+          rm -rf "$bl"; mkdir "$bl"
+          cp ocr/build.log "$bl/build.log"
+          echo "$GITHUB_SHA" > "$bl/sha.txt"
+          cd "$bl"
+          git init -q
+          git checkout -q --orphan buildlog-ocr
+          git config user.name "build"
+          git config user.email "build@example.com"
+          git add build.log sha.txt
+          git commit -qm "build log for $GITHUB_SHA"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" buildlog-ocr
