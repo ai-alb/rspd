@@ -117,6 +117,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let catalog = alloc.next();
     let tree = alloc.next();
     let info = alloc.next();
+    // scrub mode (R6a): any black box in the export = no hidden-text carriers (XMP, thumbnails, structure text) on any page
+    let scrub = list.iter().any(|(page, _)| page.edits.as_ref().is_some_and(|e| !e.redact.is_empty()));
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
     // a picture is embedded once per source, crop and skew
     let mut images: HashMap<(u64, Option<Crop>, i16), Img> = HashMap::new();
@@ -166,7 +168,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     return Err(format!("\"{}\" is not a PDF.", source.name));
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
-                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id));
+                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, scrub));
                 let place = place::place(src_page, *own, o, page.skew_deg());
                 // black boxes (R5b): links under one are left out
                 let covered = page.edits.as_ref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));

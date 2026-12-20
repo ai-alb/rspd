@@ -31,6 +31,10 @@ const MAX_QUADS: usize = 1_000;
 /// Keys of a link annotation that are copied as they are.
 const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
 
+/// Keys left out of every copied dict and stream in scrub mode (R6a): carriers of text that is not drawn (XMP and
+/// private data, thumbnails, structure text) and so can hold the words of a black box.
+const SCRUB_KEYS: [&[u8]; 8] = [b"Metadata", b"PieceInfo", b"StructParent", b"StructParents", b"LastModified", b"Thumb", b"Alt", b"ActualText"];
+
 /// A hidden text layer for a copied page: its content stream (written already) and the shared font object.
 #[derive(Clone, Copy)]
 pub struct Layer {
@@ -69,6 +73,8 @@ pub struct Copier<'a> {
     queue: Vec<(ObjRef, Ref)>,
     /// Streams copied empty although the file says they hold data: hayro gives no bytes when decrypting fails (R10).
     unreadable: usize,
+    /// Scrub mode (R6a): the export has a black box somewhere, so `SCRUB_KEYS` are not copied (same on every page).
+    scrub: bool,
 }
 
 /// Hands out object numbers of the output file.
@@ -87,8 +93,8 @@ impl Alloc {
 }
 
 impl<'a> Copier<'a> {
-    pub fn new(pdf: &'a Pdf, source_id: u64) -> Self {
-        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0 }
+    pub fn new(pdf: &'a Pdf, source_id: u64, scrub: bool) -> Self {
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, scrub }
     }
 
     pub fn pdf(&self) -> &'a Pdf {
@@ -356,6 +362,11 @@ impl<'a> Copier<'a> {
         Ok(())
     }
 
+    /// Is `key` left out in scrub mode?
+    fn scrubbed(&self, key: &[u8]) -> bool {
+        self.scrub && SCRUB_KEYS.iter().any(|k| *k == key)
+    }
+
     fn map_ref(&mut self, r: ObjRef, alloc: &mut Alloc) -> Ref {
         if let Some(&to) = self.map.get(&(r.obj_number, r.gen_number)) {
             return to;
@@ -406,7 +417,7 @@ impl<'a> Copier<'a> {
         let mut w = obj.dict();
         for (key, value) in d.entries() {
             // `Parent` would pull the whole page tree of the source into the output
-            if &*key == b"Parent" || (skip_len && &*key == b"Length") {
+            if &*key == b"Parent" || (skip_len && &*key == b"Length") || self.scrubbed(&key) {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, depth);
@@ -490,7 +501,7 @@ impl<'a> Copier<'a> {
         // the dict is written first, so the references inside it are known before the stream body goes out
         let mut w = out.stream(id, &data);
         for (key, value) in s.dict().entries() {
-            if &*key == b"Length" || &*key == b"Parent" {
+            if &*key == b"Length" || &*key == b"Parent" || self.scrubbed(&key) {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, 1);
