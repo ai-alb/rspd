@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::Arc;
 
-use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
+use pdf_writer::{Content, Filter, Finish, Name, Rect, Ref, Str, TextStr};
 
 use super::copier::{Alloc, Copier, Layer};
 use super::imgpage::{self, Img};
@@ -178,7 +178,18 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     }),
                     _ => None,
                 };
-                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer);
+                // text edits (E2b): the page's content rewritten, written before the page object; an edit that cannot be applied
+                // stops the export with the reason (never dropped silently)
+                let edited = match &page.edits {
+                    Some(e) => {
+                        let bytes = crate::textedit::edited_content(src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
+                        let stream = alloc.next();
+                        out.stream(stream, &imgpage::flate(&bytes)).filter(Filter::FlateDecode);
+                        Some(stream)
+                    }
+                    None => None,
+                };
+                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer, edited);
             }
             PageSrc::Image { source } => {
                 let SourceKind::Image { data, info } = &source.kind else {

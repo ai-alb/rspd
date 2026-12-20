@@ -185,7 +185,8 @@ impl<'a> Copier<'a> {
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>) {
+    /// `edited` = the page's content stream rewritten by the text edits (written already): it stands in for the page's own streams.
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>, edited: Option<Ref>) {
         // the two small streams around the page's own content (before the page writer holds `out`)
         let wrap = place.map(|pl| {
             let pre = alloc.next();
@@ -226,7 +227,9 @@ impl<'a> Copier<'a> {
                 // [prefix, the page's own streams, suffix]; the own streams are not read or changed
                 let mut list = w.insert(Name(b"Contents")).array();
                 list.push().primitive(pre);
-                if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
+                if let Some(c) = edited {
+                    list.push().primitive(c);
+                } else if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
                         self.value(item, list.push(), alloc, 1);
                     }
@@ -238,7 +241,9 @@ impl<'a> Copier<'a> {
             // the text layer comes after the own streams (only for a page that is not placed)
             None if layer.is_some() => {
                 let mut list = w.insert(Name(b"Contents")).array();
-                if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
+                if let Some(c) = edited {
+                    list.push().primitive(c);
+                } else if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
                         self.value(item, list.push(), alloc, 1);
                     }
@@ -250,7 +255,9 @@ impl<'a> Copier<'a> {
                 }
             }
             None => {
-                if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
+                if let Some(c) = edited {
+                    w.insert(Name(b"Contents")).primitive(c);
+                } else if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
                     self.value(value, w.insert(Name(b"Contents")), alloc, 0);
                 }
             }

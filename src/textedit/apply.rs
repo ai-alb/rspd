@@ -28,7 +28,14 @@ pub fn inv(m: &Mat) -> Option<Mat> {
     Some([a, b, c, d, -(a * m[4] + c * m[5]), -(b * m[4] + d * m[5])])
 }
 
+/// What was done to the text boxes of one page. Part of a `Page` (an edit makes a new page, like a crop).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextEdits {
+    pub boxes: Vec<BoxEdit>,
+}
+
 /// What was done to one text box.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BoxEdit {
     /// The box's glyph run calls (`TextBox::calls`).
     pub calls: Vec<usize>,

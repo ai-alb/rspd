@@ -172,7 +172,7 @@ fn exif_turn(orient: u8) -> Option<u16> {
 /// zlib stream of `d`, level 6 (libdeflate: 2 - 3x faster than `miniz_oxide` at the same size, `research.md` s55).
 /// The first buffer is half the input (pictures pack far below that); too small = one retry with the worst case, so a
 /// 120 MP page never holds two full copies.
-fn flate(d: &[u8]) -> Vec<u8> {
+pub(super) fn flate(d: &[u8]) -> Vec<u8> {
     let mut c = libdeflater::Compressor::new(libdeflater::CompressionLvl::default());
     let mut out = vec![0u8; d.len() / 2 + 1024];
     let n = match c.zlib_compress(d, &mut out) {
