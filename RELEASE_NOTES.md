@@ -1,3 +1,2 @@
-# v9.24
-- Shrink scans: Export settings, PDF, new group Shrink scans. Pick 150, 200 or 300 dpi (Off = as before) and a Scan quality (default 80). A page that is one scanned picture is saved at no more than that many pixels per inch, as JPEG. A picture is never made bigger, and the new picture is used only when it makes the file smaller. Pages with text, drawings, a mask or more than one picture are copied as they are.
-- Text scan: under Shrink scans, tick Text scan: sharp text, small file. A scanned page of text is saved as a sharp black-and-white text layer (one colour, the median of the text) over a low resolution background (100 dpi at 150 dpi or lower, else 150 dpi). Files get much smaller. A page that is mostly dark or a photo, or where this is not smaller, gets the plain shrink. Look at the result before you send it on.
+# v9.25
+- Shrink scans and Text scan: very large or damaged pictures are now left as they are instead of using too much memory, and a scan is decoded once, so saving is faster when Text scan falls back to the plain shrink.

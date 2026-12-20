@@ -9,20 +9,21 @@ use fax::{Color, VecWriter};
 /// Text mask of a grey picture (`true` = ink), local threshold of Sauvola: pixel < mean * (1 + k * (sd / 128 - 1)) in a square
 /// window of `win` pixels (made odd). Fast with integral images.
 pub fn sauvola(gray: &[u8], w: usize, h: usize, win: usize, k: f64) -> Option<Vec<bool>> {
-    if w == 0 || h == 0 || gray.len() != w * h || w > 65535 || h > 65535 {
+    // the sums are u32 / u64 over the whole picture: 100 MP is the limit (R64)
+    if w == 0 || h == 0 || w > 65535 || h > 65535 || w * h > 100_000_000 || gray.len() != w * h {
         return None;
     }
     let r = (win.max(3) | 1) / 2;
     let sw = w + 1;
     // sums over the rectangle (0,0)-(x,y) exclusive
-    let mut s1 = vec![0_u32; sw * (h + 1)];
+    let mut s1 = vec![0_u64; sw * (h + 1)];
     let mut s2 = vec![0_u64; sw * (h + 1)];
     for y in 0..h {
-        let (mut row1, mut row2) = (0_u32, 0_u64);
+        let (mut row1, mut row2) = (0_u64, 0_u64);
         for x in 0..w {
-            let v = u32::from(gray[y * w + x]);
+            let v = u64::from(gray[y * w + x]);
             row1 += v;
-            row2 += u64::from(v * v);
+            row2 += v * v;
             s1[(y + 1) * sw + x + 1] = s1[y * sw + x + 1] + row1;
             s2[(y + 1) * sw + x + 1] = s2[y * sw + x + 1] + row2;
         }
@@ -33,7 +34,7 @@ pub fn sauvola(gray: &[u8], w: usize, h: usize, win: usize, k: f64) -> Option<Ve
         for x in 0..w {
             let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
             let n = ((x1 - x0) * (y1 - y0)) as f64;
-            let sum = f64::from(s1[y1 * sw + x1] + s1[y0 * sw + x0]) - f64::from(s1[y0 * sw + x1]) - f64::from(s1[y1 * sw + x0]);
+            let sum = (s1[y1 * sw + x1] + s1[y0 * sw + x0]) as f64 - s1[y0 * sw + x1] as f64 - s1[y1 * sw + x0] as f64;
             let sq = (s2[y1 * sw + x1] + s2[y0 * sw + x0]) as f64 - s2[y0 * sw + x1] as f64 - s2[y1 * sw + x0] as f64;
             let mean = sum / n;
             let sd = (sq / n - mean * mean).max(0.0).sqrt();
@@ -188,7 +189,7 @@ pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_d
 
 #[cfg(test)]
 mod tests {
-    use super::{background, g4, ink_colour, sauvola};
+    use super::{background, g4, ink_colour, sauvola, split};
 
     /// 40 x 40 white page, a dark 6 x 6 square.
     fn page() -> Vec<u8> {
@@ -247,5 +248,20 @@ mod tests {
         let bg = background(&rgb, 3, 40, 40, &m, 10, 10).unwrap();
         assert!(bg.iter().all(|&v| v == 230));
         assert_eq!(ink_colour(&rgb, &vec![false; 1600]), [0, 0, 0]);
+    }
+
+    #[test]
+    fn split_makes_mask_and_background() {
+        let mut px = vec![230_u8; 200 * 200 * 3];
+        for y in 50..60 {
+            for x in 50..120 {
+                px[(y * 200 + x) * 3..(y * 200 + x) * 3 + 3].copy_from_slice(&[15, 15, 15]);
+            }
+        }
+        let p = split(&px, 3, 200, 200, 144.0, 144.0, 50, 80).unwrap();
+        assert_eq!(p.ink, [15, 15, 15]);
+        assert_eq!((p.mw, p.mh), (200, 200));
+        // a blank page is no text scan
+        assert!(split(&vec![230_u8; 200 * 200], 1, 200, 200, 144.0, 144.0, 50, 80).is_none());
     }
 }

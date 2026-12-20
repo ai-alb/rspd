@@ -583,11 +583,18 @@ impl<'a> Copier<'a> {
         // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
         let plan = self.shrink.zip(self.sized.get(&key).copied()).filter(|_| !self.blocked.contains(&key));
         if let Some((cfg, (w_pt, h_pt))) = plan {
-            // Text scan: text mask over a background; a page that is no text scan, or not smaller so, falls back to the dpi cap
-            if cfg.text {
-                if let Some((pixels, comps, pw, ph)) = pixels_of(s) {
+            // plain shrink: no decoding when the picture is at or under the cap; Text scan always looks at the pixels
+            let worth = cfg.text || match (s.dict().get::<u32>(b"Width"), s.dict().get::<u32>(b"Height")) {
+                (Some(w), Some(h)) => shrink::target(w, h, w_pt, h_pt, cfg.dpi).is_some(),
+                _ => false,
+            };
+            // one decode for both: Text scan (text mask over a background) first, a page that is no text scan or not smaller so
+            // falls back to the dpi cap
+            let px = if worth { pixels_of(s) } else { None };
+            if let Some((pixels, comps, pw, ph)) = &px {
+                if cfg.text {
                     let bg_dpi = if cfg.dpi <= 150 { 100 } else { 150 };
-                    if let Some(parts) = super::mrc::split(&pixels, comps, pw, ph, w_pt, h_pt, bg_dpi, cfg.quality) {
+                    if let Some(parts) = super::mrc::split(pixels, *comps, *pw, *ph, w_pt, h_pt, bg_dpi, cfg.quality) {
                         if parts.bg.len() + parts.mask.len() < data.len() {
                             text_scan(out, alloc, id, &parts);
                             return;
@@ -595,7 +602,8 @@ impl<'a> Copier<'a> {
                     }
                 }
             }
-            if let Some(new) = shrunk(s, data.len(), w_pt, h_pt, cfg) {
+            let new = px.and_then(|(pixels, comps, pw, ph)| shrink::recode(&pixels, comps, pw, ph, w_pt, h_pt, cfg)).filter(|n| n.data.len() < data.len());
+            if let Some(new) = new {
                 let mut w = out.stream(id, &new.data);
                 for (k, value) in s.dict().entries() {
                     if SHRINK_SKIP.iter().any(|x| *x == &*k) || self.scrubbed(&k) {
@@ -624,6 +632,9 @@ impl<'a> Copier<'a> {
     }
 }
 
+/// Most samples (pixels x components) of a picture that is decoded to be shrunk: 400 MB.
+const MAX_SAMPLES: u64 = 400_000_000;
+
 /// Keys of a picture stream that the shrunk copy sets itself.
 const SHRINK_SKIP: [&[u8]; 7] = [b"Length", b"Parent", b"Filter", b"DecodeParms", b"Width", b"Height", b"DL"];
 
@@ -639,6 +650,11 @@ fn pixels_of(s: &Stream<'_>) -> Option<(Vec<u8>, usize, u32, u32)> {
     }
     let (w, h) = (d.get::<u32>(b"Width")?, d.get::<u32>(b"Height")?);
     let comps = super::orig::colour_comps(d)? as usize;
+    // a hostile size is refused before anything is decoded (R65)
+    let samples = u64::from(w).checked_mul(u64::from(h))?.checked_mul(comps as u64)?;
+    if samples > MAX_SAMPLES {
+        return None;
+    }
     let filters = s.filters();
     let pixels: Vec<u8> = match &filters[..] {
         [hayro_syntax::Filter::DctDecode] => {
@@ -651,18 +667,7 @@ fn pixels_of(s: &Stream<'_>) -> Option<(Vec<u8>, usize, u32, u32)> {
         [hayro_syntax::Filter::FlateDecode] => s.decoded().ok()?.to_vec(),
         _ => return None,
     };
-    (pixels.len() == w as usize * h as usize * comps).then_some((pixels, comps, w, h))
-}
-
-/// The picture stream `s` (`old` bytes in the file) saved smaller for a place of `w_pt` x `h_pt` points. `None` = copy it as it is:
-/// not a plain picture, under the cap, or not smaller after all.
-fn shrunk(s: &Stream<'_>, old: usize, w_pt: f64, h_pt: f64, cfg: Shrink) -> Option<shrink::Recoded> {
-    let d = s.dict();
-    // cheap test first: nothing to gain, no decoding
-    shrink::target(d.get::<u32>(b"Width")?, d.get::<u32>(b"Height")?, w_pt, h_pt, cfg.dpi)?;
-    let (pixels, comps, w, h) = pixels_of(s)?;
-    let new = shrink::recode(&pixels, comps, w, h, w_pt, h_pt, cfg)?;
-    (new.data.len() < old).then_some(new)
+    (pixels.len() as u64 == samples).then_some((pixels, comps, w, h))
 }
 
 /// Writes the picture object `id` as a form of the unit square that draws the background and the text mask painted in the text
