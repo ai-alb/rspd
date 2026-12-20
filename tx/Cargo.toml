@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.95"
 
 # Own crate, not part of the app build (root Cargo.toml has no workspace). ONNX Runtime from pyke is linked
-# statically and always with DirectML (ort-sys build): the app exe is kept free of it, OCR runs in this helper.
+# statically and always with DirectML (ort-sys build): the app exe is kept free of it, text reading runs in this helper.
 [dependencies]
 oar-ocr = { version = "=0.12.0", default-features = false, features = ["directml", "download-binaries", "simd"] }
 

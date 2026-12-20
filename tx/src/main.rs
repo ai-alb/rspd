@@ -1,4 +1,4 @@
-//! rstx: text reader helper for rspdf (OCR). PP-OCRv6 (ONNX) through oar-ocr, CPU or DirectML GPU.
+//! rstx: text reader helper for rspdf. PP-OCRv6 (ONNX) through oar-ocr, CPU or DirectML GPU.
 //! Usage: rstx.exe --models DIR [--size small|medium|tiny] [--device cpu|gpu] [--truth FILE] [--out DIR] IMAGE...
 //! Page n = n-th image. With --truth: CER and words found per page (raw order and column order).
 mod order;
@@ -86,7 +86,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         builder = builder.ort_session(cfg).gpu_memory_budget(4usize * 1024 * 1024 * 1024);
     }
     let t = Instant::now();
-    let ocr = builder.build()?;
+    let engine = builder.build()?;
     println!("model {} {} built in {:.2} s", a.size, if a.gpu { "gpu" } else { "cpu" }, t.elapsed().as_secs_f64());
 
     let mut images = Vec::new();
@@ -94,13 +94,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         images.push(load_image(p)?);
     }
     // warm-up on the first page, not timed (model load, GPU kernels)
-    ocr.predict(&images[..1])?;
+    engine.predict(&images[..1])?;
 
     let mut total = 0.0;
     for (n, img) in images.iter().enumerate() {
         let page = n + 1;
         let t = Instant::now();
-        let res = ocr.predict(std::slice::from_ref(img))?;
+        let res = engine.predict(std::slice::from_ref(img))?;
         let dt = t.elapsed().as_secs_f64();
         total += dt;
 

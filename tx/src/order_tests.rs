@@ -1,4 +1,4 @@
-//! Tests for `order.rs`: real PP-OCRv6 small boxes (s63, 150 dpi, 1240 px wide) of test pages p4 and p5.
+//! Tests for `order.rs`: real PP-v6 small boxes (s63, 150 dpi, 1240 px wide) of test pages p4 and p5.
 use super::*;
 
 /// p4: invoice with table, boxes in the order rstx dumped them.

@@ -1,5 +1,5 @@
 //! Reading order for text lines: rows top to bottom, text columns left to right.
-//! Pure geometry, no dependencies. Tuned on real PP-OCRv6 boxes of test pages p4 (invoice table) and p5 (two columns).
+//! Pure geometry, no dependencies. Tuned on real PP-v6 boxes of test pages p4 (invoice table) and p5 (two columns).
 //! 1. Gutters: x-runs inside the text area where at most 15 % of the lines reach (title lines may cross).
 //! 2. A line that covers half of a gutter is a spanning line (title, heading): it splits the page into bands.
 //! 3. Gutters count only if every column has >= 3 lines and median line width / height >= 8 (text, not table cells).
