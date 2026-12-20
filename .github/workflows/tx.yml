@@ -2,7 +2,7 @@ name: tx-helper
 on:
   push:
     branches: ['main', 'wip-**']   # main: seeds the cache every wip branch can read (branch cache scope)
-    paths: ['tx/**', '.github/workflows/tx.yml']
+    paths: ['tx/**', 'src/export/ocr_order*.rs', '.github/workflows/tx.yml']
   workflow_dispatch:
 permissions:
   contents: write

@@ -62,7 +62,7 @@ pub struct Options {
     pub title: String,
     /// Hidden text layer (recognised text) for pages that give some; pages that are resized or straightened get none.
     pub text: Option<TextSource>,
-    /// Read the text of pages without text with the helper exe before the file is written (`export::ocr`, run by the job).
+    /// Read the text of pages without text inside the app before the file is written (`export::ocr`, run by the job).
     pub ocr: Option<super::ocr::Cfg>,
 }
 

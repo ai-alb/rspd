@@ -101,19 +101,29 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
             return Ok(Made { bytes, rendered: false, pixels: 0 });
         }
     }
-    let img = match &page.src {
-        PageSrc::Blank { .. } => blank_image(page, own, st.dpi),
+    let img = shown_rgb(page, own, st.dpi)?;
+    let bytes = encode(&img, st.format, st.quality)?;
+    Ok(Made { bytes, rendered: st.format == Format::Originals, pixels: u64::from(img.width()) * u64::from(img.height()) })
+}
+
+/// The page as pixels, as shown (own turn, crop and straightening applied), never the original bytes. For the text
+/// reader (`ocr.rs`): no encode, no decode in between.
+pub fn make_rgb(page: &Page, own: u16, dpi: u32) -> Result<RgbImage, String> {
+    crate::guard::run(|| shown_rgb(page, own, Dpi::At(dpi))).unwrap_or_else(|_| Err("The page could not be made (internal error).".to_owned()))
+}
+
+fn shown_rgb(page: &Page, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
+    Ok(match &page.src {
+        PageSrc::Blank { .. } => blank_image(page, own, dpi),
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, st.dpi, page.skew_deg())?,
+            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, dpi, page.skew_deg())?,
             SourceKind::Image { .. } => return Err("The page has no source.".to_owned()),
         },
         PageSrc::Image { source } => match &source.kind {
-            SourceKind::Image { data, info } => pic_image(data, info.orient, own, st.dpi, page.skew_deg(), page.crop)?,
+            SourceKind::Image { data, info } => pic_image(data, info.orient, own, dpi, page.skew_deg(), page.crop)?,
             SourceKind::Pdf { .. } => return Err("The page has no source.".to_owned()),
         },
-    };
-    let bytes = encode(&img, st.format, st.quality)?;
-    Ok(Made { bytes, rendered: st.format == Format::Originals, pixels: u64::from(img.width()) * u64::from(img.height()) })
+    })
 }
 
 fn raw_jpeg(page: &Page) -> Option<Vec<u8>> {

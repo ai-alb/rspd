@@ -227,5 +227,5 @@ fn find_gutters(lines: &[Line], page_w: f32) -> Vec<(f32, f32)> {
 }
 
 #[cfg(test)]
-#[path = "order_tests.rs"]
+#[path = "ocr_order_tests.rs"]
 mod tests;

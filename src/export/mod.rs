@@ -12,6 +12,8 @@ pub mod links;
 pub mod lossless;
 pub mod names;
 pub mod ocr;
+pub mod ocr_engine;
+mod ocr_order;
 pub mod orig;
 pub mod outline;
 pub mod pdf;

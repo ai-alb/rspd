@@ -30,9 +30,11 @@ pub struct Prefs {
     pub pdf_quality: f32,
     /// Also put the pages of PDFs on pages of the chosen size (beyond html).
     pub pdf_fit: bool,
-    /// Add a hidden text layer to pages without text (helper exe `rstx.exe`, beyond html); on the CPU only; the medium model.
+    /// Add a hidden text layer to pages without text (read inside the app, beyond html).
     pub pdf_ocr: bool,
+    /// Text reading on the processor only (default: the graphics card, which falls back to the processor).
     pub ocr_cpu: bool,
+    /// The medium text model (default: small).
     pub ocr_medium: bool,
     /// Html "Show original file type and size on pages".
     pub show_orig: bool,

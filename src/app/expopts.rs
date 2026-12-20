@@ -33,7 +33,7 @@ impl App {
             return;
         }
         let info = if self.prefs.bar_images { self.image_info() } else { Info::default() };
-        // why the text option cannot be used (helper or models missing), looked at while the popover is open
+        // why the text option cannot be used (runtime or model files missing), looked at while the popover is open
         let ocr_off = ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).err();
         let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info, ocr_off.as_deref());
         if out.measure {
@@ -58,7 +58,7 @@ impl App {
         }
     }
 
-    /// The options of a PDF export, with the text step when it is on. `Err` = the text step cannot run (helper or models
+    /// The options of a PDF export, with the text step when it is on. `Err` = the text step cannot run (runtime or model files
     /// missing): the export does not start, so the person never gets a file without the text they asked for.
     pub(super) fn export_options(&self) -> Result<Options, String> {
         let mut o = self.pdf_options();
