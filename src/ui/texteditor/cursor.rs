@@ -28,7 +28,7 @@ pub(super) fn corner_icon(q: &[Pos2; 4], k: usize) -> CursorIcon {
 /// Hides the system pointer and draws the turn pointer at `at`: a circular arrow, white with a dark edge.
 pub(super) fn rotate(ctx: &egui::Context, at: Pos2) {
     ctx.set_cursor_icon(CursorIcon::None);
-    let painter = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, Id::new("text turn pointer")));
+    let painter = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, Id::unique("text turn pointer")));
     const R: f32 = 8.0;
     const STEPS: usize = 24;
     let on = |deg: f32| {
