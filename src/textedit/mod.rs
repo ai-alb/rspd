@@ -102,10 +102,6 @@ pub struct Removed {
     pub forms: Vec<FormCut>,
 }
 
-/// Text in forms is cut (`formwalk`) only when this is true. R6c-3c(3) (the copier writes `Removed::forms`) and 3d (pictures
-/// and line art in forms) flip it; until then a page with text in a form is refused as before.
-const FORMS_OPEN: bool = false;
-
 /// The page content and every form it draws (R6c-3c), with what each node needs besides its bytes.
 struct Tree<'a> {
     nodes: Vec<formwalk::Node>,
@@ -152,6 +148,13 @@ fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<
     Ok(Tree { nodes, fonts, mats })
 }
 
+/// The page alone as a tree (no form is followed).
+fn page_only<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Tree<'a> {
+    let w = walk::walk(stream);
+    let kids = vec![None; w.dos.len()];
+    Tree { nodes: vec![formwalk::Node { data: stream.to_vec(), walk: w, kids }], fonts: vec![page.resources().fonts.clone()], mats: vec![IDENTITY] }
+}
+
 /// Per node, the matrix from its space to device (R6c-3d): the page's `init`; a form: its `/Matrix`, then the CTM of the `Do`
 /// that draws it in the stream that draws it, then that stream's own. A parent always comes before its forms in `nodes`.
 fn node_inits(t: &Tree<'_>, init: &Mat) -> Vec<Mat> {
@@ -186,26 +189,21 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let found = find(page).ok_or("The page has no usable size.")?;
     let stream = walk::closed(page.page_stream().unwrap_or(&[]));
     let stream: &[u8] = &stream;
-    let w = walk::walk(stream);
-    let (out, forms, font_cuts) = if FORMS_OPEN {
-        // the page and its forms: every node cut, a form that changed (or draws one that did) written again
-        let tree = form_nodes(page, stream)?;
-        let (nodes, fonts) = (&tree.nodes, &tree.fonts);
-        let mut cut = formwalk::remove_text_tree(nodes, &found.calls, &found.hidden_calls, found.truncated, rects)?;
-        // line art under the boxes inside the forms (R4, R6c-3d); the page's own is cut below
-        let inits = node_inits(&tree, &found.init);
-        for n in 1..nodes.len() {
-            cut[n] = redart::cut(&cut[n], &inits[n], rects)?;
-        }
-        let done = formwalk::assemble(nodes, &cut)?;
-        // the codes each font lost on the page and its forms (R6b)
-        let cuts = formwalk::font_cuts_tree(nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(fonts, n, name));
-        (done.page, done.forms, cuts)
-    } else {
-        let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;
-        // the codes each font lost on this page (R6b)
-        (out, Vec::new(), redfont::font_cuts(stream, &w, &found.calls, &found.hidden_calls, rects))
-    };
+    // the page and its forms: every node cut, a form that changed (or draws one that did) written again
+    // a form that cannot be read or may be hidden (`/OC`) leaves the page alone as before: forms with text are then caught by
+    // the count of the runs, forms without text never were a problem
+    let tree = form_nodes(page, stream).unwrap_or_else(|_| page_only(page, stream));
+    let (nodes, fonts) = (&tree.nodes, &tree.fonts);
+    let mut cut = formwalk::remove_text_tree(nodes, &found.calls, &found.hidden_calls, found.truncated, rects)?;
+    // line art under the boxes inside the forms (R4, R6c-3d); the page's own is cut below
+    let inits = node_inits(&tree, &found.init);
+    for n in 1..nodes.len() {
+        cut[n] = redart::cut(&cut[n], &inits[n], rects)?;
+    }
+    let done = formwalk::assemble(nodes, &cut)?;
+    // the codes each font lost on the page and its forms (R6b)
+    let font_cuts = formwalk::font_cuts_tree(nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(fonts, n, name));
+    let (out, forms) = (done.page, done.forms);
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
     let mut out = redart::cut(&out, &found.init, rects)?;
     out.push(b'\n');

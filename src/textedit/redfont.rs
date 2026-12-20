@@ -63,8 +63,9 @@ fn finish(map: Tally, bad: &BTreeSet<Vec<u8>>) -> Vec<FontCut> {
         .collect()
 }
 
-/// The fonts that lost a code on this page. A font with a show the program cannot split is left out (its kept codes are
+/// The fonts that lost a code on this page (tests; the program uses `font_cuts_parts`). A font with a show the program cannot split is left out (its kept codes are
 /// not known, so nothing may be scrubbed). Call after `remove_text` succeeded (shows and runs then match).
+#[cfg(test)]
 pub fn font_cuts(d: &[u8], w: &Walk, calls: &[CallGlyphs], hidden: &[CallGlyphs], rects: &[Redact]) -> Vec<FontCut> {
     let (mut map, mut bad) = (Tally::new(), BTreeSet::new());
     let same = |name: &[u8]| Some(name.to_vec());

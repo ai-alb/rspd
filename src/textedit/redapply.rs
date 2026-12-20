@@ -122,11 +122,11 @@ pub fn remove_text(d: &[u8], w: &Walk, calls: &[CallGlyphs], hidden: &[CallGlyph
     }
     let total: usize = w.shows.iter().map(|s| s.runs).sum();
     if total != calls.len() {
-        return Err("The text operators of this page do not match the text the program sees (text in a form, or a missing font), so the text under a black box cannot be removed.".to_owned());
+        return Err("The text operators of this page do not match the text the program sees (a missing font), so the text under a black box cannot be removed.".to_owned());
     }
     let hidden_total: usize = w.hidden.iter().map(|s| s.runs).sum();
     if hidden_total != hidden.len() {
-        return Err("The hidden text of this page (a scan's text layer) does not match the text operators the program reads (text in a form, or a missing font), so the hidden text under a black box cannot be removed.".to_owned());
+        return Err("The hidden text of this page (a scan's text layer) does not match the text operators the program reads (a missing font), so the hidden text under a black box cannot be removed.".to_owned());
     }
     let mut list = cuts(d, &w.shows, calls, rects)?;
     list.extend(cuts(d, &w.hidden, hidden, rects)?);
