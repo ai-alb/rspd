@@ -335,12 +335,14 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
 }
 
 /// One line of the caption about the picked box.
-fn describe(found: &Found, picked: Option<usize>, h_pt: f32) -> String {
+fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
         return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. The wheel zooms.", found.boxes.len());
     };
-    let snippet: String = b.text.replace('\n', " ").chars().take(60).collect();
-    let more = if b.text.chars().count() > 60 { "\u{2026}" } else { "" };
+    // the words the box has now: the changed ones when the person changed them
+    let words = slot(edits, &b.calls).and_then(|k| edits[k].text.as_deref()).unwrap_or(&b.text);
+    let snippet: String = words.replace('\n', " ").chars().take(60).collect();
+    let more = if words.chars().count() > 60 { "\u{2026}" } else { "" };
     let lock = b.lock.map(|why| format!(" Not editable: {why}.")).unwrap_or_default();
     format!("{} line{}, {:.1} pt: \u{201c}{snippet}{more}\u{201d}.{lock}", b.lines, if b.lines == 1 { "" } else { "s" }, b.size * h_pt)
 }
@@ -591,7 +593,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             redact::draw(&clip, &edit.reds, &v);
-            caption = describe(found, edit.picked, plain.h);
+            caption = describe(found, &edit.edits, edit.picked, plain.h);
             if let Some(b) = edit.picked.and_then(|i| found.boxes.get(i)) {
                 if deleted(&edit.edits, &b.calls) {
                     caption.push_str(" Deleted.");
