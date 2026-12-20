@@ -138,6 +138,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         if let SourceKind::Pdf { pdf, .. } = &source.kind {
             if let Some(num) = pdf.pages().get(*index).and_then(|p| p.raw().obj_id()) {
                 targets.add(source.id, num.obj_number, *id);
+                if page.edits.as_ref().is_some_and(|e| !e.redact.is_empty()) {
+                    targets.cover(source.id, num.obj_number);
+                }
             }
         }
     }

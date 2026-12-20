@@ -127,7 +127,7 @@ pub fn collect(pdf: &Pdf, names: &mut Names<'_>, source: u64, targets: &Targets,
     let mut keep = vec![false; n];
     for i in (0..n).rev() {
         let own = match &nodes[i].go {
-            Go::Page(d) => targets.get(source, d.page).is_some(),
+            Go::Page(d) => targets.get(source, d.page).is_some() && !targets.covered(source, d.page),
             Go::Uri(_) => true,
             Go::None => false,
         };
