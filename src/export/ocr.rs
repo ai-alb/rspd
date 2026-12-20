@@ -18,6 +18,7 @@ use super::render;
 use super::textlayer::{PageText, TextSource};
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
+use crate::textedit::{paper_colour, to_points, PxBox};
 
 /// Sharpness of the pages that are read (design.md OCR engine: no gain at 300 dpi).
 const DPI: u32 = 150;
@@ -159,6 +160,41 @@ impl Drop for Free {
     fn drop(&mut self) {
         BUSY.store(false, Ordering::SeqCst);
     }
+}
+
+/// One recognised line for the text tool (E6b): its box in points of the page as stored (top left origin, y down) and
+/// the paper colour round it.
+#[derive(Clone, Debug)]
+pub struct ScanLine {
+    pub at: (f64, f64),
+    pub width: f64,
+    pub height: f64,
+    pub text: String,
+    pub paper: [u8; 3],
+}
+
+/// Reads one page for the text tool, on the calling thread (E6b): the models load first, then the page is read as
+/// the export reads it. Shares the one-reader guard with the export.
+pub fn read_scan(cfg: &Cfg, page: &Page) -> Result<Vec<ScanLine>, String> {
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("The OCR reader is busy. Wait a moment and try again.".to_owned());
+    }
+    let _free = Free;
+    let reader = Reader::new(&cfg.dir, cfg.model == Model::Small, cfg.gpu)?;
+    let img = render::make_rgb(page, 0, DPI)?;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let lines = reader.read(&img)?;
+    let (px, pt) = ((img.width() as f32, img.height() as f32), (f64::from(page.w), f64::from(page.h)));
+    let raw = img.as_raw();
+    Ok(lines
+        .into_iter()
+        .filter_map(|l| {
+            let b = PxBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 };
+            let p = to_points(b, px, pt)?;
+            let paper = paper_colour(raw, w, h, b, 3).unwrap_or([255; 3]);
+            Some(ScanLine { at: p.at, width: p.width, height: p.height, text: l.text, paper })
+        })
+        .collect())
 }
 
 /// The sentence that ends every failure of the text step.

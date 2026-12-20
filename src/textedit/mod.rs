@@ -11,7 +11,6 @@ mod group;
 mod lex;
 #[allow(dead_code)]
 mod walk;
-#[allow(dead_code)] // used by the OCR boxes of the tool (E6b2)
 mod ocrbox;
 #[allow(dead_code)]
 mod typeset;
@@ -19,6 +18,7 @@ mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, TextEdits};
 pub use fontembed::{EditFont, FAMILY_NAMES};
+pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
 pub use find::{find, Found};
 pub use group::TextBox;

@@ -16,7 +16,9 @@ use crate::model::source::SourceKind;
 use crate::textedit::{self, Align, BoxEdit, Found, Mat, NewBox, Pose, TextBox, TextEdits};
 use crate::thumbs::Thumbs;
 
+mod scan;
 mod typing;
+use scan::{lock_scan, Scan};
 use typing::{typing_ui, Typing};
 
 /// The finder on its own thread.
@@ -49,6 +51,8 @@ pub struct TextEdit {
     grip: Option<Grip>,
     /// The box whose words are being typed: index, the text so far, and whether the field still has to take the focus.
     typing: Option<Typing>,
+    /// The lines the OCR reader found on this page (E6b2).
+    scan: Arc<Mutex<Scan>>,
     /// Why the last Apply was refused.
     error: Option<String>,
 }
@@ -68,7 +72,7 @@ impl TextEdit {
         Arc::get_mut(&mut plain)?.edits = None;
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
-        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, error: None })
+        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), error: None })
     }
 }
 
@@ -309,6 +313,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         Load::Idle | Load::Running => (None, "Reading the text\u{2026}".to_owned()),
     };
 
+    let (lines, scan_note) = {
+        let g = lock_scan(&edit.scan);
+        let out = (if let Scan::Done(l) = &*g { Some(l.clone()) } else { None }, scan::note(&g));
+        out
+    };
+    let reading = matches!(*lock_scan(&edit.scan), Scan::Running);
     let mut outcome = Outcome::Stay;
     let mut clicked = None;
     egui::Area::new(Id::unique("text edit area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -392,6 +402,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     put(&mut edit.edits, b, &pose, &v);
                 }
             }
+            let dbl_line = ctx.input(|i| i.pointer.interact_pos()).filter(|p| hit(found, &edit.edits, *p, &v).is_none()).and_then(|p| lines.as_ref().and_then(|ls| scan::line_at(ls, p, &v)));
             let dbl_new = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| edit.added.iter().position(|n| added_rect(n, &v).contains(p)));
             if let (true, true, Some(k)) = (bg.double_clicked(), edit.typing.is_none(), dbl_new) {
                 // E5: change the words of an added box
@@ -401,6 +412,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.error = None;
                 let (own, rgb) = n.rgb.map_or((false, [0, 0, 0]), |c| (true, c));
                 edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), fresh: true });
+            } else if let (true, true, Some(l)) = (bg.double_clicked(), edit.typing.is_none(), dbl_line.and_then(|k| lines.as_ref().and_then(|ls| ls.get(k)))) {
+                // E6b2: change the words of a line the OCR reader found (a text box of the page under it comes first)
+                edit.picked = None;
+                edit.pick_new = None;
+                edit.error = None;
+                edit.typing = Some(scan::typing_for(l));
             } else if bg.double_clicked() && edit.typing.is_none() {
                 let at = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| hit(found, &edit.edits, p, &v));
                 if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits)) {
@@ -438,6 +455,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
             if edit.adding {
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
+            }
+            if let Some(ls) = &lines {
+                scan::draw(&clip, ls, hover.filter(|p| under.is_none() && fit.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
             }
             for (k, n) in edit.added.iter().enumerate() {
                 let r = added_rect(n, &v);
@@ -520,6 +540,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         if !edit.added.is_empty() {
             caption.push_str(&format!(" {} new text box{}: shown after Apply.", edit.added.len(), if edit.added.len() == 1 { "" } else { "es" }));
         }
+        caption.push_str(&scan_note);
         if edit.adding {
             caption = "Click the page where the new text goes. Esc stops.".to_owned();
         }
@@ -533,6 +554,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let row = [
             Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Make the page with these edits (Enter). The original text stays in the file as hidden text.", role: Role::Primary, enabled: true },
             Btn { label: "Add text", icon: None, tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() },
+            Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading },
             Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() },
             Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
@@ -550,7 +572,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         edit.adding = true;
         edit.error = None;
     }
-    if clicked == Some(2) || del {
+    if clicked == Some(2) {
+        edit.error = None;
+        scan::begin(ctx, &plain, &edit.scan);
+    }
+    if clicked == Some(3) || del {
         if let Some(k) = edit.pick_new.filter(|k| *k < edit.added.len()) {
             edit.added.remove(k);
             edit.pick_new = None;
@@ -558,7 +584,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             remove_box(&mut edit.edits, &b.calls);
         }
     }
-    if clicked == Some(3) {
+    if clicked == Some(4) {
         if let Some(b) = pick {
             edit.edits.retain(|e| e.calls != b.calls);
         }
@@ -573,7 +599,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     }
     if esc && edit.adding {
         edit.adding = false;
-    } else if matches!(outcome, Outcome::Stay) && (clicked == Some(4) || esc) {
+    } else if matches!(outcome, Outcome::Stay) && (clicked == Some(5) || esc) {
         outcome = Outcome::Close;
     }
     outcome
