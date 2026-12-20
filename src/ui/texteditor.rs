@@ -34,6 +34,8 @@ struct Typing {
     family: u8,
     /// A new box (E5): where it goes, in page points. `None` = the words of box `i`.
     at: Option<(f64, f64)>,
+    /// An added box being retyped: its index in `TextEdit::added`.
+    which: Option<usize>,
     /// The field still has to take the focus.
     fresh: bool,
 }
@@ -60,6 +62,8 @@ pub struct TextEdit {
     added: Vec<NewBox>,
     pick_new: Option<usize>,
     adding: bool,
+    /// The added box being dragged.
+    drag_new: Option<usize>,
     /// The box being dragged.
     drag: Option<usize>,
     /// The handle being dragged (scale or turn of the picked box).
@@ -85,7 +89,7 @@ impl TextEdit {
         Arc::get_mut(&mut plain)?.edits = None;
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
-        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag: None, grip: None, typing: None, error: None })
+        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, error: None })
     }
 }
 
@@ -280,7 +284,7 @@ pub enum Outcome {
 /// The field over the box while its words are typed (double click): Ctrl+Enter or `Set words` keeps them, Esc or `Cancel` drops
 /// them. The words are kept in the box's edit with its place and size (`BoxEdit::at`, `size`); the same text as the page's = no change.
 fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
-    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, fresh }) = edit.typing.take() else { return };
+    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, fresh }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
     let (left, right, top, rows) = match (b, at) {
@@ -333,9 +337,16 @@ fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Pa
         // a new box (E5): empty words add nothing
         let text = buf.replace("\r\n", "\n");
         if let (Some(p), false) = (at, text.trim().is_empty()) {
-            let width = 200.0_f64.min((f64::from(v.w_pt) - p.0).max(20.0));
-            edit.added.push(NewBox { text, at: p, size: f64::from(size), width, align, rgb: own.then_some(rgb), bold, italic, family });
-            edit.pick_new = Some(edit.added.len() - 1);
+            let (size, rgb) = (f64::from(size), own.then_some(rgb));
+            if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
+                // retyped: the place and the width stay
+                *old = NewBox { text, at: old.at, size, width: old.width, align, rgb, bold, italic, family };
+                edit.pick_new = which;
+            } else {
+                let width = 200.0_f64.min((f64::from(v.w_pt) - p.0).max(20.0));
+                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family });
+                edit.pick_new = Some(edit.added.len() - 1);
+            }
         }
     } else if let (true, Some(b)) = (ok || set, b) {
         let text = buf.replace("\r\n", "\n");
@@ -364,7 +375,7 @@ fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Pa
             }
         }
     } else if !(cancel || esc) {
-        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, fresh: false });
+        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, fresh: false });
     }
 }
 
@@ -442,6 +453,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             if bg.drag_started() {
                 edit.grip = None;
                 edit.drag = None;
+                edit.drag_new = None;
                 if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
                     let taken = picked_box(edit).zip(handles.as_ref()).and_then(|((i, b), g)| handle_at(g, p).map(|h| (i, b, h)));
                     if let Some((i, b, handle)) = taken {
@@ -450,6 +462,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let (rx, ry) = (q.0 - (c.0 + from.dx), q.1 - (c.1 + from.dy));
                         let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
                         edit.grip = Some(Grip { handle, i, from, start });
+                        edit.error = None;
+                    } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
+                        // an added box moves with the pointer (E5)
+                        edit.drag_new = Some(k);
+                        edit.pick_new = Some(k);
+                        edit.picked = None;
                         edit.error = None;
                     } else {
                         let at = hit(found, &edit.edits, p, &v);
@@ -481,6 +499,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         }
                         put(&mut edit.edits, b, &pose, &v);
                     }
+                } else if let Some(n) = edit.drag_new.and_then(|k| edit.added.get_mut(k)) {
+                    let d = bg.drag_delta();
+                    n.at.0 += f64::from(d.x / fit.width().max(1.0) * v.w_pt);
+                    n.at.1 += f64::from(d.y / fit.height().max(1.0) * v.h_pt);
                 } else if let Some(b) = edit.drag.and_then(|i| found.boxes.get(i)) {
                     let d = bg.drag_delta();
                     let mut pose = pose_of(&edit.edits, b, &v);
@@ -489,7 +511,16 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     put(&mut edit.edits, b, &pose, &v);
                 }
             }
-            if bg.double_clicked() && edit.typing.is_none() {
+            let dbl_new = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| edit.added.iter().position(|n| added_rect(n, &v).contains(p)));
+            if let (true, true, Some(k)) = (bg.double_clicked(), edit.typing.is_none(), dbl_new) {
+                // E5: change the words of an added box
+                let n = edit.added[k].clone();
+                edit.pick_new = Some(k);
+                edit.picked = None;
+                edit.error = None;
+                let (own, rgb) = n.rgb.map_or((false, [0, 0, 0]), |c| (true, c));
+                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), fresh: true });
+            } else if bg.double_clicked() && edit.typing.is_none() {
                 let at = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| hit(found, &edit.edits, p, &v));
                 if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits)) {
                     let old = slot(&edit.edits, &b.calls).map(|k| &edit.edits[k]).filter(|e| e.text.is_some());
@@ -498,11 +529,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let (own, rgb) = old.and_then(|e| e.rgb).map_or((false, [0, 0, 0]), |c| (true, c));
                     edit.picked = Some(i);
                     let (bold, italic, family) = old.map_or((false, false, 0), |e| (e.bold, e.italic, e.family));
-                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, fresh: true });
+                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, fresh: true });
                     edit.error = None;
                 }
             }
             if bg.drag_stopped() {
+                edit.drag_new = None;
                 edit.drag = None;
                 edit.grip = None;
             }
@@ -514,7 +546,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     edit.picked = None;
                     edit.error = None;
                     let size = 12.0_f32.min(plain.h * 0.5);
-                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), fresh: true });
+                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), which: None, fresh: true });
                 } else if edit.adding {
                     // a click outside the page keeps waiting
                 } else {
