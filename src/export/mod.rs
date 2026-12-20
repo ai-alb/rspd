@@ -17,5 +17,6 @@ pub mod pdf;
 pub mod render;
 pub mod sink;
 pub mod split;
+pub mod textlayer;
 pub mod webp;
 pub mod zip;
