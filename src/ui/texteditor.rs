@@ -1,6 +1,7 @@
+//! Over 500 lines: pose handling and typing share one frame state; the split is its own slice (CLAUDE.md).
 //! The Edit text tool of the page preview: the page with an outline round every text box the finder found. Click a box
 //! to see its text and size, drag it to move it, drag a corner to scale it, drag the round handle to turn it (E2d),
-//! Delete removes it, Apply makes the edit a new page (E2c). Reflow and changing the text come later (E3, E4).
+//! Delete removes it, double click changes its words (E3c), Apply makes the edit a new page (E2c). Reflow comes later (E4).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -37,6 +38,8 @@ pub struct TextEdit {
     drag: Option<usize>,
     /// The handle being dragged (scale or turn of the picked box).
     grip: Option<Grip>,
+    /// The box whose words are being typed: index, the text so far, and whether the field still has to take the focus.
+    typing: Option<(usize, String, bool)>,
     /// Why the last Apply was refused.
     error: Option<String>,
 }
@@ -55,7 +58,7 @@ impl TextEdit {
         let mut plain = stage::plain_page(page)?;
         Arc::get_mut(&mut plain)?.edits = None;
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
-        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, drag: None, grip: None, error: None })
+        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, drag: None, grip: None, typing: None, error: None })
     }
 }
 
@@ -240,6 +243,54 @@ pub enum Outcome {
     Apply(Option<Arc<TextEdits>>),
 }
 
+/// The field over the box while its words are typed (double click): Ctrl+Enter or `Set words` keeps them, Esc or `Cancel` drops
+/// them. The words are kept in the box's edit with its place and size (`BoxEdit::at`, `size`); the same text as the page's = no change.
+fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
+    let Some((i, mut buf, fresh)) = edit.typing.take() else { return };
+    let Some(b) = found.boxes.get(i) else { return };
+    let v = View { fit, w_pt: plain.w, h_pt: plain.h };
+    let q = quad(b, &matrix_of(&edit.edits, &b.calls), &v);
+    let left = q.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+    let right = q.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+    let top = q.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    let (mut ok, mut cancel) = (false, false);
+    egui::Area::new(Id::new("text edit words")).order(Order::Tooltip).fixed_pos(pos2(left, top)).show(ctx, |ui| {
+        egui::Frame::window(ui.style()).show(ui, |ui| {
+            let field = ui.add(egui::TextEdit::multiline(&mut buf).desired_width((right - left).max(260.0)).desired_rows(b.lines.clamp(2, 12)));
+            if fresh {
+                field.request_focus();
+            }
+            ui.horizontal(|ui| {
+                ok = ui.button("Set words").clicked();
+                cancel = ui.button("Cancel").clicked();
+                ui.weak("Ctrl+Enter sets, Esc cancels");
+            });
+        });
+    });
+    let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+    if ok || set {
+        let text = buf.replace("\r\n", "\n");
+        let new = (text != b.text).then_some(text);
+        let r = bounds(b, &v);
+        let size = f64::from(b.size * v.h_pt);
+        match slot(&edit.edits, &b.calls) {
+            Some(k) => {
+                let e = &mut edit.edits[k];
+                e.text = new;
+                e.at = (r[0], r[1]);
+                e.size = size;
+            }
+            None => {
+                if new.is_some() {
+                    edit.edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size });
+                }
+            }
+        }
+    } else if !(cancel || esc) {
+        edit.typing = Some((i, buf, false));
+    }
+}
+
 /// Reads the boxes of the page on a thread (a hostile page can take long or panic: `guard`).
 fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
     *lock(load) = Load::Running;
@@ -265,7 +316,7 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
 /// One line of the caption about the picked box.
 fn describe(found: &Found, picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("Edit text: {} text boxes found. Click one to see it, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it.", found.boxes.len());
+        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it.", found.boxes.len());
     };
     let snippet: String = b.text.replace('\n', " ").chars().take(60).collect();
     let more = if b.text.chars().count() > 60 { "\u{2026}" } else { "" };
@@ -361,6 +412,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     put(&mut edit.edits, b, &pose, &v);
                 }
             }
+            if bg.double_clicked() && edit.typing.is_none() {
+                let at = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| hit(found, &edit.edits, p, &v));
+                if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits)) {
+                    let now = slot(&edit.edits, &b.calls).and_then(|k| edit.edits[k].text.clone()).unwrap_or_else(|| b.text.clone());
+                    edit.picked = Some(i);
+                    edit.typing = Some((i, now, true));
+                    edit.error = None;
+                }
+            }
             if bg.drag_stopped() {
                 edit.drag = None;
                 edit.grip = None;
@@ -425,6 +485,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     if p.turn.abs() > 0.0005 {
                         caption.push_str(&format!(" Turned {:.0}\u{b0}.", p.turn.to_degrees()));
                     }
+                    if slot(&edit.edits, &b.calls).is_some_and(|k| edit.edits[k].text.is_some()) {
+                        caption.push_str(" Words changed: shown after Apply.");
+                    }
                 }
             }
             if found.hidden > 0 {
@@ -449,7 +512,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         ];
         clicked = stage::button_row(ui, screen, cap_y, &row);
     });
-    let (enter, del, esc) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Delete), i.key_pressed(Key::Escape)));
+    // while the words are typed (also in the frame that ends it), Enter, Delete and Esc belong to the field
+    let typing = edit.typing.is_some();
+    if let Some(found) = &found {
+        typing_ui(ctx, edit, found, &plain, fit);
+    }
+    let (enter, del, esc) = ctx.input(|i| (i.key_pressed(Key::Enter) && !typing, i.key_pressed(Key::Delete) && !typing, i.key_pressed(Key::Escape) && !typing));
     let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
     if clicked == Some(1) || del {
         if let Some(b) = pick.filter(|b| editable(b, &edit.edits)) {
