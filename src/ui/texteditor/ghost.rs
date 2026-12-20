@@ -36,13 +36,47 @@ pub(super) fn ghostable(found: &Found, b: &TextBox) -> bool {
 pub(super) fn draw(painter: &egui::Painter, pic: Thumb, b: &TextBox, g: &Ghost, now: &Mat, v: &View) {
     let (r, pad) = (bounds(b, v), v.pad());
     let local = [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)];
-    let from = local.map(|p| textedit::map(&g.t0, p));
-    let to = local.map(|p| v.screen(textedit::map(now, p)));
+    paint(painter, pic, local.map(|p| textedit::map(&g.t0, p)), local.map(|p| textedit::map(now, p)), v);
+}
+
+/// An added box that is being moved: where it stood in the picture that is on the screen (v8.2).
+#[derive(Clone, Copy)]
+pub(super) struct GhostNew {
+    pub k: usize,
+    pub at: (f64, f64),
+}
+
+impl TextEdit {
+    /// Notes that added box `k`, now at `at`, is being moved. The first place is kept (the picture shows it there).
+    pub(super) fn hold_new(&mut self, k: usize, at: (f64, f64)) {
+        if !self.ghost_new.iter().any(|g| g.k == k) {
+            self.ghost_new.push(GhostNew { k, at });
+        }
+    }
+}
+
+/// Lines of an added box with wrapping counted by a guess (0.6 em a letter): too many is better than too few, the part of
+/// the picture that is cut out must hold all of the text.
+fn rows(n: &NewBox) -> f64 {
+    let em = (n.size * 0.6).max(1.0);
+    n.text.lines().map(|l| (l.chars().count() as f64 * em / n.width.max(1.0)).ceil().max(1.0)).sum::<f64>().max(1.0)
+}
+
+/// Draws the ghost of added box `n`: the part of the old picture where it stood, now at `n.at`.
+pub(super) fn draw_new(painter: &egui::Painter, pic: Thumb, n: &NewBox, g: &GhostNew, v: &View) {
+    let pad = v.pad();
+    let (w, h) = (n.width, rows(n) * n.size * 1.2);
+    let local = [(-pad, -pad), (w + pad, -pad), (w + pad, h + pad), (-pad, h + pad)];
+    paint(painter, pic, local.map(|p| (g.at.0 + p.0, g.at.1 + p.1)), local.map(|p| (n.at.0 + p.0, n.at.1 + p.1)), v);
+}
+
+/// A white patch over `from` (page points) and the old picture's part there drawn at `to`.
+fn paint(painter: &egui::Painter, pic: Thumb, from: [(f64, f64); 4], to: [(f64, f64); 4], v: &View) {
     painter.add(Shape::convex_polygon(from.map(|p| v.screen(p)).to_vec(), Color32::WHITE, Stroke::NONE));
     let mut mesh = egui::Mesh::with_texture(pic.tex);
-    for (pos, p) in to.into_iter().zip(from) {
+    for (dest, p) in to.into_iter().zip(from) {
         let uv = pos2((p.0 / f64::from(v.w_pt.max(1.0))) as f32, (p.1 / f64::from(v.h_pt.max(1.0))) as f32);
-        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: Color32::WHITE });
+        mesh.vertices.push(egui::epaint::Vertex { pos: v.screen(dest), uv, color: Color32::WHITE });
     }
     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
     painter.add(Shape::mesh(mesh));

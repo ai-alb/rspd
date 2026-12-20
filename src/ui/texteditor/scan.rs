@@ -1,6 +1,6 @@
 //! The lines the OCR reader finds on a scanned page, in the text tool (E6b2, design.md E6b): read on a thread, drawn as
 //! outlines; a double click on one opens the words field with its words, its size, its width and the paper colour as
-//! the cover, so `Set words` adds a box that hides the old picture of the line and draws the new words.
+//! the cover, so `Done` adds a box that hides the old picture of the line and draws the new words.
 
 use super::*;
 use crate::export::ocr::{self, ScanLine};

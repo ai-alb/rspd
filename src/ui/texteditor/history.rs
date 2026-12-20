@@ -122,6 +122,8 @@ impl TextEdit {
         self.drag_new = None;
         self.grip = None;
         self.typing = None;
+        self.ghosts.clear();
+        self.ghost_new.clear();
         self.error = None;
     }
 }

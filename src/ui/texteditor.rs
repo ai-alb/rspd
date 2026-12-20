@@ -24,7 +24,7 @@ mod redact;
 mod scan;
 mod typing;
 mod zoom;
-use ghost::Ghost;
+use ghost::{Ghost, GhostNew};
 use history::{Hist, Live};
 use redact::Reds;
 use scan::{lock_scan, Scan};
@@ -78,6 +78,8 @@ pub struct TextEdit {
     zoom: Zoom,
     /// Boxes whose text is drawn from the old picture while the new one is made (v7.2).
     ghosts: Vec<Ghost>,
+    /// Added boxes being moved, drawn from the old picture too (v8.2).
+    ghost_new: Vec<GhostNew>,
     /// The Black box tool (v7.2): only black boxes can be drawn, picked and deleted; the text boxes are not shown.
     black: bool,
 }
@@ -101,7 +103,7 @@ impl TextEdit {
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), black };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), ghost_new: Vec::new(), black };
         me.hist = history::kept(page.edits.as_ref(), me.snap()).unwrap_or_else(|| Hist::new(me.snap()));
         Some(me)
     }
@@ -367,11 +369,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let now = edit.snap();
     edit.hist.track(&now, busy);
     // a box in hand: the picture is not asked for again, its text is drawn from the old one (ghost.rs)
-    let in_hand = edit.grip.map(|g| g.i).or(edit.drag).is_some_and(|i| edit.ghosts.iter().any(|g| g.i == i));
+    let in_hand = edit.grip.map(|g| g.i).or(edit.drag).is_some_and(|i| edit.ghosts.iter().any(|g| g.i == i)) || edit.drag_new.is_some_and(|k| edit.ghost_new.iter().any(|g| g.k == k));
     edit.live.update(&plain, &now, busy, in_hand);
     let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
     if !in_hand && (edit.live.ready() || undrawn) {
         edit.ghosts.clear();
+        edit.ghost_new.clear();
     }
 
     if matches!(*lock(&edit.load), Load::Idle) {
@@ -453,6 +456,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
                         // an added box moves with the pointer (E5)
                         edit.drag_new = Some(k);
+                        let at = edit.added[k].at;
+                        edit.hold_new(k, at);
                         edit.pick_new = Some(k);
                         edit.picked = None;
                         edit.error = None;
@@ -565,6 +570,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 for g in &edit.ghosts {
                     if let Some(b) = found.boxes.get(g.i).filter(|b| !deleted(&edit.edits, &b.calls)) {
                         ghost::draw(&clip, pic, b, g, &matrix_of(&edit.edits, &b.calls), &v);
+                    }
+                }
+            }
+            if let Some(pic) = thumb {
+                for g in &edit.ghost_new {
+                    if let Some(n) = edit.added.get(g.k) {
+                        ghost::draw_new(&clip, pic, n, g, &v);
                     }
                 }
             }
