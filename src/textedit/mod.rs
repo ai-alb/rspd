@@ -9,6 +9,8 @@ mod find;
 mod group;
 #[allow(dead_code)]
 mod lex;
+#[allow(dead_code)] // read by the picture tool from P2 on (design.md "v7.3")
+mod pics;
 #[allow(dead_code)]
 mod walk;
 mod ocrbox;
