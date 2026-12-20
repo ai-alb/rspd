@@ -30,6 +30,10 @@ pub struct Prefs {
     pub pdf_quality: f32,
     /// Also put the pages of PDFs on pages of the chosen size (beyond html).
     pub pdf_fit: bool,
+    /// Add a hidden text layer to pages without text (helper exe `rstx.exe`, beyond html); on the CPU only; the medium model.
+    pub pdf_ocr: bool,
+    pub ocr_cpu: bool,
+    pub ocr_medium: bool,
     /// Html "Show original file type and size on pages".
     pub show_orig: bool,
     /// The bottom bar exports pictures (format above) instead of one PDF.
@@ -38,7 +42,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_fit: false, show_orig: true, bar_images: false }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false }
     }
 }
 
@@ -116,6 +120,15 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.pdf_fit != d.pdf_fit {
         out.push_str(&format!("pdf_fit = {}\n", p.pdf_fit));
+    }
+    if p.pdf_ocr != d.pdf_ocr {
+        out.push_str(&format!("pdf_ocr = {}\n", p.pdf_ocr));
+    }
+    if p.ocr_cpu != d.ocr_cpu {
+        out.push_str(&format!("ocr_cpu = {}\n", p.ocr_cpu));
+    }
+    if p.ocr_medium != d.ocr_medium {
+        out.push_str(&format!("ocr_medium = {}\n", p.ocr_medium));
     }
     if p.show_orig != d.show_orig {
         out.push_str(&format!("show_original = {}\n", p.show_orig));
@@ -205,6 +218,21 @@ pub fn from_text(text: &str) -> Prefs {
             "pdf_fit" => match value {
                 "true" => p.pdf_fit = true,
                 "false" => p.pdf_fit = false,
+                _ => {}
+            },
+            "pdf_ocr" => match value {
+                "true" => p.pdf_ocr = true,
+                "false" => p.pdf_ocr = false,
+                _ => {}
+            },
+            "ocr_cpu" => match value {
+                "true" => p.ocr_cpu = true,
+                "false" => p.ocr_cpu = false,
+                _ => {}
+            },
+            "ocr_medium" => match value {
+                "true" => p.ocr_medium = true,
+                "false" => p.ocr_medium = false,
                 _ => {}
             },
             "show_original" => match value {

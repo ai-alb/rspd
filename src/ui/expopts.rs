@@ -86,7 +86,8 @@ pub fn summary(p: &Prefs, name: &str) -> String {
         };
         let data = if p.pdf_mode == Mode::Jpeg { format!("JPEG q{}", p.pdf_quality.round()) } else { "Original".to_owned() };
         let fit = if p.pdf_fit && !matches!(p.pdf_size, Size::FitA4 | Size::Fit) { " \u{b7} PDF pages resized" } else { "" };
-        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}");
+        let text = if p.pdf_ocr { " \u{b7} text added" } else { "" };
+        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}");
     }
     let mut parts: Vec<String> = Vec::new();
     if p.format == Format::Originals {
@@ -109,7 +110,7 @@ pub fn summary(p: &Prefs, name: &str) -> String {
 /// The popover, opening above `at` (the `Export settings` button). Edits `prefs` in place.
 /// Esc, a click outside it and outside the bottom bar (`bar`), and Done close it. A click in the bar (another
 /// format, the file name) keeps it open; the `Export settings` button itself toggles it.
-pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: Rect, info: &Info) -> Out {
+pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: Rect, info: &Info, ocr_off: Option<&str>) -> Out {
     // Esc and clicks belong to an open list (sharpness, size) first
     let list_open = egui::Popup::is_any_open(ctx);
     let screen = ctx.content_rect();
@@ -139,7 +140,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     if prefs.bar_images {
                         out.measure = pictures(ui, prefs, name, info);
                     } else {
-                        pdf(ui, prefs);
+                        pdf(ui, prefs, ocr_off);
                     }
                 });
                 ui.add_space(14.0);
@@ -147,7 +148,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                 let changed = if prefs.bar_images {
                     prefs.dpi != d.dpi || prefs.quality != d.quality || prefs.pattern != d.pattern || prefs.zip != d.zip
                 } else {
-                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_fit != d.pdf_fit
+                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
                 };
                 look::button_row(ui, |ui| {
                     if look::flow(ui, Role::Secondary, None, "Done", "Close; the settings are remembered (Esc)", true) {
@@ -156,7 +157,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     let (tip, reset) = if prefs.bar_images {
                         ("Back to the default size, quality, name pattern and target", true)
                     } else {
-                        ("Back to the default page size, orientation, margin, PDF pages, picture data and quality", false)
+                        ("Back to the default page size, orientation, margin, PDF pages, picture data, quality and text", false)
                     };
                     if look::flow(ui, Role::Danger, None, "Reset", tip, changed) {
                         if reset {
@@ -171,6 +172,9 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                             prefs.pdf_mode = d.pdf_mode;
                             prefs.pdf_quality = d.pdf_quality;
                             prefs.pdf_fit = d.pdf_fit;
+                            prefs.pdf_ocr = d.pdf_ocr;
+                            prefs.ocr_cpu = d.ocr_cpu;
+                            prefs.ocr_medium = d.ocr_medium;
                         }
                     }
                 });
@@ -187,7 +191,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
 }
 
 /// PDF mode. Pages from PDFs keep their own size; these apply to picture pages.
-fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
+fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, ocr_off: Option<&str>) {
     let mut first = true;
     muted(ui, "Size, orientation and margin apply to pictures. Pages from PDFs keep their size unless you resize them below.");
 
@@ -230,6 +234,23 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs) {
     ui.add_enabled_ui(jpeg, |ui| quality_row(ui, "JPEG quality", &mut prefs.pdf_quality, "Used only with Compressed JPEG"));
     if !jpeg {
         muted(ui, "Quality is used only with Compressed JPEG.");
+    }
+
+    heading(ui, &mut first, "Text");
+    ui.add_enabled_ui(ocr_off.is_none(), |ui| {
+        look::check(ui, &mut prefs.pdf_ocr, "Add searchable text to pages without text", "Reads scans and pictures and adds invisible text over them, so the PDF can be searched and selected. Pages that have text are left alone");
+    });
+    ui.add_space(4.0);
+    match ocr_off {
+        Some(why) => muted(ui, why),
+        None if prefs.pdf_ocr => {
+            choose(ui, &[(false, "Graphics card if there is one", "Fastest; falls back to the processor"), (true, "Processor only", "Slower, needs no graphics card")], &mut prefs.ocr_cpu);
+            ui.add_space(6.0);
+            choose(ui, &[(false, "Small model", "Fast, about 0.3 s a page on a graphics card"), (true, "Medium model", "Slower, a little more memory")], &mut prefs.ocr_medium);
+            ui.add_space(4.0);
+            muted(ui, "English text. Pages that are resized or straightened get no text yet. Reading takes a few seconds a page.");
+        }
+        None => muted(ui, "Off. Turn on to make scans searchable."),
     }
 
     heading(ui, &mut first, "Cards");

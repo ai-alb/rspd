@@ -45,6 +45,8 @@ enum Seen {
     Image { m: Mat, pic: Pic },
     /// Text that is not invisible (render mode other than 3).
     Text,
+    /// Invisible text (render mode 3): an earlier text layer.
+    Hidden,
     /// A path is filled or stroked, or a shading is painted: vector drawing.
     Paint,
 }
@@ -116,9 +118,7 @@ fn walk(mut ops: TypedIter<'_>, xobjs: &Dict<'_>, base: Mat, depth: usize, budge
             }
             TypedInstruction::TextRenderingMode(t) => mode = t.0.as_i64(),
             TypedInstruction::ShowText(_) | TypedInstruction::NextLineAndShowText(_) | TypedInstruction::ShowTextWithParameters(_) | TypedInstruction::ShowTexts(_) => {
-                if mode != 3 {
-                    seen(Seen::Text);
-                }
+                seen(if mode != 3 { Seen::Text } else { Seen::Hidden });
             }
             TypedInstruction::StrokePath(_)
             | TypedInstruction::CloseAndStrokePath(_)
@@ -171,9 +171,7 @@ impl<'a> Device<'a> for Probe<'_> {
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
     fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, mode: &DrawMode) {
-        if !matches!(mode, DrawMode::Invisible) {
-            (self.seen)(Seen::Text);
-        }
+        (self.seen)(if matches!(mode, DrawMode::Invisible) { Seen::Hidden } else { Seen::Text });
     }
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         let pic = match &image {
@@ -219,6 +217,17 @@ fn sharp(m: &Mat, pic: &Pic) -> f64 {
     let sx = if pic.w > 0.0 && dx > 0.0 { pic.w / dx } else { 0.0 };
     let sy = if pic.h > 0.0 && dy > 0.0 { pic.h / dy } else { 0.0 };
     sx.max(sy)
+}
+
+/// The page shows or holds text, visible or not (an earlier text layer counts): no new text layer for it.
+pub fn has_text(page: &Page<'_>) -> bool {
+    let mut any = false;
+    scan(page, &mut |s| {
+        if matches!(s, Seen::Text | Seen::Hidden) {
+            any = true;
+        }
+    });
+    any
 }
 
 /// Pixels per point of the sharpest picture on the page, `None` when it draws none (html `nativeScale`).
@@ -327,6 +336,7 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     let (mut images, mut drawn) = (0_usize, 0_u64);
     let complete = scan(page, &mut |s| match s {
         Seen::Text => text = true,
+        Seen::Hidden => {}
         Seen::Paint => paint = true,
         Seen::Image { m, pic } => {
             images += 1;

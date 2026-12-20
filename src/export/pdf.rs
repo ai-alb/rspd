@@ -62,12 +62,14 @@ pub struct Options {
     pub title: String,
     /// Hidden text layer (recognised text) for pages that give some; pages that are resized or straightened get none.
     pub text: Option<TextSource>,
+    /// Read the text of pages without text with the helper exe before the file is written (`export::ocr`, run by the job).
+    pub ocr: Option<super::ocr::Cfg>,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None }
+        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None }
     }
 }
 

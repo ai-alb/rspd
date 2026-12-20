@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::names;
+use super::ocr;
 use super::pdf::{self, Options};
 use super::zip;
 use crate::model::page::Page;
@@ -55,15 +56,25 @@ pub struct Job {
     pub total: usize,
     /// Heading of the busy box.
     pub title: &'static str,
+    /// Steps counted for each page in `done` / `total` (2 when the text of the pages is read first).
+    pub per_page: usize,
 }
 
 impl Job {
     /// Starts building `parts` into `target`. `repaint` is called after every page and at the end.
     pub fn start(parts: Vec<Part>, target: Target, options: Options, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
-        let total = parts.iter().map(|p| p.list.len()).sum();
+        let pages: usize = parts.iter().map(|p| p.list.len()).sum();
         let files = parts.len();
-        let title = if files > 1 { "Creating PDFs" } else { "Creating PDF" };
-        Job::spawn(total, title, repaint, move |done, cancel, repaint| run(&parts, &target, &options, done, cancel, repaint))
+        let per_page = if options.ocr.is_some() { 2 } else { 1 };
+        let title = match (files > 1, per_page) {
+            (false, 1) => "Creating PDF",
+            (true, 1) => "Creating PDFs",
+            (false, _) => "Reading text, creating PDF",
+            (true, _) => "Reading text, creating PDFs",
+        };
+        let mut job = Job::spawn(pages * per_page, title, repaint, move |done, cancel, repaint| run(&parts, &target, &options, done, cancel, repaint));
+        job.per_page = per_page;
+        job
     }
 
     /// Runs `work` on its own thread. It gets the page counter, the cancel flag and the repaint call.
@@ -80,7 +91,7 @@ impl Job {
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total, title }
+        Job { rx, done, cancel, total, title, per_page: 1 }
     }
 
     /// Pages finished so far.
@@ -204,11 +215,32 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
     }
     let (mut base, mut bytes) = (0, 0);
     let mut dropped = 0_usize;
+    // steps per page: 2 when the text of the pages is read before the file is written
+    let k = if base_options.ocr.is_some() { 2 } else { 1 };
     for (i, part) in parts.iter().enumerate() {
         let stem = part.name.rfind('.').map_or(part.name.as_str(), |at| &part.name[..at]);
-        let options = Options { title: names::file_name(stem), ..base_options.clone() };
+        let mut options = Options { title: names::file_name(stem), ..base_options.clone() };
+        if let Some(cfg) = &base_options.ocr {
+            let len = part.list.len();
+            let mut step = |n: usize, total: usize| {
+                done.store(base * k + n * len / total.max(1), Ordering::Relaxed);
+                repaint();
+            };
+            match ocr::read(&part.list, &options, cfg, cancel, &mut step) {
+                Ok(text) => options.text = text,
+                Err(e) if e == pdf::CANCELLED => {
+                    abandon(&mut zipw, target, folder.as_deref(), &parts[..i]);
+                    return Outcome::Cancelled;
+                }
+                Err(e) => {
+                    abandon(&mut zipw, target, None, &[]);
+                    return Outcome::Failed(after_saved(e, folder.as_deref(), i));
+                }
+            }
+        }
+        let first = base * k + (k - 1) * part.list.len();
         let mut progress = |n: usize, _total: usize| {
-            done.store(base + n, Ordering::Relaxed);
+            done.store(first + n, Ordering::Relaxed);
             repaint();
             !cancel.load(Ordering::Relaxed)
         };

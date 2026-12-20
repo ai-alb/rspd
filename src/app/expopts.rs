@@ -5,6 +5,7 @@
 use eframe::egui;
 
 use super::App;
+use crate::export::ocr;
 use crate::export::pdf::Options;
 use crate::ui::images::Info;
 
@@ -32,7 +33,9 @@ impl App {
             return;
         }
         let info = if self.prefs.bar_images { self.image_info() } else { Info::default() };
-        let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info);
+        // why the text option cannot be used (helper or models missing), looked at while the popover is open
+        let ocr_off = ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).err();
+        let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info, ocr_off.as_deref());
         if out.measure {
             self.start_measure(ctx);
         }
@@ -45,5 +48,23 @@ impl App {
     pub(super) fn pdf_options(&self) -> Options {
         let p = &self.prefs;
         Options { size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit, ..Options::default() }
+    }
+
+    fn ocr_model(&self) -> ocr::Model {
+        if self.prefs.ocr_medium {
+            ocr::Model::Medium
+        } else {
+            ocr::Model::Small
+        }
+    }
+
+    /// The options of a PDF export, with the text step when it is on. `Err` = the text step cannot run (helper or models
+    /// missing): the export does not start, so the person never gets a file without the text they asked for.
+    pub(super) fn export_options(&self) -> Result<Options, String> {
+        let mut o = self.pdf_options();
+        if self.prefs.pdf_ocr {
+            o.ocr = Some(ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).map_err(|e| format!("{e} Nothing was saved. Switch off the text option in Export settings to export without it."))?);
+        }
+        Ok(o)
     }
 }

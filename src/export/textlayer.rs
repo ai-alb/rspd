@@ -3,7 +3,6 @@
 //! Lines come as pixel boxes of the page picture as shown (page rotation already applied). The content stream uses
 //! font resource `FONT_NAME` (Helvetica, WinAnsi, not embedded); the caller adds that font to the page resources.
 //! Only ASCII and a few punctuation marks are written; other characters are dropped (English first, design.md s65).
-#![allow(dead_code)] // the source of the lines (helper exe) comes in the next slice
 
 use std::sync::Arc;
 

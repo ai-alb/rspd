@@ -152,7 +152,14 @@ impl App {
                         self.say(format!("\"{name}\" already exists. Nothing was saved. Choose another name."), true);
                         return;
                     }
-                    self.export = Some(Export::Running(Job::start(parts, target, self.pdf_options(), repaint)));
+                    let options = match self.export_options() {
+                        Ok(options) => options,
+                        Err(e) => {
+                            self.say(e, true);
+                            return;
+                        }
+                    };
+                    self.export = Some(Export::Running(Job::start(parts, target, options, repaint)));
                 }
                 Ok(None) => {}
                 Err(TryRecvError::Empty) => self.export = Some(Export::Choosing(rx, plan)),
@@ -217,7 +224,14 @@ impl App {
             }
             Export::Running(job) => {
                 let (done, total) = (job.done(), job.total.max(1));
-                let detail = if job.cancelled() { "Cancelling\u{2026}".to_owned() } else { format!("{done} of {total} pages") };
+                let per = job.per_page.max(1);
+                let detail = if job.cancelled() {
+                    "Cancelling\u{2026}".to_owned()
+                } else if per > 1 {
+                    format!("{} of {} pages (reading text first)", done / per, total / per)
+                } else {
+                    format!("{done} of {total} pages")
+                };
                 let tip = if job.title == "Creating images" { "Stop. Images already saved in a folder stay" } else { "Stop and save nothing (Esc)" };
                 let busy = Busy { title: job.title, detail: &detail, fraction: Some(done as f32 / total as f32), can_cancel: !job.cancelled(), cancel_tip: tip };
                 busy::show(ctx, &busy)

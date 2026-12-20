@@ -11,6 +11,7 @@ pub mod job;
 pub mod links;
 pub mod lossless;
 pub mod names;
+pub mod ocr;
 pub mod orig;
 pub mod outline;
 pub mod pdf;
