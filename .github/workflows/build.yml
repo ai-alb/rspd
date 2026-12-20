@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: build
   cancel-in-progress: true   # only the newest push builds; older runs stop (and cannot overwrite the release later)
@@ -83,7 +84,7 @@ jobs:
         run: |
           ver="$(head -n 1 "$RUNNER_TEMP/RELEASE_NOTES.md" | sed 's/^# *//; s/[[:space:]].*//')"
           [ -n "$ver" ] || ver=latest
-          # only the newest build is kept, but the new release comes first: if it fails, the older release stays (the updater needs one)
+          # two builds are kept (new + previous); the new release comes first: if it fails, the older releases stay (the updater needs one)
           old="$(gh release list --limit 100 --json tagName --jq '.[].tagName')"
           # same version built again: its old release must go first (a tag holds one release)
           if echo "$old" | grep -qx "$ver"; then gh release delete "$ver" --yes --cleanup-tag || true; fi
@@ -91,8 +92,21 @@ jobs:
           assets=(target/x86_64-pc-windows-msvc/release/rspdf.exe)
           if [ -f text-runtime.zip ]; then assets+=(text-runtime.zip); fi
           gh release create "$ver" "${assets[@]}" --target "$GITHUB_SHA" --latest --title "rspdf $ver" --notes-file "$RUNNER_TEMP/notes.md"
-          # the new release is up: remove every older release and its tag
-          for t in $old; do [ "$t" = "$ver" ] && continue; gh release delete "$t" --yes --cleanup-tag || true; done
+          # the new release is up: keep it and the previous one, remove every older release and its tag (user 2026-12-20)
+          n=0
+          for t in $(gh release list --limit 100 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[].tagName'); do
+            n=$((n+1)); [ "$n" -le 2 ] && continue
+            gh release delete "$t" --yes --cleanup-tag || true
+          done
+      - name: Keep two runs (this one and the previous one)
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" --jq '.workflow_runs | sort_by(.created_at) | reverse | .[2:] | .[].id'); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/$id" || true
+          done
       - name: Delete merged branches
         if: always()
         shell: bash
