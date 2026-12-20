@@ -23,6 +23,9 @@ pub struct ImgHit {
 #[derive(Debug)]
 pub struct ImgScan {
     pub hits: Vec<ImgHit>,
+    /// A form `Do` was seen (any place: its unit square says nothing of what it draws): pictures inside it are not in `hits`, so the caller must still run the picture
+    /// grab and refuse when it finds one (R6c-5, fail closed).
+    pub forms_under: bool,
 }
 
 /// Box (min x, min y, max x, max y) of the unit square under `m`.
@@ -39,12 +42,19 @@ pub(super) fn over(b: [f64; 4], rects: &[Redact]) -> bool {
     rects.iter().any(|r| b[0] < r.at.0 + r.w && b[2] > r.at.0 && b[1] < r.at.1 + r.h && b[3] > r.at.1)
 }
 
-/// Walks `d` (`init` = user space to device) and lists the `Do` whose unit square meets a box.
-pub fn scan(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<ImgScan, String> {
+/// Name of a form the cut itself made (`copier::cut_forms`): not in the page's XObjects yet.
+pub fn is_cut_form(name: &[u8]) -> bool {
+    name.starts_with(b"RdFm")
+}
+
+/// Walks `d` (`init` = user space to device) and lists the `Do` whose unit square meets a box. `is_form(name)` = the
+/// name is a Form XObject: it is no picture, so it is no hit (its own text and art are cut elsewhere).
+pub fn scan(d: &[u8], init: &Mat, rects: &[Redact], is_form: &dyn Fn(&[u8]) -> bool) -> Result<ImgScan, String> {
     let id: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut ctm = id;
     let mut stack: Vec<Mat> = Vec::new();
     let (mut hits, mut kept): (Vec<ImgHit>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
+    let mut forms_under = false;
     for i in lex::parse(d) {
         match i.op.as_slice() {
             b"q" => {
@@ -72,7 +82,10 @@ pub fn scan(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<ImgScan, String> {
             b"Do" => {
                 let Some(Arg::Name(name)) = i.args.first() else { continue };
                 let dev = mul(init, &ctm);
-                if over(unit_box(&dev), rects) {
+                if is_cut_form(name) || is_form(name) {
+                    // a form's unit square is no measure of what it draws
+                    forms_under = true;
+                } else if over(unit_box(&dev), rects) {
                     hits.push(ImgHit { start: i.start, end: i.end, name: name.clone(), dev });
                 } else {
                     kept.push(name.clone());
@@ -84,7 +97,7 @@ pub fn scan(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<ImgScan, String> {
     if hits.iter().any(|h| kept.contains(&h.name)) {
         return Err("A picture is drawn twice, once under a black box and once not.".to_owned());
     }
-    Ok(ImgScan { hits })
+    Ok(ImgScan { hits, forms_under })
 }
 
 /// Names of all XObjects the content `d` draws with `Do` (R6a: the rest of the page's XObject group is not copied).
@@ -223,7 +236,7 @@ mod tests {
     #[test]
     fn do_under_box_found_with_matrix() {
         let d = b"q 100 0 0 50 10 20 cm /Im1 Do Q /Im2 Do";
-        let s = scan(d, &ID, &[red(20.0, 30.0, 10.0, 10.0)]).unwrap();
+        let s = scan(d, &ID, &[red(20.0, 30.0, 10.0, 10.0)], &|_| false).unwrap();
         assert_eq!(s.hits.len(), 1);
         assert_eq!(s.hits[0].name, b"Im1");
         assert_eq!(s.hits[0].dev, [100.0, 0.0, 0.0, 50.0, 10.0, 20.0]);
@@ -234,17 +247,28 @@ mod tests {
     fn q_restores_matrix_and_miss_is_no_hit() {
         let d = b"q 10 0 0 10 0 0 cm Q /Im1 Do";
         // Im1 is drawn on the unit square at the origin, outside the box
-        assert!(scan(d, &ID, &[red(50.0, 50.0, 5.0, 5.0)]).unwrap().hits.is_empty());
-        assert_eq!(scan(d, &ID, &[red(0.0, 0.0, 5.0, 5.0)]).unwrap().hits.len(), 1);
+        assert!(scan(d, &ID, &[red(50.0, 50.0, 5.0, 5.0)], &|_| false).unwrap().hits.is_empty());
+        assert_eq!(scan(d, &ID, &[red(0.0, 0.0, 5.0, 5.0)], &|_| false).unwrap().hits.len(), 1);
+    }
+
+    #[test]
+    fn form_do_is_no_hit_but_flags() {
+        let d = b"q 100 0 0 50 0 0 cm /Fm1 Do Q /RdFm0 Do /Im1 Do";
+        let r = [red(1.0, 1.0, 2.0, 2.0)];
+        let s = scan(d, &ID, &r, &|n| n == b"Fm1").unwrap();
+        assert!(s.forms_under);
+        assert_eq!(s.hits.len(), 1);
+        assert_eq!(s.hits[0].name, b"Im1");
+        assert!(!scan(b"/Im1 Do", &ID, &r, &|_| false).unwrap().forms_under);
     }
 
     #[test]
     fn inline_and_twice_refused() {
         let b = b"q 10 0 0 10 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID \xff EI Q";
-        assert!(scan(b, &ID, &[red(1.0, 1.0, 2.0, 2.0)]).is_err());
-        assert!(scan(b, &ID, &[red(50.0, 50.0, 2.0, 2.0)]).is_ok());
+        assert!(scan(b, &ID, &[red(1.0, 1.0, 2.0, 2.0)], &|_| false).is_err());
+        assert!(scan(b, &ID, &[red(50.0, 50.0, 2.0, 2.0)], &|_| false).is_ok());
         let t = b"q 10 0 0 10 0 0 cm /Im1 Do Q q 10 0 0 10 100 100 cm /Im1 Do Q";
-        assert!(scan(t, &ID, &[red(1.0, 1.0, 2.0, 2.0)]).is_err());
+        assert!(scan(t, &ID, &[red(1.0, 1.0, 2.0, 2.0)], &|_| false).is_err());
     }
 
     #[test]
@@ -298,7 +322,7 @@ mod tests {
     #[test]
     fn rewrite_swaps_only_the_do() {
         let d = b"q 10 0 0 10 0 0 cm /Im1 Do Q /Im9 Do";
-        let s = scan(d, &ID, &[red(1.0, 1.0, 2.0, 2.0)]).unwrap();
+        let s = scan(d, &ID, &[red(1.0, 1.0, 2.0, 2.0)], &|_| false).unwrap();
         let out = rewrite(d, &s.hits).unwrap();
         assert_eq!(out, b"q 10 0 0 10 0 0 cm /RdPx0 Do Q /Im9 Do".to_vec());
     }

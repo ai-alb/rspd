@@ -12,6 +12,7 @@ use hayro::hayro_interpret::{
 use hayro_syntax::page::Page;
 
 use super::apply::{mul, Mat, Redact};
+use super::redform;
 use super::redimg::{self, Pic};
 
 /// Pixels kept at most from one page (a hostile page): 60 million = 180 MB of RGB.
@@ -91,8 +92,10 @@ pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone,
         return Err("The page has no usable size.".to_owned());
     }
     let init = page.initial_transform(true).to_kurbo().as_coeffs();
-    let sc = redimg::scan(content, &init, rects)?;
-    if sc.hits.is_empty() {
+    let xo = page.resources().x_objects.clone();
+    let is_form = |n: &[u8]| redform::form_of(&xo, n).is_some();
+    let sc = redimg::scan(content, &init, rects, &is_form)?;
+    if sc.hits.is_empty() && !sc.forms_under {
         return Ok(Redone { content: content.to_vec(), pics: Vec::new(), replaced: Vec::new() });
     }
     let cache = InterpreterCache::new();
