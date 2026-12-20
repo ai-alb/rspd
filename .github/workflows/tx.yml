@@ -49,11 +49,11 @@ jobs:
           pip install --quiet pymupdf
           python -c "
           import fitz
-          d = fitz.open('tx/testdata/ocr-test-scan.pdf')
+          d = fitz.open('tx/testdata/scan-test.pdf')
           [p.get_pixmap(dpi=150).save('pages/p%d.png' % (i + 1)) for i, p in enumerate(d)]
           "
           cd pages
-          ../tx/target/x86_64-pc-windows-msvc/release/rstx.exe --models ../models --size small --device cpu --truth ../tx/testdata/ocr-test-scan.truth.txt --out out p1.png p2.png p3.png p4.png p5.png 2>&1 | tee ../tx/test.log
+          ../tx/target/x86_64-pc-windows-msvc/release/rstx.exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test.truth.txt --out out p1.png p2.png p3.png p4.png p5.png 2>&1 | tee ../tx/test.log
           cd ..
           { echo '```'; cat tx/test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
