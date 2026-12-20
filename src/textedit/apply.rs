@@ -35,6 +35,16 @@ pub struct TextEdits {
     pub boxes: Vec<BoxEdit>,
     /// New text boxes (E5): drawn on the page, nothing of the page's own text is touched.
     pub added: Vec<NewBox>,
+    /// Black boxes (redaction R1): drawn over everything else. Cover only, nothing under them is removed yet.
+    pub redact: Vec<Redact>,
+}
+
+/// A black box on the page (R1): top left and size in device space (points from the top left of the page as turned).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Redact {
+    pub at: (f64, f64),
+    pub w: f64,
+    pub h: f64,
 }
 
 /// A text box the person added to the page (E5).

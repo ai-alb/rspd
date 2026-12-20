@@ -93,12 +93,17 @@ const COVER_PAD: f64 = 1.0;
 /// A filled rectangle under a box: `q M cm r g b rg x y w h re f Q`, in the box's device space (y down, like the lines),
 /// `COVER_PAD` wider on every side.
 pub fn cover(m: &Mat, rgb: [u8; 3], origin: (f64, f64), width: f64, rows: usize, size: f64) -> Vec<u8> {
-    let c = |v: u8| num(f64::from(v) / 255.0);
     let h = rows.max(1) as f64 * LINE_STEP * size;
+    fill(m, rgb, (origin.0 - COVER_PAD, origin.1 - COVER_PAD), width + 2.0 * COVER_PAD, h + 2.0 * COVER_PAD)
+}
+
+/// A filled rectangle: `q M cm r g b rg x y w h re f Q`, `origin` = top left in the device space of `m`.
+pub fn fill(m: &Mat, rgb: [u8; 3], origin: (f64, f64), w: f64, h: f64) -> Vec<u8> {
+    let c = |v: u8| num(f64::from(v) / 255.0);
     format!(
         "q {} {} {} {} {} {} cm {} {} {} rg {} {} {} {} re f Q\n",
         num(m[0]), num(m[1]), num(m[2]), num(m[3]), num(m[4]), num(m[5]), c(rgb[0]), c(rgb[1]), c(rgb[2]),
-        num(origin.0 - COVER_PAD), num(origin.1 - COVER_PAD), num(width + 2.0 * COVER_PAD), num(h + 2.0 * COVER_PAD)
+        num(origin.0), num(origin.1), num(w), num(h)
     )
     .into_bytes()
 }
@@ -233,5 +238,11 @@ mod tests {
         assert_eq!(String::from_utf8(c).unwrap(), "q 1 0 0 1 0 0 cm 1 0 0 rg 9 19 102 26 re f Q\n");
         let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
         assert_eq!(l.rows, 3);
+    }
+
+    #[test]
+    fn fill_rect() {
+        let c = fill(&ID, [0, 0, 0], (10.0, 20.0), 30.0, 40.0);
+        assert_eq!(String::from_utf8(c).unwrap(), "q 1 0 0 1 0 0 cm 0 0 0 rg 10 20 30 40 re f Q\n");
     }
 }

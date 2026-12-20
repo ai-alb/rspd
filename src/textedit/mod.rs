@@ -16,7 +16,7 @@ mod ocrbox;
 mod typeset;
 mod xform;
 
-pub use apply::{BoxEdit, Mat, NewBox, TextEdits};
+pub use apply::{BoxEdit, Mat, NewBox, Redact, TextEdits};
 pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
@@ -42,11 +42,44 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
         }
         done.jobs.push(apply::new_job(n, &found.init)?);
     }
+    let boxes = black_boxes(&edits.redact, &found.init)?;
     if done.jobs.is_empty() {
+        done.content.push(b'\n');
+        done.content.extend_from_slice(&boxes);
         return Ok(Edited { content: done.content, fonts: Vec::new() });
     }
     let (blocks, fonts) = fontembed::embed_all(&done.jobs)?;
     done.content.push(b'\n');
     done.content.extend_from_slice(&blocks);
+    done.content.extend_from_slice(&boxes);
     Ok(Edited { content: done.content, fonts })
+}
+
+/// The black boxes as content, drawn last so they lie over the page and over new text (R1). A box with a bad size is an
+/// error: nothing is dropped silently.
+fn black_boxes(list: &[Redact], init: &Mat) -> Result<Vec<u8>, &'static str> {
+    let init_inv = apply::inv(init).ok_or("The page has no usable size.")?;
+    let mut out = Vec::new();
+    for r in list {
+        if ![r.at.0, r.at.1, r.w, r.h].iter().all(|v| v.is_finite()) || r.w <= 0.0 || r.h <= 0.0 {
+            return Err("A black box has no usable size.");
+        }
+        out.extend_from_slice(&typeset::fill(&init_inv, [0, 0, 0], r.at, r.w, r.h));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn black_boxes_drawn_and_bad_sizes_refused() {
+        let id = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let ok = black_boxes(&[Redact { at: (1.0, 2.0), w: 3.0, h: 4.0 }], &id).unwrap();
+        assert_eq!(String::from_utf8(ok).unwrap(), "q 1 0 0 1 0 0 cm 0 0 0 rg 1 2 3 4 re f Q\n");
+        assert!(black_boxes(&[Redact { at: (1.0, 2.0), w: 0.0, h: 4.0 }], &id).is_err());
+        assert!(black_boxes(&[Redact { at: (f64::NAN, 2.0), w: 3.0, h: 4.0 }], &id).is_err());
+        assert!(black_boxes(&[], &id).unwrap().is_empty());
+    }
 }

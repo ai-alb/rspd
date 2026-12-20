@@ -16,8 +16,10 @@ use crate::model::source::SourceKind;
 use crate::textedit::{self, Align, BoxEdit, Found, Mat, NewBox, Pose, TextBox, TextEdits};
 use crate::thumbs::Thumbs;
 
+mod redact;
 mod scan;
 mod typing;
+use redact::Reds;
 use scan::{lock_scan, Scan};
 use typing::{typing_ui, Typing};
 
@@ -53,6 +55,8 @@ pub struct TextEdit {
     typing: Option<Typing>,
     /// The lines the OCR reader found on this page (E6b2).
     scan: Arc<Mutex<Scan>>,
+    /// Black boxes (redaction R1) and their mode.
+    reds: Reds,
     /// Why the last Apply was refused.
     error: Option<String>,
 }
@@ -72,7 +76,8 @@ impl TextEdit {
         Arc::get_mut(&mut plain)?.edits = None;
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
-        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), error: None })
+        let reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
+        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None })
     }
 }
 
@@ -183,9 +188,9 @@ fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
 }
 
 /// The edits that change something, `None` when there are none.
-fn result(edits: &[BoxEdit], added: &[NewBox]) -> Option<Arc<TextEdits>> {
+fn result(edits: &[BoxEdit], added: &[NewBox], redact: &[textedit::Redact]) -> Option<Arc<TextEdits>> {
     let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || e.text.is_some() || !textedit::is_identity(&e.t)).cloned().collect();
-    (!boxes.is_empty() || !added.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec() }))
+    (!boxes.is_empty() || !added.is_empty() || !redact.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec(), redact: redact.to_vec() }))
 }
 
 /// Corners of box `b` under matrix `t`, on the screen: top left, top right, bottom right, bottom left.
@@ -341,7 +346,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 ctx.set_cursor_icon(if h == Handle::Turn { CursorIcon::Grab } else { CursorIcon::ResizeNwSe });
             }
             // press: a handle of the picked box, else the box under the pointer (a box that cannot be edited stays)
-            if bg.drag_started() {
+            redact::pointer(&mut edit.reds, &bg, ctx, &v);
+            let plain_mode = !edit.reds.on;
+            if bg.drag_started() && plain_mode {
                 edit.grip = None;
                 edit.drag = None;
                 edit.drag_new = None;
@@ -370,7 +377,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     }
                 }
             }
-            if bg.dragged() {
+            if bg.dragged() && plain_mode {
                 if let Some((g, p)) = edit.grip.zip(bg.interact_pointer_pos()) {
                     if let Some(b) = found.boxes.get(g.i) {
                         let (c, q) = (centre(b, &v), v.point(p));
@@ -404,7 +411,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
             let dbl_line = ctx.input(|i| i.pointer.interact_pos()).filter(|p| hit(found, &edit.edits, *p, &v).is_none()).and_then(|p| lines.as_ref().and_then(|ls| scan::line_at(ls, p, &v)));
             let dbl_new = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| edit.added.iter().position(|n| added_rect(n, &v).contains(p)));
-            if let (true, true, Some(k)) = (bg.double_clicked(), edit.typing.is_none(), dbl_new) {
+            if let (true, true, Some(k)) = (bg.double_clicked() && plain_mode, edit.typing.is_none(), dbl_new) {
                 // E5: change the words of an added box
                 let n = edit.added[k].clone();
                 edit.pick_new = Some(k);
@@ -412,13 +419,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.error = None;
                 let (own, rgb) = n.rgb.map_or((false, [0, 0, 0]), |c| (true, c));
                 edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), fresh: true });
-            } else if let (true, true, Some(l)) = (bg.double_clicked(), edit.typing.is_none(), dbl_line.and_then(|k| lines.as_ref().and_then(|ls| ls.get(k)))) {
+            } else if let (true, true, Some(l)) = (bg.double_clicked() && plain_mode, edit.typing.is_none(), dbl_line.and_then(|k| lines.as_ref().and_then(|ls| ls.get(k)))) {
                 // E6b2: change the words of a line the OCR reader found (a text box of the page under it comes first)
                 edit.picked = None;
                 edit.pick_new = None;
                 edit.error = None;
                 edit.typing = Some(scan::typing_for(l));
-            } else if bg.double_clicked() && edit.typing.is_none() {
+            } else if bg.double_clicked() && plain_mode && edit.typing.is_none() {
                 let at = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| hit(found, &edit.edits, p, &v));
                 if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits)) {
                     let old = slot(&edit.edits, &b.calls).map(|k| &edit.edits[k]).filter(|e| e.text.is_some());
@@ -436,7 +443,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.drag = None;
                 edit.grip = None;
             }
-            if bg.clicked() && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) {
+            if bg.clicked() && plain_mode && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) {
                 let at = ctx.input(|i| i.pointer.interact_pos()).filter(|p| fit.contains(*p));
                 if let (true, Some(p), true) = (edit.adding, at, edit.typing.is_none()) {
                     // E5: the click puts a new box here and opens the words field
@@ -510,6 +517,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     painter.rect(Rect::from_center_size(c, vec2(HANDLE, HANDLE)), 2.0, Color32::WHITE, Stroke::new(1.0, theme::ACCENT), StrokeKind::Outside);
                 }
             }
+            redact::draw(&clip, &edit.reds, &v);
             caption = describe(found, edit.picked, plain.h);
             if let Some(b) = edit.picked.and_then(|i| found.boxes.get(i)) {
                 if deleted(&edit.edits, &b.calls) {
@@ -544,6 +552,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         if edit.adding {
             caption = "Click the page where the new text goes. Esc stops.".to_owned();
         }
+        if edit.reds.on {
+            caption = redact::caption(&edit.reds);
+        } else if !edit.reds.list.is_empty() {
+            caption.push_str(&format!(" {} black box{}.", edit.reds.list.len(), if edit.reds.list.len() == 1 { "" } else { "es" }));
+        }
         if let Some(why) = &edit.error {
             caption = why.clone();
         }
@@ -555,8 +568,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Make the page with these edits (Enter). The original text stays in the file as hidden text.", role: Role::Primary, enabled: true },
             Btn { label: "Add text", icon: None, tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() },
             Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading },
-            Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() },
+            Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() || (edit.reds.on && edit.reds.picked.is_some()) },
             Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
+            Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. For now a box only covers; the text under it stays in the file.", role: Role::Secondary, enabled: found.is_some() },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         clicked = stage::button_row(ui, screen, cap_y, &row);
@@ -570,14 +584,22 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
     if clicked == Some(1) {
         edit.adding = true;
+        edit.reds.on = false;
         edit.error = None;
     }
     if clicked == Some(2) {
         edit.error = None;
         scan::begin(ctx, &plain, &edit.scan);
     }
+    if clicked == Some(5) {
+        edit.reds.on = !edit.reds.on;
+        edit.adding = false;
+        edit.error = None;
+    }
     if clicked == Some(3) || del {
-        if let Some(k) = edit.pick_new.filter(|k| *k < edit.added.len()) {
+        if edit.reds.on {
+            edit.reds.remove();
+        } else if let Some(k) = edit.pick_new.filter(|k| *k < edit.added.len()) {
             edit.added.remove(k);
             edit.pick_new = None;
         } else if let Some(b) = pick.filter(|b| editable(b, &edit.edits)) {
@@ -590,7 +612,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         }
     }
     if clicked == Some(0) || (enter && clicked.is_none()) {
-        let made = result(&edit.edits, &edit.added);
+        let made = result(&edit.edits, &edit.added, &edit.reds.list);
         // the export would stop on edits it cannot write: refuse them here, with the reason
         match made.as_ref().map_or(Ok(()), |m| check(&plain, m)) {
             Ok(()) => outcome = Outcome::Apply(made),
@@ -599,7 +621,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     }
     if esc && edit.adding {
         edit.adding = false;
-    } else if matches!(outcome, Outcome::Stay) && (clicked == Some(5) || esc) {
+    } else if esc && edit.reds.on {
+        edit.reds.on = false;
+    } else if matches!(outcome, Outcome::Stay) && (clicked == Some(6) || esc) {
         outcome = Outcome::Close;
     }
     outcome
