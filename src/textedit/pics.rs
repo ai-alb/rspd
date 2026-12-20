@@ -14,6 +14,7 @@ const MAX_STACK: usize = 256;
 pub struct PicBox {
     /// Place among the `Do` of the content (0 = the first).
     pub n: usize,
+    #[allow(dead_code)] // read by the tests, kept to name an object in messages
     pub name: Vec<u8>,
     /// All bytes of the instruction (`/Name Do`).
     pub start: usize,

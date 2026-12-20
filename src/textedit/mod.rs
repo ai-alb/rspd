@@ -28,7 +28,7 @@ mod typeset;
 mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
-pub use pics::{PicBox, PicEdit};
+pub use pics::PicEdit;
 pub use redapply::{cut_words, prove, CallGlyphs};
 pub use redfont::FontCut;
 pub use redimg::{do_names, new_name, Pic};
