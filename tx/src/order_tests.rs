@@ -1,7 +1,7 @@
 //! Tests for `order.rs`: real PP-OCRv6 small boxes (s63, 150 dpi, 1240 px wide) of test pages p4 and p5.
 use super::*;
 
-/// p4: invoice with table, boxes in the order rspocr dumped them.
+/// p4: invoice with table, boxes in the order rstx dumped them.
 const P4: &[(f32, f32, f32, f32, &str)] = &[
     (133., 142., 559., 190., "INVOICE No. 2026-0417"),
     (133., 208., 724., 248., "Bluewater Supplies Ltd., 12 Dock Road, Portsmouth PO1 3AX"),

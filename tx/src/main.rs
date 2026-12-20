@@ -1,5 +1,5 @@
-//! rspocr: OCR helper for rspdf. PP-OCRv6 (ONNX) through oar-ocr, CPU or DirectML GPU.
-//! Usage: rspocr.exe --models DIR [--size small|medium|tiny] [--device cpu|gpu] [--truth FILE] [--out DIR] IMAGE...
+//! rstx: text reader helper for rspdf (OCR). PP-OCRv6 (ONNX) through oar-ocr, CPU or DirectML GPU.
+//! Usage: rstx.exe --models DIR [--size small|medium|tiny] [--device cpu|gpu] [--truth FILE] [--out DIR] IMAGE...
 //! Page n = n-th image. With --truth: CER and words found per page (raw order and column order).
 mod order;
 mod score;
@@ -49,7 +49,7 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     if a.models.as_os_str().is_empty() || a.images.is_empty() {
-        return Err("usage: rspocr.exe --models DIR [--size small|medium|tiny] [--device cpu|gpu] [--truth FILE] [--out DIR] IMAGE...".into());
+        return Err("usage: rstx.exe --models DIR [--size small|medium|tiny] [--device cpu|gpu] [--truth FILE] [--out DIR] IMAGE...".into());
     }
     if !["tiny", "small", "medium"].contains(&a.size.as_str()) {
         return Err(format!("--size: tiny, small or medium, got '{}'", a.size));
