@@ -2,7 +2,7 @@
 //! rest a low resolution JPEG background with the text taken out. The page draws the background, then the mask painted
 //! in the text colour. Pure functions on pixel buffers; the PDF part is in `copier.rs`.
 
-use super::{jpegenc, shrink};
+use super::{jpegenc, mrcpic, shrink};
 use fax::encoder::Encoder;
 use fax::{Color, VecWriter};
 
@@ -172,6 +172,9 @@ pub struct Parts {
 /// More ink than this share of the pixels: a photo or a dark page, not a text scan.
 const MAX_INK: f64 = 0.35;
 
+/// More than this share of the page in picture blocks: not a text scan, the page keeps the plain shrink (R70).
+const MAX_PICTURE: f64 = 0.25;
+
 /// Splits the picture `px` (`comps` 1 or 3, 8 bit, `w` x `h`, drawn `w_pt` x `h_pt` points big). The mask has up to 300 dpi,
 /// the background `bg_dpi` (never more than the mask). `None` = not a text scan or not possible: the caller falls back.
 pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_dpi: u32, quality: u8) -> Option<Parts> {
@@ -188,7 +191,12 @@ pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_d
     };
     let dpi = mw as f64 / (w_pt / 72.0);
     let win = ((dpi / 12.0) as usize).clamp(15, 51);
-    let mask = sauvola(&gray, mw, mh, win, 0.34)?;
+    let mut mask = sauvola(&gray, mw, mh, win, 0.34)?;
+    // R70: photo or figure blocks stay out of the mask (they stay whole in the background); mostly picture = plain shrink
+    let (bs, gw, _, grid) = mrcpic::picture_blocks(&gray, mw, mh, dpi)?;
+    if mrcpic::clear_pictures(&mut mask, mw, mh, bs, gw, &grid) > MAX_PICTURE {
+        return None;
+    }
     let ink_px = mask.iter().filter(|&&b| b).count();
     if ink_px == 0 || ink_px as f64 > MAX_INK * (mw * mh) as f64 {
         return None;
@@ -200,7 +208,8 @@ pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_d
     };
     let bw = ((w_pt / 72.0 * f64::from(bg_dpi)).ceil() as usize).clamp(1, mw);
     let bh = ((h_pt / 72.0 * f64::from(bg_dpi)).ceil() as usize).clamp(1, mh);
-    let bgpx = background(&work, comps, mw, mh, &mask, bw, bh)?;
+    // R71: the soft edge pixels of the letters are not in the mask; grown by 1 px for the background average only
+    let bgpx = background(&work, comps, mw, mh, &mrcpic::grow(&mask, mw, mh), bw, bh)?;
     let bg = if comps == 3 { jpegenc::encode_rgb(&bgpx, bw as u32, bh as u32, quality).ok()? } else { jpegenc::encode_gray(&bgpx, bw as u32, bh as u32, quality).ok()? };
     Some(Parts { bg, bw: bw as u32, bh: bh as u32, comps, mask: g4(&mask, mw, mh)?, mw: mw as u32, mh: mh as u32, ink })
 }

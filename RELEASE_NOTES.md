@@ -1,2 +1,2 @@
-# v9.28
-- Shrink scans: a picture in a PDF whose real size differs from the size written in the file is now left alone, so a damaged or hostile file cannot use all the memory. Text scan needs less memory for grey pages. The hint under Shrink scans now says that only PDF pages are shrunk, not picture files.
+# v9.29
+- Text scan: a photo or figure on a text page now stays whole in the picture layer, no longer cut into black patches. A page that is mostly picture keeps the plain shrink. The picture layer is smaller and has less ghost around the letters.
