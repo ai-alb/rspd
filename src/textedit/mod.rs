@@ -27,7 +27,7 @@ mod xform;
 
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
 pub use redapply::{cut_words, prove, CallGlyphs};
-pub use redfont::{font_cuts, FontCut};
+pub use redfont::FontCut;
 pub use redimg::{do_names, new_name, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
