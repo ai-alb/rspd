@@ -3,6 +3,8 @@
 
 #[allow(dead_code)]
 mod apply;
+#[allow(dead_code)]
+mod fontembed;
 mod find;
 mod group;
 #[allow(dead_code)]
