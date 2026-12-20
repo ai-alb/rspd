@@ -670,7 +670,13 @@ fn pixels_of(s: &Stream<'_>) -> Option<(Vec<u8>, usize, u32, u32)> {
             let img = image::DynamicImage::from_decoder(dec).ok()?;
             if comps == 3 { img.to_rgb8().into_raw() } else { img.to_luma8().into_raw() }
         }
-        [hayro_syntax::Filter::FlateDecode] => s.decoded().ok()?.to_vec(),
+        [hayro_syntax::Filter::FlateDecode] => {
+            // R78: a probe with a limit (samples plus one predictor byte a row) first: a stream that inflates to more is
+            // copied as it is, not inflated whole
+            let limit = usize::try_from(samples + u64::from(h) + 16).ok()?;
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&s.raw_data(), limit).ok()?;
+            s.decoded().ok()?.to_vec()
+        }
         _ => return None,
     };
     (pixels.len() as u64 == samples).then_some((pixels, comps, w, h))
