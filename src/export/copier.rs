@@ -118,13 +118,22 @@ impl<'a> Copier<'a> {
 
     /// Writes the `Link` annotations of `page` (I2) and returns their object numbers; the page lists them.
     /// Must run BEFORE `page` (the page writer holds `out`). A link is left out when its action is not allowed or its
-    /// page is not in the output; each one left out adds 1 to `dropped`.
-    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize, place: Option<&Place>) -> Vec<Ref> {
+    /// page is not in the output; each one left out adds 1 to `dropped`. `covered` = the page's user space to device matrix
+    /// and its black boxes (R5b): a link whose box meets a black box is left out too.
+    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize, place: Option<&Place>, covered: Option<(&crate::textedit::Mat, &[crate::textedit::Redact])>) -> Vec<Ref> {
         let mut refs = Vec::new();
         let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return refs };
         for annot in annots.iter::<Dict<'_>>().take(MAX_ANNOTS) {
             if !annot.get::<SrcName<'_>>(b"Subtype").is_some_and(|s| &*s == b"Link") {
                 continue;
+            }
+            if let Some((init, rects)) = covered {
+                // R5b: no usable `Rect` counts as under a box (fail closed)
+                let rect: Vec<f64> = annot.get::<Array<'_>>(b"Rect").map(|a| a.iter::<f64>().take(5).collect()).unwrap_or_default();
+                if crate::textedit::link_meets(init, &rect, rects) {
+                    *dropped += 1;
+                    continue;
+                }
             }
             let go = match self.go_of(&annot) {
                 None => continue,

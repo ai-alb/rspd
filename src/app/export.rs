@@ -189,7 +189,7 @@ impl App {
                 };
                 // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
                 if dropped > 0 {
-                    note.push_str(&format!(" {dropped} link{} left out (page not in the file, or not allowed).", if dropped == 1 { "" } else { "s" }));
+                    note.push_str(&format!(" {dropped} link{} left out (page not in the file, not allowed, or under a black box).", if dropped == 1 { "" } else { "s" }));
                 }
                 // R29: a password PDF was opened with its password; its pages are saved without it
                 if self.items.iter().any(|item| item.page.source().is_some_and(|s| matches!(s.kind, SourceKind::Pdf { locked: true, .. }))) {

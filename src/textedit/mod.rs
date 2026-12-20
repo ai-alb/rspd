@@ -16,6 +16,7 @@ mod ocrbox;
 mod redapply;
 mod redart;
 mod redimg;
+mod redlink;
 mod redpix;
 #[allow(dead_code)]
 mod redtext;
@@ -26,6 +27,7 @@ mod xform;
 pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
 pub use redapply::{prove, CallGlyphs};
 pub use redimg::{new_name, Pic};
+pub use redlink::meets as link_meets;
 pub use redpix::redo;
 pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
@@ -86,6 +88,13 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let mut before = found.calls;
     before.extend(found.hidden_calls);
     Ok((out, before))
+}
+
+/// The matrix from the user space of `page` to device points (from the top left, page as turned): the space the black
+/// boxes are in (R5b, to test link boxes against them).
+pub fn device_matrix(page: &hayro_syntax::page::Page<'_>) -> Mat {
+    use hayro::hayro_interpret::TransformExt;
+    page.initial_transform(true).to_kurbo().as_coeffs()
 }
 
 /// The glyphs `page` draws: the visible runs in drawing order, then the invisible ones (a scan's text layer, R5a).
