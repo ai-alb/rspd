@@ -13,7 +13,6 @@ use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
 
 use super::place::{degrees, Place};
 use super::textlayer::FONT_NAME;
-use crate::textedit::FONT_NAME as EDIT_FONT;
 
 use super::links::{dest_of, write_dest, Dest, Names, Targets};
 use super::outline;
@@ -39,11 +38,12 @@ pub struct Layer {
     pub font: Ref,
 }
 
-/// A page's content stream rewritten by text edits (written already) and the font of its new text, when it has one.
-#[derive(Clone, Copy)]
+/// A page's content stream rewritten by text edits (written already) and the fonts of its new text, when it has any.
+#[derive(Clone)]
 pub struct Edit {
     pub stream: Ref,
-    pub font: Option<Ref>,
+    /// Resource name and font object of each style the new text uses.
+    pub fonts: Vec<(String, Ref)>,
 }
 
 /// What a link does, after the safety filter.
@@ -210,13 +210,15 @@ impl<'a> Copier<'a> {
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
-        let edited_stream = edited.map(|e| e.stream);
+        let edited_stream = edited.as_ref().map(|e| e.stream);
         let mut fonts: Vec<(&[u8], Ref)> = Vec::new();
         if let Some(l) = layer {
             fonts.push((FONT_NAME.as_bytes(), l.font));
         }
-        if let Some(f) = edited.and_then(|e| e.font) {
-            fonts.push((EDIT_FONT.as_bytes(), f));
+        if let Some(e) = &edited {
+            for (name, f) in &e.fonts {
+                fonts.push((name.as_bytes(), *f));
+            }
         }
         let mut w = out.page(id);
         w.parent(parent);

@@ -186,8 +186,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                         let done = crate::textedit::edited_content(src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
                         let stream = alloc.next();
                         out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
-                        let font = done.font.as_ref().map(|f| editfont::write(&mut out, &mut alloc, f));
-                        Some(Edit { stream, font })
+                        let fonts: Vec<(String, Ref)> = done.fonts.iter().map(|f| (f.name.clone(), editfont::write(&mut out, &mut alloc, f))).collect();
+                        Some(Edit { stream, fonts })
                     }
                     None => None,
                 };

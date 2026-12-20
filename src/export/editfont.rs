@@ -13,8 +13,10 @@ use crate::textedit::EditFont;
 
 /// bfchar entries per block (the CMap limit is 100).
 const BLOCK: usize = 100;
-/// Name of the subset in the file (tag, plus sign, name: PDF 32000 9.6.4).
-const BASE_FONT: &[u8] = b"AAAAAA+RsEdit";
+/// Name of a subset in the file (tag, plus sign, name: PDF 32000 9.6.4), one per style.
+fn base_font(font: &EditFont) -> Vec<u8> {
+    format!("AAAAAA+{}", font.name).into_bytes()
+}
 
 /// ToUnicode CMap of `unicode` (code to char).
 pub fn to_unicode(unicode: &BTreeMap<u16, char>) -> String {
@@ -41,22 +43,24 @@ pub fn to_unicode(unicode: &BTreeMap<u16, char>) -> String {
 
 /// Writes the font objects, gives the Type0 font (the one the page resources name).
 pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, font: &EditFont) -> Ref {
+    let base = base_font(font);
+    let (bold, italic) = (font.style & 1 != 0, font.style & 2 != 0);
     let (type0, cid, desc, file, tu) = (alloc.next(), alloc.next(), alloc.next(), alloc.next(), alloc.next());
     out.stream(file, &imgpage::flate(&font.subset)).filter(Filter::FlateDecode).pair(Name(b"Length1"), font.subset.len() as i32);
     let cmap = to_unicode(&font.unicode);
     out.stream(tu, &imgpage::flate(cmap.as_bytes())).filter(Filter::FlateDecode);
     {
         let mut d = out.indirect(desc).dict();
-        d.pair(Name(b"Type"), Name(b"FontDescriptor")).pair(Name(b"FontName"), Name(BASE_FONT));
-        d.pair(Name(b"Flags"), 4i32);
+        d.pair(Name(b"Type"), Name(b"FontDescriptor")).pair(Name(b"FontName"), Name(&base));
+        d.pair(Name(b"Flags"), if italic { 4i32 | 64 } else { 4i32 });
         d.insert(Name(b"FontBBox")).array().items(font.bbox.map(|v| v as f32));
-        d.pair(Name(b"ItalicAngle"), 0i32).pair(Name(b"Ascent"), font.ascent as f32).pair(Name(b"Descent"), font.descent as f32);
-        d.pair(Name(b"CapHeight"), font.cap_height as f32).pair(Name(b"StemV"), 80i32).pair(Name(b"FontFile2"), file);
+        d.pair(Name(b"ItalicAngle"), if italic { -12i32 } else { 0i32 }).pair(Name(b"Ascent"), font.ascent as f32).pair(Name(b"Descent"), font.descent as f32);
+        d.pair(Name(b"CapHeight"), font.cap_height as f32).pair(Name(b"StemV"), if bold { 140i32 } else { 80i32 }).pair(Name(b"FontFile2"), file);
         d.finish();
     }
     {
         let mut d = out.indirect(cid).dict();
-        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"CIDFontType2")).pair(Name(b"BaseFont"), Name(BASE_FONT));
+        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"CIDFontType2")).pair(Name(b"BaseFont"), Name(&base));
         {
             let mut info = d.insert(Name(b"CIDSystemInfo")).dict();
             info.pair(Name(b"Registry"), Str(b"Adobe")).pair(Name(b"Ordering"), Str(b"Identity")).pair(Name(b"Supplement"), 0i32);
@@ -75,7 +79,7 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, font: &EditFont) -> Ref {
     }
     {
         let mut d = out.indirect(type0).dict();
-        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"Type0")).pair(Name(b"BaseFont"), Name(BASE_FONT));
+        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"Type0")).pair(Name(b"BaseFont"), Name(&base));
         d.pair(Name(b"Encoding"), Name(b"Identity-H")).pair(Name(b"ToUnicode"), tu);
         d.insert(Name(b"DescendantFonts")).array().item(cid);
         d.finish();

@@ -11,8 +11,10 @@ use super::apply::Mat;
 pub const LINE_STEP: f64 = 1.2;
 /// First baseline below the top of the box, in sizes (the finder's ASCENT guess).
 pub const BASELINE: f64 = 0.8;
-/// Resource name of the embedded font in the page's resources.
-pub const FONT_NAME: &str = "RsEdit1";
+/// Resource name of the embedded font of a style (0 regular, 1 bold, 2 italic, 3 bold italic) in the page's resources.
+pub fn font_name(style: u8) -> String {
+    format!("RsEdit{}", style.min(3) + 1)
+}
 
 /// What `layout` made.
 #[derive(Debug, PartialEq)]
@@ -88,7 +90,7 @@ fn wrap(glyphs: &[G], max: f64) -> Vec<Vec<G>> {
 /// width in points (0 = no wrap), lines wrap there and sit by `align`. `glyph` gives for a char its code (remapped glyph
 /// id) and advance in 1/1000 em, `None` = the font has no glyph.
 #[allow(clippy::too_many_arguments)]
-pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
+pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, style: u8, mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
     if !(size.is_finite() && size > 0.0) {
         return Err("The text size is not usable.".to_owned());
     }
@@ -132,7 +134,7 @@ pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64),
     }
     let mut content = format!("q {} {} {} {} {} {} cm\n", num(m[0]), num(m[1]), num(m[2]), num(m[3]), num(m[4]), num(m[5])).into_bytes();
     content.extend_from_slice(if colour.is_empty() { b"0 g" } else { colour });
-    content.extend_from_slice(format!("\nBT\n/{FONT_NAME} {} Tf\n{body}ET\nQ\n", num(size)).as_bytes());
+    content.extend_from_slice(format!("\nBT\n/{} {} Tf\n{body}ET\nQ\n", font_name(style), num(size)).as_bytes());
     Ok(Laid { content, widths, unicode })
 }
 
@@ -148,7 +150,7 @@ mod tests {
 
     #[test]
     fn two_lines_two_matrices() {
-        let l = layout("Hi\nyo", 10.0, b"1 0 0 rg", &ID, (100.0, 50.0), 0.0, Align::Left, fake).unwrap();
+        let l = layout("Hi\nyo", 10.0, b"1 0 0 rg", &ID, (100.0, 50.0), 0.0, Align::Left, 0, fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert!(t.starts_with("q 1 0 0 1 0 0 cm\n1 0 0 rg\nBT\n/RsEdit1 10 Tf\n"), "{t}");
         assert!(t.contains("1 0 0 -1 100 58 Tm <0029004A> Tj"), "{t}");
@@ -158,7 +160,7 @@ mod tests {
 
     #[test]
     fn tables_hold_each_code_once() {
-        let l = layout("aa a", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).unwrap();
+        let l = layout("aa a", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
         assert_eq!(l.widths.len(), 2);
         assert_eq!(l.unicode.get(&(b'a' as u16 - 31)), Some(&'a'));
         assert!(String::from_utf8(l.content).unwrap().contains("\n0 g\n"));
@@ -166,35 +168,44 @@ mod tests {
 
     #[test]
     fn missing_glyphs_are_listed_not_skipped() {
-        let e = layout("a\u{e9}\u{e9}b\u{20ac}", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).unwrap_err();
+        let e = layout("a\u{e9}\u{e9}b\u{20ac}", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap_err();
         assert!(e.ends_with("\u{e9}\u{20ac}"), "{e}");
     }
 
     #[test]
     fn wraps_at_the_width_and_aligns() {
         // 5 pt a char at size 10: "ab cd" is 25 pt, so a width of 25 holds it and "ef" goes below
-        let l = layout("ab cd ef", 10.0, &[], &ID, (100.0, 0.0), 25.0, Align::Right, fake).unwrap();
+        let l = layout("ab cd ef", 10.0, &[], &ID, (100.0, 0.0), 25.0, Align::Right, 0, fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2, "{t}");
         assert!(t.contains("1 0 0 -1 100 8 Tm"), "{t}");
         assert!(t.contains("1 0 0 -1 115 20 Tm"), "{t}");
-        let c = layout("ab", 10.0, &[], &ID, (0.0, 0.0), 30.0, Align::Centre, fake).unwrap();
+        let c = layout("ab", 10.0, &[], &ID, (0.0, 0.0), 30.0, Align::Centre, 0, fake).unwrap();
         assert!(String::from_utf8(c.content).unwrap().contains("1 0 0 -1 10 8 Tm"));
     }
 
     #[test]
     fn long_word_stays_whole() {
-        let l = layout("abcdefgh ij", 10.0, &[], &ID, (0.0, 0.0), 20.0, Align::Left, fake).unwrap();
+        let l = layout("abcdefgh ij", 10.0, &[], &ID, (0.0, 0.0), 20.0, Align::Left, 0, fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2, "{t}");
     }
 
     #[test]
     fn empty_lines_and_bad_size() {
-        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).unwrap();
+        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2);
         assert!(t.contains("1 0 0 -1 0 32 Tm"), "{t}");
-        assert!(layout("a", 0.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, fake).is_err());
+        assert!(layout("a", 0.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).is_err());
+    }
+
+    #[test]
+    fn style_picks_font_name() {
+        assert_eq!(font_name(0), "RsEdit1");
+        assert_eq!(font_name(3), "RsEdit4");
+        assert_eq!(font_name(9), "RsEdit4");
+        let l = layout("a", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 2, fake).unwrap();
+        assert!(String::from_utf8_lossy(&l.content).contains("/RsEdit3 10 Tf"));
     }
 }

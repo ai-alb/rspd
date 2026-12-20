@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind};
 
 use super::glyph::Glyph;
 use super::look::Role;
@@ -27,6 +27,9 @@ struct Typing {
     /// Own colour: on or off, and the colour shown.
     own: bool,
     rgb: [u8; 3],
+    /// Bold and italic toggles shown.
+    bold: bool,
+    italic: bool,
     /// The field still has to take the focus.
     fresh: bool,
 }
@@ -156,7 +159,7 @@ fn put(edits: &mut Vec<BoxEdit>, b: &TextBox, p: &Pose, v: &View) {
     let t = textedit::matrix(centre(b, v), p);
     match slot(edits, &b.calls) {
         Some(k) => edits[k].t = t,
-        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None }),
+        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false }),
     }
 }
 
@@ -172,7 +175,7 @@ fn editable(b: &TextBox, edits: &[BoxEdit]) -> bool {
 fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
     match slot(edits, calls) {
         Some(k) => edits[k].keep = false,
-        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None }),
+        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false }),
     }
 }
 
@@ -261,7 +264,7 @@ pub enum Outcome {
 /// The field over the box while its words are typed (double click): Ctrl+Enter or `Set words` keeps them, Esc or `Cancel` drops
 /// them. The words are kept in the box's edit with its place and size (`BoxEdit::at`, `size`); the same text as the page's = no change.
 fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
-    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, fresh }) = edit.typing.take() else { return };
+    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, fresh }) = edit.typing.take() else { return };
     let Some(b) = found.boxes.get(i) else { return };
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
     let q = quad(b, &matrix_of(&edit.edits, &b.calls), &v);
@@ -282,6 +285,8 @@ fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Pa
                 for (a, label) in [(Align::Left, "Left"), (Align::Centre, "Centre"), (Align::Right, "Right")] {
                     ui.selectable_value(&mut align, a, label);
                 }
+                ui.toggle_value(&mut bold, RichText::new("B").strong());
+                ui.toggle_value(&mut italic, RichText::new("I").italics());
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut own, "Own colour");
@@ -296,7 +301,7 @@ fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Pa
     if ok || set {
         let text = buf.replace("\r\n", "\n");
         // a changed size or alignment counts even when the words are the same
-        let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == Align::Left && !own;
+        let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == Align::Left && !own && !bold && !italic;
         let new = (!same).then_some(text);
         let r = bounds(b, &v);
         let (size, width, rgb) = (f64::from(size), r[2] - r[0], own.then_some(rgb));
@@ -309,15 +314,17 @@ fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Pa
                 e.width = width;
                 e.align = align;
                 e.rgb = rgb;
+                e.bold = bold;
+                e.italic = italic;
             }
             None => {
                 if new.is_some() {
-                    edit.edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size, width, align, rgb });
+                    edit.edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size, width, align, rgb, bold, italic });
                 }
             }
         }
     } else if !(cancel || esc) {
-        edit.typing = Some(Typing { i, buf, size, align, own, rgb, fresh: false });
+        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, fresh: false });
     }
 }
 
@@ -450,7 +457,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let (size, align) = old.map_or((b.size * v.h_pt, Align::Left), |e| (e.size as f32, e.align));
                     let (own, rgb) = old.and_then(|e| e.rgb).map_or((false, [0, 0, 0]), |c| (true, c));
                     edit.picked = Some(i);
-                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, fresh: true });
+                    let (bold, italic) = old.map_or((false, false), |e| (e.bold, e.italic));
+                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, fresh: true });
                     edit.error = None;
                 }
             }

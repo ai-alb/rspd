@@ -56,6 +56,9 @@ pub struct BoxEdit {
     pub align: Align,
     /// Own colour (sRGB) of the new text; `None` = the colour of the box's first run. Used with `text`.
     pub rgb: Option<[u8; 3]>,
+    /// Bold and italic of the new text (E4c). Used with `text`.
+    pub bold: bool,
+    pub italic: bool,
 }
 
 /// `r g b rg` of an sRGB colour, as the fill colour operators of a job.
@@ -79,6 +82,8 @@ pub struct Job {
     pub at: (f64, f64),
     pub width: f64,
     pub align: Align,
+    /// 0 regular, 1 bold, 2 italic, 3 bold italic.
+    pub style: u8,
 }
 
 /// `apply` result: the rewritten content, and the new texts still to be typeset and appended.
@@ -129,7 +134,7 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
             if let Some(c) = e.rgb {
                 colour = rg(c);
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align, style: u8::from(e.bold) + 2 * u8::from(e.italic) });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
@@ -143,7 +148,7 @@ mod tests {
     const INIT: Mat = [1.0, 0.0, 0.0, -1.0, 0.0, 792.0];
 
     fn edit(t: Mat, keep: bool) -> BoxEdit {
-        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None }
+        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false }
     }
 
     #[test]
@@ -219,5 +224,18 @@ mod tests {
     fn count_mismatch_is_refused() {
         let page = b"BT /F1 12 Tf (Hi) Tj ET";
         assert!(apply(page, &[], &INIT, &[]).is_err());
+    }
+
+    #[test]
+    fn bold_italic_make_style_3() {
+        let page = b"BT /F1 12 Tf 100 700 Td (Hi) Tj ET";
+        let frame = mul(&INIT, &[12.0, 0.0, 0.0, 12.0, 100.0, 700.0]);
+        let mut e = edit([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], true);
+        e.text = Some("Yo".to_owned());
+        e.size = 12.0;
+        e.bold = true;
+        assert_eq!(apply(page, &[frame], &INIT, &[e.clone()]).unwrap().jobs[0].style, 1);
+        e.italic = true;
+        assert_eq!(apply(page, &[frame], &INIT, &[e]).unwrap().jobs[0].style, 3);
     }
 }
