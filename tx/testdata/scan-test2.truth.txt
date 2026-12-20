@@ -1,0 +1,229 @@
+Ground truth for scan-test2.pdf. One line = one text line on the page, reading order. Table rows and form rows: cells separated by TAB; compare as a bag of words where noted.
+
+=== PAGE 1: three text columns under a title (column 1, 2, 3) ===
+Harbour Wall Survey
+The survey team measured the
+old harbour wall over three
+days and recorded every crack
+in a notebook. Rain delayed the
+second morning, so the
+readings were repeated after
+lunch with a borrowed level.
+By Friday the notes covered
+forty metres of stone, and the
+foreman asked for a short
+summary of the worst sections.
+The tide tables were checked
+twice because an early error
+would have spoiled the whole
+set of figures. Volunteers from
+the village brought tea and
+sandwiches, and a local teacher
+explained the history of the
+quay to a group of children.
+Nothing was moved or repaired
+during the visit, the only aim
+being a clear record for the
+engineers who will decide next
+spring. The final report will list
+each crack by number, give its
+width in millimetres and add a
+three days and recorded every
+crack in a notebook. Rain
+delayed the second morning, so
+the readings were repeated after
+lunch with a borrowed level.
+By Friday the notes covered
+forty metres of stone, and the
+foreman asked for a short
+summary of the worst sections.
+The tide tables were checked
+twice because an early error
+would have spoiled the whole
+set of figures. Volunteers from
+the village brought tea and
+sandwiches, and a local teacher
+explained the history of the
+quay to a group of children.
+Nothing was moved or repaired
+during the visit, the only aim
+being a clear record for the
+engineers who will decide next
+spring. The final report will list
+each crack by number, give its
+width in millimetres and add a
+photograph taken from the
+same spot each time. The
+Rain delayed the second
+morning, so the readings were
+repeated after lunch with a
+borrowed level. By Friday the
+notes covered forty metres of
+stone, and the foreman asked
+for a short summary of the
+worst sections. The tide tables
+were checked twice because an
+early error would have spoiled
+the whole set of figures.
+Volunteers from the village
+brought tea and sandwiches,
+and a local teacher explained
+the history of the quay to a
+group of children. Nothing was
+moved or repaired during the
+visit, the only aim being a clear
+record for the engineers who
+will decide next spring. The
+final report will list each crack
+by number, give its width in
+millimetres and add a
+photograph taken from the
+same spot each time. The
+survey team measured the old
+
+=== PAGE 2: two columns, full-width heading in the middle, two columns again ===
+Field Notes, Second Week
+The survey team measured the old harbour wall
+over three days and recorded every crack in a
+notebook. Rain delayed the second morning, so
+the readings were repeated after lunch with a
+borrowed level. By Friday the notes covered
+forty metres of stone, and the foreman asked for
+a short summary of the worst sections. The tide
+tables were checked twice because an early error
+would have spoiled the whole set of figures.
+Volunteers from the village brought tea and
+sandwiches, and a local teacher explained the
+history of the quay to a group of children.
+Nothing was moved or repaired during the visit,
+the only aim being a clear record for the
+old harbour wall over three days and recorded
+every crack in a notebook. Rain delayed the
+second morning, so the readings were repeated
+after lunch with a borrowed level. By Friday the
+notes covered forty metres of stone, and the
+foreman asked for a short summary of the worst
+sections. The tide tables were checked twice
+because an early error would have spoiled the
+whole set of figures. Volunteers from the village
+brought tea and sandwiches, and a local teacher
+explained the history of the quay to a group of
+children. Nothing was moved or repaired during
+the visit, the only aim being a clear record for
+the engineers who will decide next spring. The
+Results and open questions
+and recorded every crack in a notebook. Rain
+delayed the second morning, so the readings
+were repeated after lunch with a borrowed level.
+By Friday the notes covered forty metres of
+stone, and the foreman asked for a short
+summary of the worst sections. The tide tables
+were checked twice because an early error
+would have spoiled the whole set of figures.
+Volunteers from the village brought tea and
+sandwiches, and a local teacher explained the
+history of the quay to a group of children.
+Nothing was moved or repaired during the visit,
+the only aim being a clear record for the
+engineers who will decide next spring. The final
+report will list each crack by number, give its
+width in millimetres and add a photograph taken
+notebook. Rain delayed the second morning, so
+the readings were repeated after lunch with a
+borrowed level. By Friday the notes covered
+forty metres of stone, and the foreman asked for
+a short summary of the worst sections. The tide
+tables were checked twice because an early error
+would have spoiled the whole set of figures.
+Volunteers from the village brought tea and
+sandwiches, and a local teacher explained the
+history of the quay to a group of children.
+Nothing was moved or repaired during the visit,
+the only aim being a clear record for the
+engineers who will decide next spring. The final
+report will list each crack by number, give its
+width in millimetres and add a photograph taken
+from the same spot each time. The survey team
+
+=== PAGE 3: paragraph text left, small table right (text first, then table rows) ===
+Equipment Loan Record
+measured the old harbour wall over three days and recorded
+every crack in a notebook. Rain delayed the second
+morning, so the readings were repeated after lunch with a
+borrowed level. By Friday the notes covered forty metres of
+stone, and the foreman asked for a short summary of the
+worst sections. The tide tables were checked twice because
+an early error would have spoiled the whole set of figures.
+Volunteers from the village brought tea and sandwiches,
+and a local teacher explained the history of the quay to a
+group of children. Nothing was moved or repaired during
+the visit, the only aim being a clear record for the engineers
+who will decide next spring. The final report will list each
+crack by number, give its width in millimetres and add a
+photograph taken from the same spot each time. The survey
+team measured the old harbour wall over three days and
+recorded every crack in a notebook. Rain delayed the
+second morning, so the readings were repeated after lunch
+with a borrowed level. By Friday the notes covered forty
+metres of stone, and the foreman asked for a short summary
+of the worst sections. The tide tables were checked twice
+because an early error would have spoiled the whole set of
+figures. Volunteers from the village brought tea and
+Item	Qty	Day
+Level	2	Mon
+Tripod	3	Tue
+Tape 30 m	1	Tue
+Camera	2	Wed
+Notebook	6	Wed
+
+=== PAGE 4: form: label and value per row, wide footer line ===
+Visitor Registration Form
+Name:	Helen Carter
+Date of visit:	14 May 2026
+Organisation:	Harbour Trust
+Phone:	07700 900123
+Email:	h.carter@harbourtrust.example
+Vehicle:	AB12 CDE
+Host:	Mr D. Okafor
+Badge no.:	4471
+Please sign in at the desk and wear your badge at all times on site.
+
+=== PAGE 5: main text left (65 %), narrow sidebar right (main first, then sidebar) ===
+Annual Newsletter
+team measured the old harbour wall over three days and recorded every
+crack in a notebook. Rain delayed the second morning, so the readings
+were repeated after lunch with a borrowed level. By Friday the notes
+covered forty metres of stone, and the foreman asked for a short
+summary of the worst sections. The tide tables were checked twice
+because an early error would have spoiled the whole set of figures.
+Volunteers from the village brought tea and sandwiches, and a local
+teacher explained the history of the quay to a group of children.
+Nothing was moved or repaired during the visit, the only aim being a
+clear record for the engineers who will decide next spring. The final
+report will list each crack by number, give its width in millimetres and
+add a photograph taken from the same spot each time. The survey team
+measured the old harbour wall over three days and recorded every
+crack in a notebook. Rain delayed the second morning, so the readings
+were repeated after lunch with a borrowed level. By Friday the notes
+covered forty metres of stone, and the foreman asked for a short
+summary of the worst sections. The tide tables were checked twice
+because an early error would have spoiled the whole set of figures.
+Volunteers from the village brought tea and sandwiches, and a local
+teacher explained the history of the quay to a group of children.
+Nothing was moved or repaired during the visit, the only aim being a
+clear record for the engineers who will decide next spring. The final
+report will list each crack by number, give its width in millimetres and
+add a photograph taken from the same spot each time. The survey team
+measured the old harbour wall over three days and recorded every
+crack in a notebook. Rain delayed the second morning, so the readings
+were repeated after lunch with a borrowed level. By Friday the notes
+covered forty metres of stone, and the foreman asked for a short
+summary of the worst sections. The tide tables were checked twice
+because an early error would have spoiled the whole set of figures.
+Opening times
+Mon to Fri
+9:00 to 17:00
+Tel 555 0142
+Car park
+Behind the hall
+Free for visitors
