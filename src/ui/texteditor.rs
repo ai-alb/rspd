@@ -29,7 +29,7 @@ use history::{Hist, Live};
 use redact::Reds;
 use scan::{lock_scan, Scan};
 use typing::{typing_ui, Typing};
-use zoom::{Zoom, STEP, ZOOM_MAX};
+use zoom::{Zoom, STEP, ZOOM_MAX, ZOOM_MIN};
 
 /// The finder on its own thread.
 enum Load {
@@ -367,7 +367,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let now = edit.snap();
     edit.hist.track(&now, busy);
     // a box in hand: the picture is not asked for again, its text is drawn from the old one (ghost.rs)
-    let in_hand = edit.grip.is_some() || edit.drag.is_some();
+    let in_hand = edit.grip.map(|g| g.i).or(edit.drag).is_some_and(|i| edit.ghosts.iter().any(|g| g.i == i));
     edit.live.update(&plain, &now, busy, in_hand);
     let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
     if !in_hand && (edit.live.ready() || undrawn) {
@@ -447,7 +447,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
                         let corner = handles.as_ref().map_or(0, |g| cursor::nearest(g, p));
                         let t0 = matrix_of(&edit.edits, &b.calls);
-                        edit.hold(i, t0);
+                        edit.hold(i, t0, ghost::ghostable(found, b));
                         edit.grip = Some(Grip { handle, i, from, start, corner });
                         edit.error = None;
                     } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
@@ -461,7 +461,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
                         if let Some((i, b)) = edit.drag.and_then(|i| found.boxes.get(i).map(|b| (i, b))) {
                             let t0 = matrix_of(&edit.edits, &b.calls);
-                            edit.hold(i, t0);
+                            edit.hold(i, t0, ghost::ghostable(found, b));
                             edit.picked = edit.drag;
                             edit.error = None;
                         }
@@ -699,8 +699,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             (REDO, Btn { label: "Redo", icon: Some(Glyph::Redo), tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() }),
         ]);
         groups.push(vec![
-            (ZOUT, Btn { label: "-", icon: None, tip: "Zoom out (- key, or the mouse wheel over the page)", role: Role::Secondary, enabled: edit.zoom.zoomed() }),
-            (ZFIT, Btn { label: "Fit", icon: None, tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.zoomed() }),
+            (ZOUT, Btn { label: "-", icon: None, tip: "Zoom out (- key, or the mouse wheel over the page). Smaller than the window shows the handles of a box at the page edge", role: Role::Secondary, enabled: edit.zoom.k > ZOOM_MIN + 1e-4 }),
+            (ZFIT, Btn { label: "Fit", icon: None, tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.changed() }),
             (ZIN, Btn { label: "+", icon: None, tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 }),
         ]);
         groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);

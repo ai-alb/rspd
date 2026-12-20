@@ -1,11 +1,13 @@
 //! Zoom and pan of the text tool (v7.0, design.md "window use + Edit text zoom"): the same behaviour as the page preview.
-//! Zoom 1 = the page fits the window. The wheel or a pinch over the page, the keys + - 0 and the buttons zoom; a drag on
+//! Zoom 1 = the page fits the window; down to 0.4 the page gets smaller, so the handles of a box at the edge show. The wheel or a pinch over the page, the keys + - 0 and the buttons zoom; a drag on
 //! the empty page moves it while it is zoomed.
 
 use super::*;
 
 /// Largest zoom: the render of a page has no side over 4096 px (`thumbs.rs`).
 pub(super) const ZOOM_MAX: f32 = 4.0;
+/// Smallest zoom: the page smaller than the window leaves room round it for the handles of a box at its edge (v7.9).
+pub(super) const ZOOM_MIN: f32 = 0.4;
 /// One step of a key or a button.
 pub(super) const STEP: f32 = 1.25;
 
@@ -27,10 +29,15 @@ impl Zoom {
         self.k > 1.0 + 1e-4
     }
 
+    /// True when the page is not shown at the size that fits (zoomed in or out).
+    pub fn changed(&self) -> bool {
+        (self.k - 1.0).abs() > 1e-4
+    }
+
     /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
     pub fn by(&mut self, factor: f32, at: Option<Pos2>, fit: Rect, area: Rect) {
         let old = self.k;
-        let new = (old * factor).clamp(1.0, ZOOM_MAX);
+        let new = (old * factor).clamp(ZOOM_MIN, ZOOM_MAX);
         if (new - old).abs() < 1e-4 {
             return;
         }

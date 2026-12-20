@@ -15,12 +15,21 @@ pub(super) struct Ghost {
 
 impl TextEdit {
     /// Notes that box `i` is being changed (`t0` = its matrix now). A box that already has a ghost keeps the first one:
-    /// the picture still shows it there.
-    pub(super) fn hold(&mut self, i: usize, t0: Mat) {
-        if !self.ghosts.iter().any(|g| g.i == i) {
+    /// the picture still shows it there. `ok` = false: no ghost (see `ghostable`), the picture is asked for again while the
+    /// drag goes on.
+    pub(super) fn hold(&mut self, i: usize, t0: Mat, ok: bool) {
+        if ok && !self.ghosts.iter().any(|g| g.i == i) {
             self.ghosts.push(Ghost { i, t0 });
         }
     }
+}
+
+/// A ghost cuts the box out of the old picture and hides the old place with a white patch: right on plain paper, wrong
+/// over a picture (the picture's background would move with the text and a white hole would be left). Not for a picture
+/// itself, nor for a box that overlaps one: those are drawn again from new pictures while the drag goes on (v7.9).
+pub(super) fn ghostable(found: &Found, b: &TextBox) -> bool {
+    let over = |o: &TextBox| o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1;
+    !super::picks::is_pic(b) && !found.boxes.iter().any(|o| super::picks::is_pic(o) && over(o))
 }
 
 /// Draws the ghost of box `b`, now under matrix `now`.
