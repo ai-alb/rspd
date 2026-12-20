@@ -15,6 +15,7 @@ pub mod ocr;
 pub mod ocr_engine;
 pub mod ocr_fetch;
 mod ocr_order;
+pub mod onepage;
 pub mod orig;
 pub mod outline;
 pub mod pdf;
