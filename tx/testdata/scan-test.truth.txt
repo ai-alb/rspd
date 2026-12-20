@@ -1,4 +1,4 @@
-Ground truth for ocr-test-scan.pdf. One line = one text line on the page, reading order. Table rows: cells separated by TAB; compare table cells as a bag of words, not in order.
+Ground truth for scan-test.pdf. One line = one text line on the page, reading order. Table rows: cells separated by TAB; compare table cells as a bag of words, not in order.
 
 === PAGE 1: clean, 11 pt serif, almost no scan damage ===
 Annual Report on Archive Digitisation
