@@ -45,6 +45,8 @@ pub struct BarAction {
     pub scan_blank: bool,
     /// `Straighten pages` in the Select menu.
     pub straighten: bool,
+    /// `Trim pages` in the Select menu.
+    pub trim: bool,
     pub sort: Option<Sort>,
     pub rot_left: bool,
     pub rot_right: bool,
@@ -125,6 +127,10 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
         }
         if look::menu_item(ui, Some(Glyph::RotR), "Straighten pages", "Finds the tilt of scanned pictures (selected pages, or all) and turns them straight", can_scan) {
             a.straighten = true;
+            ui.close();
+        }
+        if look::menu_item(ui, Some(Glyph::Crop), "Trim pages", "Cuts scanned pictures (selected pages, or all) down to their content and leaves out dark scanner edges; pages you cropped already are not touched", can_scan) {
+            a.trim = true;
             ui.close();
         }
         ui.add_space(4.0);

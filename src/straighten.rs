@@ -1,5 +1,6 @@
-//! Straighten pages (deskew): finds the skew of picture pages on its own thread (`io::skew`). It only finds angles;
-//! turning the pages is the caller's job (nothing is changed here).
+//! Straighten pages (deskew) and trim pages: finds the skew of picture pages (`io::skew`), or the box around their content
+//! (`io::trim`), on its own thread. It only finds angles and boxes; changing the pages is the caller's job (nothing is
+//! changed here).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -13,6 +14,7 @@ use hayro_syntax::Pdf;
 use image::{DynamicImage, RgbaImage};
 
 use crate::io::skew::{self, Skew};
+use crate::model::crop::Crop;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 use crate::thumbs::DecodeSlot;
@@ -20,16 +22,66 @@ use crate::thumbs::DecodeSlot;
 /// The finder looks at a grid of about 440 pixels on the long side, so a picture shrunk to this gives the same answer.
 const LOOK_SIDE: u32 = 1800;
 
+/// What a run looks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// The tilt of each page.
+    Straighten,
+    /// The box around the content of each picture.
+    Trim,
+}
+
 /// What a run found. Positions are in the list that was given.
 pub struct Outcome {
-    /// Pages to set to this angle (hundredths of a degree, clockwise); 0 takes an old angle off a page that is straight.
+    /// Straighten: pages to set to this angle (hundredths of a degree, clockwise); 0 takes an old angle off a page that is straight.
     pub turns: Vec<(usize, i16)>,
-    /// Pages that are straight already.
+    /// Trim: pages to crop, as (position, page id, crop). The id lets the caller check that the page is still there.
+    pub crops: Vec<(usize, u64, Crop)>,
+    /// Pages that are straight already (trim: content fills the picture already).
     pub straight: usize,
-    /// Pages with no clear text lines, or that could not be read: left as they are.
+    /// Trim: pages left alone because they have a crop already.
+    pub skipped: usize,
+    /// Pages with no clear text lines (trim: no clear content), or that could not be read: left as they are.
     pub unsure: Vec<usize>,
     /// Stopped by the person; the pages before that were checked.
     pub stopped: bool,
+}
+
+impl Outcome {
+    fn empty(stopped: bool) -> Self {
+        Self { turns: Vec::new(), crops: Vec::new(), straight: 0, skipped: 0, unsure: Vec::new(), stopped }
+    }
+}
+
+/// What trimming one picture comes to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trimmed {
+    /// Keep this part.
+    Crop(Crop),
+    /// The content fills the picture: nothing to cut.
+    Whole,
+    /// No clear content, too little of it, or the picture could not be read.
+    Unsure,
+}
+
+/// A box smaller than this share of a side is a page number or a speck, not the page: left alone.
+const MIN_SHARE: f32 = 0.1;
+
+/// The crop for a content box `[x0, y0, x1, y1]` (fractions) of a picture of `w` x `h` pixels.
+pub(crate) fn crop_for(b: [f32; 4], w: u32, h: u32) -> Trimmed {
+    if !b.iter().all(|v| v.is_finite()) || b[2] - b[0] < MIN_SHARE || b[3] - b[1] < MIN_SHARE {
+        return Trimmed::Unsure;
+    }
+    match Crop::new(b[0] * w as f32, b[1] * h as f32, b[2] * w as f32, b[3] * h as f32, w, h) {
+        Some(crop) => Trimmed::Crop(crop),
+        None => Trimmed::Whole,
+    }
+}
+
+/// The trim of one picture page (the crop tool's Auto trim, applied at once).
+pub(crate) fn trim(page: &Page) -> Trimmed {
+    let Some((w, h)) = page.full_size() else { return Trimmed::Unsure };
+    look_content(page).map_or(Trimmed::Unsure, |b| crop_for(b, w, h))
 }
 
 /// A running search on its own thread.
@@ -38,34 +90,46 @@ pub struct Run {
     done: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     pub total: usize,
+    pub mode: Mode,
 }
 
 impl Run {
     /// Starts looking at `pages` (position, page) in order, one at a time (a big picture is large in memory).
     /// `repaint` is called after every page and at the end.
-    pub fn start(pages: Vec<(usize, Arc<Page>)>, repaint: Arc<dyn Fn() + Send + Sync>) -> Run {
+    pub fn start(pages: Vec<(usize, Arc<Page>)>, mode: Mode, repaint: Arc<dyn Fn() + Send + Sync>) -> Run {
         let total = pages.len();
         let (tx, rx) = channel();
         let done = Arc::new(AtomicUsize::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let (done_w, cancel_w) = (done.clone(), cancel.clone());
         thread::spawn(move || {
-            let mut out = Outcome { turns: Vec::new(), straight: 0, unsure: Vec::new(), stopped: false };
+            let mut out = Outcome::empty(false);
             for (pos, page) in &pages {
                 if cancel_w.load(Ordering::Relaxed) {
                     out.stopped = true;
                     break;
                 }
-                let verdict = crate::guard::run(|| look(page)).ok().flatten().unwrap_or(Skew::Unsure);
-                match verdict {
-                    Skew::Turn(angle) => out.turns.push((*pos, centi(angle))),
-                    Skew::Straight => {
-                        out.straight += 1;
-                        if page.skew != 0 {
-                            out.turns.push((*pos, 0));
+                match mode {
+                    Mode::Straighten => {
+                        let verdict = crate::guard::run(|| look(page)).ok().flatten().unwrap_or(Skew::Unsure);
+                        match verdict {
+                            Skew::Turn(angle) => out.turns.push((*pos, centi(angle))),
+                            Skew::Straight => {
+                                out.straight += 1;
+                                if page.skew != 0 {
+                                    out.turns.push((*pos, 0));
+                                }
+                            }
+                            Skew::Unsure => out.unsure.push(*pos),
                         }
                     }
-                    Skew::Unsure => out.unsure.push(*pos),
+                    // a rectangle the person set is never replaced
+                    Mode::Trim if page.crop.is_some() => out.skipped += 1,
+                    Mode::Trim => match crate::guard::run(|| trim(page)).unwrap_or(Trimmed::Unsure) {
+                        Trimmed::Crop(crop) => out.crops.push((*pos, page.id, crop)),
+                        Trimmed::Whole => out.straight += 1,
+                        Trimmed::Unsure => out.unsure.push(*pos),
+                    },
                 }
                 done_w.fetch_add(1, Ordering::Relaxed);
                 repaint();
@@ -73,7 +137,7 @@ impl Run {
             let _ = tx.send(out);
             repaint();
         });
-        Run { rx, done, cancel, total }
+        Run { rx, done, cancel, total, mode }
     }
 
     pub fn done(&self) -> usize {
@@ -93,7 +157,7 @@ impl Run {
         match self.rx.try_recv() {
             Ok(out) => Some(out),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Outcome { turns: Vec::new(), straight: 0, unsure: Vec::new(), stopped: true }),
+            Err(TryRecvError::Disconnected) => Some(Outcome::empty(true)),
         }
     }
 }
@@ -189,7 +253,8 @@ fn render_look(pdf: &Pdf, index: usize) -> Option<DynamicImage> {
 
 #[cfg(test)]
 mod tests {
-    use super::centi;
+    use super::{centi, crop_for, Trimmed};
+    use crate::model::crop::Crop;
 
     #[test]
     fn centi_rounds_and_clamps() {
@@ -197,5 +262,23 @@ mod tests {
         assert_eq!(centi(-1.236), -124);
         assert_eq!(centi(40.0), 1500);
         assert_eq!(centi(-40.0), -1500);
+    }
+
+    #[test]
+    fn trim_box_becomes_a_crop() {
+        assert_eq!(crop_for([0.1, 0.2, 0.9, 0.8], 1000, 500), Trimmed::Crop(Crop { x: 100, y: 100, w: 800, h: 300 }));
+    }
+
+    #[test]
+    fn trim_whole_picture_is_nothing_to_cut() {
+        assert_eq!(crop_for([0.0, 0.0, 1.0, 1.0], 1000, 500), Trimmed::Whole);
+    }
+
+    #[test]
+    fn trim_small_or_odd_box_is_unsure() {
+        // a page number only: under a tenth of the width
+        assert_eq!(crop_for([0.45, 0.9, 0.5, 0.95], 1000, 500), Trimmed::Unsure);
+        assert_eq!(crop_for([0.1, 0.1, 0.9, 0.15], 1000, 500), Trimmed::Unsure);
+        assert_eq!(crop_for([f32::NAN, 0.0, 1.0, 1.0], 1000, 500), Trimmed::Unsure);
     }
 }

@@ -461,7 +461,11 @@ impl App {
             return;
         }
         if a.straighten {
-            self.start_straighten(ctx);
+            self.start_straighten(ctx, crate::straighten::Mode::Straighten);
+            return;
+        }
+        if a.trim {
+            self.start_straighten(ctx, crate::straighten::Mode::Trim);
             return;
         }
         if a.blank {
