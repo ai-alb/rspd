@@ -1,5 +1,6 @@
 //! The crop tool of the page preview (I12): the whole picture with a rectangle on it. Drag an edge, a corner or the
 //! inside. Apply cuts the pixels outside the rectangle: the page gets a new, smaller picture, nothing is only hidden.
+//! On a PDF page (I12, hide mode) the rectangle is in points and Apply only hides the rest: it stays in the file.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -10,6 +11,7 @@ use super::look::Role;
 use super::stage::{self, Btn};
 use super::theme;
 use crate::model::crop::Crop;
+use crate::model::keep::Keep;
 use crate::model::page::{Item, Page};
 use crate::thumbs::Thumbs;
 
@@ -58,6 +60,8 @@ fn lock(m: &Mutex<Trim>) -> MutexGuard<'_, Trim> {
 pub struct CropEdit {
     /// The whole picture as a page of its own, made once when the tool opens (R40).
     full: Option<Arc<Page>>,
+    /// The page is a PDF page: the rectangle is in points of the page as shown, the rest is only hidden.
+    pdf: bool,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -81,7 +85,23 @@ impl CropEdit {
             Some(c) => (c.x as f32, c.y as f32, (c.x + c.w) as f32, (c.y + c.h) as f32),
             None => (fw * 0.1, fh * 0.1, fw * 0.9, fh * 0.9),
         };
-        Some(Self { full: Some(stage::full_page(page)?), x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
+        Some(Self { full: Some(stage::full_page(page)?), pdf: false, x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
+    }
+
+    /// The tool for a PDF page without text edits: starts on the part the page keeps, else on the page with a tenth cut off every
+    /// side. `None` for any other page.
+    pub fn start_pdf(page: &Page) -> Option<Self> {
+        let full = stage::whole_page(page)?;
+        let (fw, fh) = page.whole_size();
+        let (x0, y0, x1, y1) = match page.keep {
+            Some(k) => (k.x, k.y, k.x + k.w, k.y + k.h),
+            None => (fw * 0.1, fh * 0.1, fw * 0.9, fh * 0.9),
+        };
+        Some(Self { full: Some(full), pdf: true, x0, y0, x1, y1, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None })
+    }
+
+    fn keep(&self, fw: f32, fh: f32) -> Option<Keep> {
+        Keep::new(self.x0, self.y0, self.x1, self.y1, fw, fh)
     }
 
     fn whole(&mut self, fw: f32, fh: f32) {
@@ -128,6 +148,8 @@ pub enum Outcome {
     Cancel,
     /// Apply: the part to keep, `None` = the whole picture (no crop).
     Apply(Option<Crop>),
+    /// Apply on a PDF page: the part to keep, `None` = the whole page.
+    ApplyKeep(Option<Keep>),
 }
 
 /// What the pointer at `p` would hold on the rectangle `r` (screen points).
@@ -154,10 +176,15 @@ fn hit(r: Rect, p: Pos2) -> Option<Grab> {
 /// Draws the tool over the whole window for `item` (a picture page) and handles it.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut CropEdit) -> Outcome {
     let page = &item.page;
-    let (Some((fw, fh)), Some(full)) = (page.full_size(), edit.full.clone()) else {
+    let Some(full) = edit.full.clone() else {
         return Outcome::Cancel;
     };
-    let (fwf, fhf) = (fw as f32, fh as f32);
+    // a picture: pixels as stored; a PDF page: points of the page as shown
+    let (fw, fh) = if edit.pdf { (0, 0) } else { page.full_size().unwrap_or((0, 0)) };
+    let (fwf, fhf) = if edit.pdf { page.whole_size() } else { (fw as f32, fh as f32) };
+    if fwf < 1.0 || fhf < 1.0 {
+        return Outcome::Cancel;
+    }
     let screen = ctx.content_rect();
     // the picture as it is stored, not turned: the crop is in its pixels
     let (fit, cap_y) = stage::layout(ctx, fwf, fhf);
@@ -218,19 +245,30 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
             painter.rect(Rect::from_center_size(p, vec2(HANDLE, HANDLE)), 2.0, Color32::WHITE, Stroke::new(1.0, theme::ACCENT), StrokeKind::Outside);
         }
 
-        let crop = edit.crop(fw, fh);
-        let (cw, ch) = crop.map_or((fw, fh), |c| (c.w, c.h));
-        let caption = format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.{}", edit.note.unwrap_or(""));
+        let (crop, keep) = if edit.pdf { (None, edit.keep(fwf, fhf)) } else { (edit.crop(fw, fh), None) };
+        let caption = if edit.pdf {
+            let (kw, kh) = keep.map_or((fwf, fhf), |k| (k.w, k.h));
+            format!("Crop: keep {} \u{d7} {} pt of {} \u{d7} {} pt. Cropped area is still in the file: it is only hidden. Drag an edge, a corner or the inside.", kw.round(), kh.round(), fwf.round(), fhf.round())
+        } else {
+            let (cw, ch) = crop.map_or((fw, fh), |c| (c.w, c.h));
+            format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.{}", edit.note.unwrap_or(""))
+        };
         stage::caption(&painter, screen, cap_y, caption);
+        let apply_tip = if edit.pdf {
+            "Hide everything outside the rectangle (Enter). It is only hidden: the cropped area is still in the file and any tool can show it again."
+        } else {
+            "Cut away everything outside the rectangle (Enter). The pixels outside are gone from the page."
+        };
+        let trim_tip = if edit.pdf { "Auto trim works on pictures only" } else { "Put the rectangle around the text or picture on the page and leave out dark scanner edges" };
 
         let row = [
-            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Cut away everything outside the rectangle (Enter). The pixels outside are gone from the page.", role: Role::Primary, enabled: true },
-            Btn { label: if running { "Finding\u{2026}" } else { "Auto trim" }, icon: None, tip: "Put the rectangle around the text or picture on the page and leave out dark scanner edges", role: Role::Secondary, enabled: !running },
-            Btn { label: "Whole picture", icon: None, tip: "Put the rectangle on the whole picture; Apply then removes the crop", role: Role::Secondary, enabled: true },
+            Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: true },
+            Btn { label: if running { "Finding\u{2026}" } else { "Auto trim" }, icon: None, tip: trim_tip, role: Role::Secondary, enabled: !running && !edit.pdf },
+            Btn { label: "Whole picture", icon: None, tip: "Put the rectangle on the whole page; Apply then removes the crop", role: Role::Secondary, enabled: true },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the crop tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         match stage::button_row(ui, screen, cap_y, &row) {
-            Some(0) => outcome = Outcome::Apply(crop),
+            Some(0) => outcome = if edit.pdf { Outcome::ApplyKeep(keep) } else { Outcome::Apply(crop) },
             Some(1) => start_trim = true,
             Some(2) => edit.whole(fwf, fhf),
             Some(_) => outcome = Outcome::Cancel,
@@ -252,7 +290,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         if esc {
             outcome = Outcome::Cancel;
         } else if enter {
-            outcome = Outcome::Apply(edit.crop(fw, fh));
+            outcome = if edit.pdf { Outcome::ApplyKeep(edit.keep(fwf, fhf)) } else { Outcome::Apply(edit.crop(fw, fh)) };
         }
     }
     outcome
@@ -276,7 +314,7 @@ mod tests {
 
     #[test]
     fn drag_stays_inside_and_keeps_size() {
-        let mut e = CropEdit { full: None, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
+        let mut e = CropEdit { full: None, pdf: false, x0: 10.0, y0: 10.0, x1: 60.0, y1: 40.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
         e.drag(Grab::Move, vec2(1000.0, 1000.0), 100.0, 80.0);
         assert_eq!((e.x0, e.y0, e.x1, e.y1), (50.0, 50.0, 100.0, 80.0));
         e.drag(Grab::Edges { left: true, top: false, right: false, bottom: false }, vec2(1000.0, 0.0), 100.0, 80.0);

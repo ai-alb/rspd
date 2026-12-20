@@ -12,6 +12,7 @@ use super::grid::draw_thumb;
 use super::look::{self, Role};
 use super::theme;
 use crate::model::crop::Crop;
+use crate::model::keep::Keep;
 use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
 
@@ -53,6 +54,8 @@ pub enum Answer {
     Save,
     /// Crop applied: the part of the picture to keep, `None` = the whole picture (no crop).
     Crop(Option<Crop>),
+    /// Crop applied on a PDF page: the part of the page to keep (the rest is hidden), `None` = the whole page.
+    Keep(Option<Keep>),
     /// Split applied: the two parts of the picture, the earlier page first.
     Split(Crop, Crop),
     /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
@@ -119,6 +122,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             cropper::Outcome::Apply(crop) => {
                 view.crop = None;
                 Answer::Crop(crop)
+            }
+            cropper::Outcome::ApplyKeep(keep) => {
+                view.crop = None;
+                Answer::Keep(keep)
             }
         };
     }
@@ -256,6 +263,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
         let is_picture = matches!(page.src, PageSrc::Image { .. });
+        let is_pdf = matches!(page.src, PageSrc::Pdf { .. });
         let row: [(&str, Option<Glyph>, &str, bool, Act); 12] = [
             ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
             ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
@@ -263,11 +271,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             ("-", None, "Zoom out (- key, or the mouse wheel over the page)", zoomed, Act::ZoomOut),
             (percent.as_str(), None, "Fit the page to the window (0 key)", zoomed, Act::Fit),
             ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
-            ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
+            ("Crop", None, "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Crop),
             ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
             ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
-            ("Edit text", None, "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Text),
-            ("Black box", None, "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Black),
+            ("Edit text", None, "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Text),
+            ("Black box", None, "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Black),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
@@ -305,7 +313,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     // buttons and drag change the view for the next frame
     if open_crop {
         *view = PvView::default();
-        view.crop = CropEdit::start(page);
+        view.crop = CropEdit::start(page).or_else(|| CropEdit::start_pdf(page));
         ctx.request_repaint();
     } else if open_split {
         *view = PvView::default();

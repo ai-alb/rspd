@@ -15,6 +15,7 @@ use crate::export::names;
 use crate::export::render::{self, Settings};
 use crate::model::crop::Crop;
 use crate::model::edit;
+use crate::model::keep::Keep;
 use crate::ui::preview::{self, Answer, PvView};
 
 /// A Save image in progress: the answer (`None` = the Save window was closed) and the page number for the message.
@@ -62,6 +63,7 @@ impl App {
             }
             Answer::Save => self.save_preview(ctx, i),
             Answer::Crop(crop) => self.apply_crop(i, crop),
+            Answer::Keep(keep) => self.apply_keep(i, keep),
             Answer::Split(first, second) => self.apply_split(i, first, second),
             Answer::Straighten(skew) => self.apply_straighten(i, skew),
             Answer::Text(edits) => self.apply_text(i, edits),
@@ -82,6 +84,23 @@ impl App {
                 None => format!("Page {} shows the whole picture again.", i + 1),
             };
             self.say(text, false);
+        }
+    }
+
+    /// The crop tool was applied on a PDF page (I12, hide mode): the card gets a new page that shows only `keep`. The rest stays
+    /// in the file, the message says so. One undo step. `None` shows the whole page again.
+    fn apply_keep(&mut self, i: usize, keep: Option<Keep>) {
+        let Some(item) = self.items.get(i) else { return };
+        if item.page.keep == keep || item.page.edits.is_some() {
+            return;
+        }
+        self.history.record(&self.items);
+        if edit::set_keep(&mut self.items, i, keep, &mut self.next_page_id) {
+            let text = match keep {
+                Some(k) => format!("Cropped page {} to {} \u{d7} {} pt. Cropped area is still in the file: it is only hidden.", i + 1, k.w.round(), k.h.round()),
+                None => format!("Page {} shows the whole page again.", i + 1),
+            };
+            self.say(text, true);
         }
     }
 

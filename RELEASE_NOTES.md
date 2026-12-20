@@ -1,2 +1,2 @@
-# v9.15
-- Edit text on scans: double click a line found by Read text, and the old picture of that line is now replaced by the paper round it (a smooth fill that follows the shading of the scan) when you apply, instead of a flat patch over it. The new toggle Erase old picture in the words bar is on by default; turn it off to keep the old picture under a flat cover. Text hidden under the line (an OCR layer) stays. If the line is not on one plain picture, the export stops and says so.
+# v9.16
+- Crop on a PDF page: the Crop button in the preview now works on PDF pages too. Drag the rectangle, Apply: the page shows only that part, in the cards, the preview and the exported PDF or images. The rest of the page is only hidden: it stays in the file, and the tool says so. Pages with edited text cannot be cropped yet, and a cropped page cannot get text edits until you take the crop off (Crop, Whole page, Apply).
