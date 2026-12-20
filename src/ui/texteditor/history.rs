@@ -1,6 +1,7 @@
 //! Undo, redo and the live picture of the text tool (v6.9, design.md "v6.9"). The page the tool shows is drawn with the
 //! edits made so far, and Ctrl+Z / Ctrl+Y (and the buttons) step back and forth through what was done.
 
+use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -23,6 +24,29 @@ pub(super) struct Snap {
     pub reds: Vec<Redact>,
 }
 
+/// Histories of pages the tool was applied on (v8.0): Undo and Redo go on working when the tool is opened again on the page that Apply
+/// made. A page is known by its `TextEdits` (Apply hands the very same `Arc` to the new page, and the main window's undo brings it back).
+static KEPT: Mutex<Vec<(Weak<TextEdits>, Hist)>> = Mutex::new(Vec::new());
+/// Pages whose history is kept.
+const KEPT_MAX: usize = 8;
+
+/// Keeps `hist` for the page that gets `edits`. Nothing to keep when the page gets no edits.
+pub(super) fn keep(edits: Option<&Arc<TextEdits>>, hist: &Hist) {
+    let Some(e) = edits else { return };
+    let mut list = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    list.retain(|(w, _)| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(e)));
+    list.insert(0, (Arc::downgrade(e), hist.clone()));
+    list.truncate(KEPT_MAX);
+}
+
+/// The history kept for a page with `edits`, with `base` (what the tool shows now) as its present state.
+pub(super) fn kept(edits: Option<&Arc<TextEdits>>, base: Snap) -> Option<Hist> {
+    let e = edits?;
+    let list = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_, h) = list.iter().find(|(w, _)| w.strong_count() > 0 && std::ptr::eq(w.as_ptr(), Arc::as_ptr(e)))?;
+    Some(h.clone().rebased(base))
+}
+
 /// The steps taken so far and the state they lead to.
 #[derive(Clone, Default)]
 pub(super) struct Hist {
@@ -34,6 +58,12 @@ pub(super) struct Hist {
 impl Hist {
     pub fn new(base: Snap) -> Self {
         Self { undo: Vec::new(), redo: Vec::new(), base }
+    }
+
+    /// The same steps with `base` as the present state (the tool was opened again on the page the steps led to).
+    fn rebased(mut self, base: Snap) -> Self {
+        self.base = base;
+        self
     }
 
     /// Notes a change once the pointer let go: one drag is one step. A new change drops the redo steps.

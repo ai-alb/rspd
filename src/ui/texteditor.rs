@@ -102,7 +102,7 @@ impl TextEdit {
         reds.on = black;
         let live = Live::new(&plain);
         let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), black };
-        me.hist = Hist::new(me.snap());
+        me.hist = history::kept(page.edits.as_ref(), me.snap()).unwrap_or_else(|| Hist::new(me.snap()));
         Some(me)
     }
 }
@@ -768,7 +768,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let made = result(&edit.edits, &edit.added, &edit.reds.list);
         // the export would stop on edits it cannot write: refuse them here, with the reason
         match made.as_ref().map_or(Ok(()), |m| check(&plain, m)) {
-            Ok(()) => outcome = Outcome::Apply(made),
+            Ok(()) => {
+                history::keep(made.as_ref(), &edit.hist);
+                outcome = Outcome::Apply(made);
+            }
             Err(why) => edit.error = Some(why),
         }
     }
