@@ -169,10 +169,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         Some(n) => format!("{} \u{b7} p.{}  ({} of {})", page.name(), n, index + 1, total),
         None => format!("{}  ({} of {})", page.name(), index + 1, total),
     };
-    // the page as turned, as large as fits in 92 % x 78 % of the window (html max-width / max-height)
+    // the page as turned, as large as fits above the caption and the buttons (html: 92 % x 78 % of the window)
     let turned = item.rot % 180 == 90;
     let (pw, ph) = if turned { (page.h, page.w) } else { (page.w, page.h) };
-    let avail = vec2(screen.width() * 0.92, screen.height() * 0.78);
+    let avail = super::stage::avail(screen);
     let k = (avail.x / pw.max(1.0)).min(avail.y / ph.max(1.0));
     let size = vec2((pw * k).max(1.0), (ph * k).max(1.0));
     let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;

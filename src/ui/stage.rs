@@ -40,11 +40,17 @@ pub fn plain_page(page: &Page) -> Option<Arc<Page>> {
     Some(Arc::new(plain))
 }
 
+/// The room for the picture: 92 % of the width, and the height that is left above the caption and the buttons (the html
+/// stops at 78 % of the height and leaves an empty band below the buttons; the browser limit is gone, v7.0).
+pub fn avail(screen: Rect) -> egui::Vec2 {
+    vec2(screen.width() * 0.92, (screen.height() - (GAP + CAPTION_H + GAP + BUTTON_H) - 16.0).max(1.0))
+}
+
 /// Where a picture of `w` x `h` px sits in the window, as large as fits in 92 % x 78 % of it with the caption and the
 /// buttons below (the layout of the page preview). Returns the picture box and the y of the caption.
 pub fn layout(ctx: &egui::Context, w: f32, h: f32) -> (Rect, f32) {
     let screen = ctx.content_rect();
-    let avail = vec2(screen.width() * 0.92, screen.height() * 0.78);
+    let avail = avail(screen);
     let k = (avail.x / w.max(1.0)).min(avail.y / h.max(1.0));
     let size = vec2((w * k).max(1.0), (h * k).max(1.0));
     let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;

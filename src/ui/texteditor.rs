@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 
 use super::glyph::Glyph;
 use super::look::Role;
@@ -20,10 +20,12 @@ mod history;
 mod redact;
 mod scan;
 mod typing;
+mod zoom;
 use history::{Hist, Live};
 use redact::Reds;
 use scan::{lock_scan, Scan};
 use typing::{typing_ui, Typing};
+use zoom::{Zoom, STEP, ZOOM_MAX};
 
 /// The finder on its own thread.
 enum Load {
@@ -51,6 +53,8 @@ pub struct TextEdit {
     drag_new: Option<usize>,
     /// The box being dragged.
     drag: Option<usize>,
+    /// The empty page is being dragged to move the zoomed page.
+    pan: bool,
     /// The handle being dragged (scale or turn of the picked box).
     grip: Option<Grip>,
     /// The box whose words are being typed: index, the text so far, and whether the field still has to take the focus.
@@ -64,6 +68,10 @@ pub struct TextEdit {
     /// Undo and redo, and the picture of the page with the edits made so far (v6.9).
     hist: Hist,
     live: Live,
+    /// A zoom step asked for by a button, done at the start of the next frame.
+    zoom_by: f32,
+    /// Zoom and pan of the page (v7.0).
+    zoom: Zoom,
 }
 
 fn lock(m: &Mutex<Load>) -> MutexGuard<'_, Load> {
@@ -83,7 +91,7 @@ impl TextEdit {
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
         let reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0 };
         me.hist = Hist::new(me.snap());
         Some(me)
     }
@@ -236,6 +244,24 @@ fn grips(b: &TextBox, t: &Mat, v: &View) -> ([Pos2; 4], Pos2) {
     (q, top + (top - mid).normalized() * TURN_OFFSET)
 }
 
+/// The resize arrow of the corner of the box nearest to `p`: along the line from the box's centre to that corner, as it
+/// stands on the screen (a turned box has other diagonals).
+fn corner_icon(g: &([Pos2; 4], Pos2), p: Pos2) -> CursorIcon {
+    let centre = g.0[0].lerp(g.0[2], 0.5);
+    let near = g.0.iter().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).copied().unwrap_or(centre);
+    let d = near - centre;
+    let a = d.y.atan2(d.x).to_degrees().rem_euclid(180.0);
+    if !(22.5..157.5).contains(&a) {
+        CursorIcon::ResizeHorizontal
+    } else if a < 67.5 {
+        CursorIcon::ResizeNwSe
+    } else if a < 112.5 {
+        CursorIcon::ResizeVertical
+    } else {
+        CursorIcon::ResizeNeSw
+    }
+}
+
 fn handle_at(g: &([Pos2; 4], Pos2), p: Pos2) -> Option<Handle> {
     if g.1.distance(p) <= GRAB {
         Some(Handle::Turn)
@@ -272,8 +298,11 @@ fn check(page: &Page, edits: &TextEdits) -> Result<(), String> {
 /// Places of the buttons in the row under the picture that the code below reads.
 const UNDO: usize = 5;
 const REDO: usize = 6;
-const BLACK: usize = 7;
-const CANCEL: usize = 8;
+const ZOUT: usize = 7;
+const ZFIT: usize = 8;
+const ZIN: usize = 9;
+const BLACK: usize = 10;
+const CANCEL: usize = 11;
 
 /// What the person did this frame.
 pub enum Outcome {
@@ -308,7 +337,7 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
 /// One line of the caption about the picked box.
 fn describe(found: &Found, picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it.", found.boxes.len());
+        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. The wheel zooms.", found.boxes.len());
     };
     let snippet: String = b.text.replace('\n', " ").chars().take(60).collect();
     let more = if b.text.chars().count() > 60 { "\u{2026}" } else { "" };
@@ -320,7 +349,14 @@ fn describe(found: &Found, picked: Option<usize>, h_pt: f32) -> String {
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut TextEdit) -> Outcome {
     let plain = edit.plain.clone();
     let screen = ctx.content_rect();
-    let (fit, cap_y) = stage::layout(ctx, plain.w, plain.h);
+    let (fit0, cap_y) = stage::layout(ctx, plain.w, plain.h);
+    // where the zoomed page shows: everything above the caption
+    let area = Rect::from_min_max(screen.min, pos2(screen.right(), cap_y - 8.0));
+    let keys_free = edit.typing.is_none();
+    let by = std::mem::replace(&mut edit.zoom_by, 1.0);
+    edit.zoom.input(ctx, fit0, area, keys_free, by);
+    let fit = edit.zoom.rect(fit0);
+    let vis = fit.intersect(area);
     // the picture is the page with the edits made so far (a drag counts as one step, drawn again while it goes on)
     let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.reds.drawing();
     let now = edit.snap();
@@ -348,8 +384,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     egui::Area::new(Id::unique("text edit area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         let painter = ui.painter().clone();
-        stage::backdrop(&painter, rect, fit, thumb, failed);
-        let clip = painter.with_clip_rect(fit);
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
+        stage::backdrop(&painter.with_clip_rect(area), rect, fit, thumb, failed);
+        let clip = painter.with_clip_rect(vis);
+        let over_area = painter.with_clip_rect(area);
 
         let mut caption = note;
         if let Some(found) = &found {
@@ -361,8 +399,18 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             let picked_box = |edit: &TextEdit| edit.picked.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits));
             let handles = picked_box(edit).map(|(_, b)| grips(b, &matrix_of(&edit.edits, &b.calls), &v));
             let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p));
+            let on_box = under.and_then(|i| found.boxes.get(i)).is_some_and(|b| editable(b, &edit.edits)) || hover.is_some_and(|p| edit.added.iter().any(|n| added_rect(n, &v).contains(p)));
             if let Some(h) = edit.grip.map(|g| g.handle).or(over_handle) {
-                ctx.set_cursor_icon(if h == Handle::Turn { CursorIcon::Grab } else { CursorIcon::ResizeNwSe });
+                let icon = if h == Handle::Turn {
+                    if edit.grip.is_some() { CursorIcon::Grabbing } else { CursorIcon::Grab }
+                } else {
+                    handles.as_ref().zip(hover).map_or(CursorIcon::ResizeNwSe, |(g, p)| corner_icon(g, p))
+                };
+                ctx.set_cursor_icon(icon);
+            } else if edit.drag.is_some() || edit.drag_new.is_some() || (on_box && !edit.reds.on && !edit.adding) {
+                ctx.set_cursor_icon(CursorIcon::Move);
+            } else if edit.zoom.zoomed() && !edit.reds.on && !edit.adding && hover.is_some_and(|p| area.contains(p)) {
+                ctx.set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
             }
             // press: a handle of the picked box, else the box under the pointer (a box that cannot be edited stays)
             redact::pointer(&mut edit.reds, &bg, ctx, &v);
@@ -371,6 +419,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.grip = None;
                 edit.drag = None;
                 edit.drag_new = None;
+                edit.pan = false;
                 if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
                     let taken = picked_box(edit).zip(handles.as_ref()).and_then(|((i, b), g)| handle_at(g, p).map(|h| (i, b, h)));
                     if let Some((i, b, handle)) = taken {
@@ -393,10 +442,14 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                             edit.picked = edit.drag;
                             edit.error = None;
                         }
+                        edit.pan = edit.drag.is_none() && edit.zoom.zoomed() && !edit.adding;
                     }
                 }
             }
-            if bg.dragged() && plain_mode {
+            if bg.dragged() && plain_mode && edit.pan {
+                edit.zoom.pan += bg.drag_delta();
+            }
+            if bg.dragged() && plain_mode && !edit.pan {
                 if let Some((g, p)) = edit.grip.zip(bg.interact_pointer_pos()) {
                     if let Some(b) = found.boxes.get(g.i) {
                         let (c, q) = (centre(b, &v), v.point(p));
@@ -458,12 +511,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             if bg.drag_stopped() {
+                edit.pan = false;
                 edit.drag_new = None;
                 edit.drag = None;
                 edit.grip = None;
             }
             if bg.clicked() && plain_mode && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) {
-                let at = ctx.input(|i| i.pointer.interact_pos()).filter(|p| fit.contains(*p));
+                let at = ctx.input(|i| i.pointer.interact_pos()).filter(|p| vis.contains(*p));
                 if let (true, Some(p), true) = (edit.adding, at, edit.typing.is_none()) {
                     // E5: the click puts a new box here and opens the words field
                     edit.adding = false;
@@ -483,7 +537,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
             }
             if let Some(ls) = &lines {
-                scan::draw(&clip, ls, hover.filter(|p| under.is_none() && fit.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
+                scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
             }
             for (k, n) in edit.added.iter().enumerate() {
                 let r = added_rect(n, &v);
@@ -530,10 +584,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             if let Some((_, b)) = picked_box(edit) {
                 let (corners, turn) = grips(b, &matrix_of(&edit.edits, &b.calls), &v);
                 let top = corners[0].lerp(corners[1], 0.5);
-                painter.line_segment([top, turn], Stroke::new(1.0, theme::ACCENT));
-                painter.circle(turn, HANDLE * 0.6, Color32::WHITE, Stroke::new(1.0, theme::ACCENT));
+                over_area.line_segment([top, turn], Stroke::new(1.0, theme::ACCENT));
+                over_area.circle(turn, HANDLE * 0.6, Color32::WHITE, Stroke::new(1.0, theme::ACCENT));
                 for c in corners {
-                    painter.rect(Rect::from_center_size(c, vec2(HANDLE, HANDLE)), 2.0, Color32::WHITE, Stroke::new(1.0, theme::ACCENT), StrokeKind::Outside);
+                    over_area.rect(Rect::from_center_size(c, vec2(HANDLE, HANDLE)), 2.0, Color32::WHITE, Stroke::new(1.0, theme::ACCENT), StrokeKind::Outside);
                 }
             }
             redact::draw(&clip, &edit.reds, &v);
@@ -594,6 +648,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
             Btn { label: "Undo", icon: None, tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) },
             Btn { label: "Redo", icon: None, tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() },
+            Btn { label: "-", icon: None, tip: "Zoom out (- key, or the mouse wheel over the page)", role: Role::Secondary, enabled: edit.zoom.zoomed() },
+            Btn { label: "Fit", icon: None, tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.zoomed() },
+            Btn { label: "+", icon: None, tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 },
             Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. Apply removes what is under a box from the file (text, hidden text, pictures, lines, links), or stops and says why. Bookmark titles are not changed.", role: Role::Secondary, enabled: found.is_some() },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
@@ -614,6 +671,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     if clicked == Some(2) {
         edit.error = None;
         scan::begin(ctx, &plain, &edit.scan);
+    }
+    if clicked == Some(ZOUT) {
+        edit.zoom_by = 1.0 / STEP;
+    } else if clicked == Some(ZIN) {
+        edit.zoom_by = STEP;
+    } else if clicked == Some(ZFIT) {
+        edit.zoom = Zoom::default();
     }
     if clicked == Some(BLACK) {
         edit.reds.on = !edit.reds.on;
