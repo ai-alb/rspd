@@ -16,6 +16,7 @@ mod ocrbox;
 mod redapply;
 mod redart;
 mod redfont;
+mod redform;
 mod redimg;
 mod redlink;
 mod redpix;
