@@ -14,6 +14,8 @@ pub struct Run {
     pub text: String,
     /// Why this text cannot be edited, `None` = it can.
     pub lock: Option<&'static str>,
+    /// Numbers of the interpreter's glyph run calls this text came from (E2b: they tell which operators draw it).
+    pub calls: Vec<usize>,
 }
 
 /// One paragraph.
@@ -28,6 +30,7 @@ pub struct TextBox {
     /// Lines joined by `\n`.
     pub text: String,
     pub lock: Option<&'static str>,
+    pub calls: Vec<usize>,
 }
 
 /// Runs shown one after the other on the same baseline: closest gap, in sizes.
@@ -59,6 +62,7 @@ fn union(a: &mut Run, b: &Run) {
     a.y1 = a.y1.max(b.y1);
     a.size = a.size.max(b.size);
     a.lock = a.lock.or(b.lock);
+    a.calls.extend_from_slice(&b.calls);
 }
 
 /// Joins the runs that sit on one baseline into lines.
@@ -161,10 +165,11 @@ pub fn boxes(mut ls: Vec<Run>) -> Vec<TextBox> {
                 b.text.push('\n');
                 b.text.push_str(&l.text);
                 b.lock = b.lock.or(l.lock);
+                b.calls.extend_from_slice(&l.calls);
                 *last = l;
             }
             None => {
-                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock };
+                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone() };
                 out.push((b, l));
             }
         }
@@ -179,7 +184,7 @@ mod tests {
     use super::*;
 
     fn run(x0: f32, y0: f32, x1: f32, text: &str) -> Run {
-        Run { x0, y0, x1, y1: y0 + 0.012, size: 0.012, text: text.to_owned(), lock: None }
+        Run { x0, y0, x1, y1: y0 + 0.012, size: 0.012, text: text.to_owned(), lock: None, calls: vec![] }
     }
 
     #[test]

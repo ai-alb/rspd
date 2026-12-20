@@ -5,7 +5,7 @@
 
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::{BfString, WritingMode};
-use hayro::hayro_interpret::kurbo::{BezPath, Point, Rect};
+use hayro::hayro_interpret::kurbo::{Affine, BezPath, Point, Rect};
 use hayro::hayro_interpret::{
     interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache, InterpreterSettings,
     SoftMask, TransformExt,
@@ -31,10 +31,15 @@ pub struct Found {
     pub hidden: usize,
     /// The page has more text than the finder reads: boxes are missing.
     pub truncated: bool,
+    /// Per visible glyph run the page draws, in drawing order: the frame of its first glyph (see `draw_glyph_run`).
+    pub frames: Vec<[f64; 6]>,
+    /// The page's initial transform (user space to device), for the matrices of moved copies.
+    pub init: [f64; 6],
 }
 
 struct Collect {
     runs: Vec<Run>,
+    frames: Vec<[f64; 6]>,
     glyphs: usize,
     hidden: usize,
     truncated: bool,
@@ -59,11 +64,17 @@ impl<'a> Device<'a> for Collect {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
-    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, _: DrawProps<'a>, mode: &DrawMode) {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
         if matches!(mode, DrawMode::Invisible) {
             self.hidden += 1;
             return;
         }
+        // the number of this call among the visible ones (the walk in `walk.rs` counts the same way) and the frame of
+        // its first glyph: text space with the font size taken out, to device space (glyph transform = text to user
+        // space, `props.transform` = user to device, hayro-interpret 0.10.0 `interpret/text.rs`, `context.rs`)
+        let call = self.frames.len();
+        let frame = run.glyphs().first().map_or([0.0; 6], |g| (props.transform * g.transform() * Affine::scale(EM)).as_coeffs());
+        self.frames.push(frame);
         if self.glyphs >= MAX_GLYPHS || self.runs.len() >= MAX_RUNS {
             self.truncated = true;
             return;
@@ -73,7 +84,7 @@ impl<'a> Device<'a> for Collect {
         let (mut text, mut size, mut lock) = (String::new(), 0.0_f64, None);
         for pg in run.glyphs() {
             self.glyphs += 1;
-            let t = pg.transform();
+            let t = props.transform * pg.transform();
             let g: &Glyph<'_> = pg;
             let s = text_of(g);
             let blank = s.chars().all(char::is_whitespace);
@@ -108,9 +119,10 @@ impl<'a> Device<'a> for Collect {
         if x0 > x1 || y0 > y1 || !size.is_finite() || size <= 0.0 || text.trim().is_empty() {
             return;
         }
-        let r = Run { x0: x0 as f32, y0: y0 as f32, x1: x1 as f32, y1: y1 as f32, size: size as f32, text, lock };
-        // a run drawn twice (fill and stroke) is one run
-        if self.runs.last().is_some_and(|p| p.text == r.text && (p.x0 - r.x0).abs() < 0.01 && (p.y0 - r.y0).abs() < 0.01) {
+        let r = Run { x0: x0 as f32, y0: y0 as f32, x1: x1 as f32, y1: y1 as f32, size: size as f32, text, lock, calls: vec![call] };
+        // a run drawn twice (fill and stroke) is one run that knows both calls
+        if let Some(p) = self.runs.last_mut().filter(|p| p.text == r.text && (p.x0 - r.x0).abs() < 0.01 && (p.y0 - r.y0).abs() < 0.01) {
+            p.calls.push(call);
             return;
         }
         self.runs.push(r);
@@ -129,7 +141,7 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
     }
     let cache = InterpreterCache::new();
     let mut ctx = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), &cache, page.xref(), InterpreterSettings::default());
-    let mut dev = Collect { runs: Vec::new(), glyphs: 0, hidden: 0, truncated: false };
+    let mut dev = Collect { runs: Vec::new(), frames: Vec::new(), glyphs: 0, hidden: 0, truncated: false };
     interpret_page(page, &mut ctx, &mut dev);
     // fractions of the page, so the box does not depend on the size it is shown at
     let (fw, fh) = (w, h);
@@ -139,5 +151,5 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
         .map(|r| Run { x0: r.x0 / fw, x1: r.x1 / fw, y0: r.y0 / fh, y1: r.y1 / fh, size: r.size / fh, ..r })
         .collect();
     let boxes = group::boxes(group::lines(runs));
-    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated })
+    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, init: page.initial_transform(true).to_kurbo().as_coeffs() })
 }
