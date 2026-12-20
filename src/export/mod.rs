@@ -14,6 +14,7 @@ pub mod names;
 pub mod orig;
 pub mod outline;
 pub mod pdf;
+pub mod place;
 pub mod render;
 pub mod sink;
 pub mod split;
