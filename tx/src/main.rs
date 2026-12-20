@@ -1,4 +1,4 @@
-//! rstx: text reader helper for rspdf. PP-OCRv6 (ONNX) through oar-ocr, CPU or DirectML GPU.
+//! rstx: text reader helper for rspdf. PP v6 (ONNX) through oar-ocr, CPU or DirectML GPU.
 //! Usage: rstx.exe --models DIR [--size small|medium|tiny] [--device cpu|gpu] [--truth FILE] [--out DIR] IMAGE...
 //! Page n = n-th image. With --truth: CER and words found per page (raw order and column order).
 mod order;
