@@ -204,6 +204,19 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                         // pictures painted under black boxes (R3c): new objects, flate RGB; the old ones are left out by the copier
                         let mut images: Vec<(String, Ref)> = Vec::new();
                         for (k, p) in done.pics.iter().enumerate() {
+                            // a stencil (R6d-2): new 1 bit image mask, the coverage under the boxes is gone
+                            if p.stencil {
+                                let bits = p.alpha.as_ref().map(crate::textedit::stencil_bits).unwrap_or_else(|| Err("A stencil picture lost its data.".to_owned()));
+                                let bits = bits.map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
+                                let (w, h) = p.alpha.as_ref().map_or((0, 0), |a| (a.w, a.h));
+                                let (id, z) = (alloc.next(), imgpage::flate(&bits));
+                                let mut x = out.image_xobject(id, &z);
+                                x.width(w as i32).height(h as i32).bits_per_component(1).image_mask(true);
+                                x.filter(Filter::FlateDecode);
+                                x.finish();
+                                images.push((crate::textedit::new_name(k), id));
+                                continue;
+                            }
                             // transparency (R6d): a new gray soft mask of its own size, painted opaque under the boxes
                             let mask = p.alpha.as_ref().map(|a| {
                                 let (mid, mz) = (alloc.next(), imgpage::flate(&a.data));

@@ -52,8 +52,25 @@ impl<'a> Device<'a> for Grab<'_> {
         if !dev.iter().all(|v| v.is_finite()) || !redimg::over(redimg::unit_box(&dev), self.rects) {
             return;
         }
+        // a stencil (R6d-2): coverage on its own grid, 255 = painted (hayro `image.rs`: the stencil is the mask over a solid paint)
+        if let Image::Stencil(s) = &image {
+            let mut got = None;
+            s.with_stencil(|l, _| got = Some(l), None);
+            let Some(l) = got else {
+                return self.fail("A stencil picture under a black box could not be decoded.");
+            };
+            let (w, h) = (l.width as usize, l.height as usize);
+            if w == 0 || h == 0 || l.data.len() != w.saturating_mul(h) {
+                return self.fail("A stencil picture under a black box has data that does not match its size.");
+            }
+            self.pixels = self.pixels.saturating_add(w.saturating_mul(h));
+            if self.pixels > MAX_PIXELS {
+                return self.fail("The pictures under the black boxes are too big.");
+            }
+            self.pics.push(Pic { dev, w, h, rgb: Vec::new(), alpha: Some(Alpha { w, h, data: l.data }), stencil: true });
+            return;
+        }
         let Image::Raster(r) = image else {
-            self.fail("A stencil picture lies under a black box.");
             return;
         };
         let mut got = None;
@@ -86,7 +103,7 @@ impl<'a> Device<'a> for Grab<'_> {
         if w == 0 || h == 0 || rgb.len() != w * h * 3 {
             return self.fail("A picture under a black box has data that does not match its size.");
         }
-        self.pics.push(Pic { dev, w, h, rgb, alpha });
+        self.pics.push(Pic { dev, w, h, rgb, alpha, stencil: false });
     }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
@@ -116,9 +133,16 @@ pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone,
     }
     let mut pics = redimg::match_up(&sc.hits, dev.pics)?;
     for p in &mut pics {
-        redimg::paint(&mut p.rgb, p.w, p.h, &p.dev, rects)?;
-        if let Some(a) = &mut p.alpha {
-            redimg::paint_alpha(a, &p.dev, rects)?;
+        if p.stencil {
+            let Some(a) = &mut p.alpha else {
+                return Err("A stencil picture under a black box has lost its data.".to_owned());
+            };
+            redimg::paint_mask(a, &p.dev, rects)?;
+        } else {
+            redimg::paint(&mut p.rgb, p.w, p.h, &p.dev, rects)?;
+            if let Some(a) = &mut p.alpha {
+                redimg::paint_alpha(a, &p.dev, rects)?;
+            }
         }
         redimg::verify(p, rects)?;
     }

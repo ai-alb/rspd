@@ -32,7 +32,7 @@ pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
 pub use pics::PicEdit;
 pub use redapply::{cut_words, prove, CallGlyphs};
 pub use redfont::FontCut;
-pub use redimg::{do_names, new_name, Pic};
+pub use redimg::{do_names, new_name, stencil_bits, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
 pub use fontembed::{EditFont, FAMILY_NAMES};

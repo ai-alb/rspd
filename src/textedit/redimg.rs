@@ -143,6 +143,8 @@ pub struct Pic {
     pub rgb: Vec<u8>,
     /// Transparency of the picture (soft mask, mask, colour key), when it has one (R6d).
     pub alpha: Option<Alpha>,
+    /// A stencil (`ImageMask`, R6d-2): `rgb` is empty and `alpha` holds the coverage (255 = painted, 0 = not painted).
+    pub stencil: bool,
 }
 
 /// An 8 bit alpha plane with its own size (a soft mask need not match the picture), first row = top.
@@ -173,6 +175,15 @@ fn for_cells_under(w: usize, h: usize, dev: &Mat, rects: &[Redact], mut f: impl 
 
 /// Makes every alpha pixel under a box fully opaque (the black box must show). Returns the number of pixels set.
 pub fn paint_alpha(a: &mut Alpha, dev: &Mat, rects: &[Redact]) -> Result<usize, String> {
+    fill_alpha(a, dev, rects, 255)
+}
+
+/// Makes every coverage pixel of a stencil under a box 0 (nothing painted there, R6d-2). Returns the number of pixels set.
+pub fn paint_mask(a: &mut Alpha, dev: &Mat, rects: &[Redact]) -> Result<usize, String> {
+    fill_alpha(a, dev, rects, 0)
+}
+
+fn fill_alpha(a: &mut Alpha, dev: &Mat, rects: &[Redact], value: u8) -> Result<usize, String> {
     if a.w == 0 || a.h == 0 || a.data.len() != a.w.checked_mul(a.h).ok_or("The picture is too big.")? {
         return Err("The transparency of a picture has a size that does not match its data.".to_owned());
     }
@@ -182,10 +193,28 @@ pub fn paint_alpha(a: &mut Alpha, dev: &Mat, rects: &[Redact]) -> Result<usize, 
     let mut n = 0;
     let data = &mut a.data;
     for_cells_under(a.w, a.h, dev, rects, |k| {
-        data[k] = 255;
+        data[k] = value;
         n += 1;
     });
     Ok(n)
+}
+
+/// A stencil as PDF sample data (1 bit, rows padded to bytes, first bit = left): bit 0 = painted, 1 = not painted (the
+/// default `/Decode [0 1]`). Coverage below 128 = not painted.
+pub fn stencil_bits(a: &Alpha) -> Result<Vec<u8>, String> {
+    if a.w == 0 || a.h == 0 || a.data.len() != a.w.checked_mul(a.h).ok_or("The picture is too big.")? {
+        return Err("A stencil picture has a size that does not match its data.".to_owned());
+    }
+    let row = a.w.div_ceil(8);
+    let mut out = vec![0u8; row * a.h];
+    for j in 0..a.h {
+        for i in 0..a.w {
+            if a.data[j * a.w + i] < 128 {
+                out[j * row + i / 8] |= 0x80 >> (i % 8);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// How far two matrices may differ and still be the same placement (device points, the unit square is page sized).
@@ -215,6 +244,17 @@ pub fn match_up(hits: &[ImgHit], pics: Vec<Pic>) -> Result<Vec<Pic>, String> {
 
 /// The proof of a painted picture: no pixel whose square meets a box is anything but black. `Err` = why not.
 pub fn verify(p: &Pic, rects: &[Redact]) -> Result<(), String> {
+    if p.stencil {
+        let Some(a) = &p.alpha else {
+            return Err("A painted stencil picture has lost its data.".to_owned());
+        };
+        if !p.rgb.is_empty() || a.w == 0 || a.h == 0 || a.data.len() != a.w * a.h {
+            return Err("A painted stencil picture has data that does not match its size.".to_owned());
+        }
+        let mut bad = false;
+        for_cells_under(a.w, a.h, &p.dev, rects, |k| bad |= a.data[k] != 0);
+        return if bad { Err("A pixel under a black box is still painted by a stencil.".to_owned()) } else { Ok(()) };
+    }
     if p.rgb.len() != p.w * p.h * 3 {
         return Err("A painted picture has data that does not match its size.".to_owned());
     }
@@ -335,7 +375,7 @@ mod tests {
     #[test]
     fn match_up_orders_and_fails_closed() {
         let hit = |x: f64| ImgHit { start: 0, end: 1, name: b"A".to_vec(), dev: [10.0, 0.0, 0.0, 10.0, x, 0.0] };
-        let pic = |x: f64| Pic { dev: [10.0, 0.0, 0.0, 10.0, x, 0.0], w: 1, h: 1, rgb: vec![1, 2, 3], alpha: None };
+        let pic = |x: f64| Pic { dev: [10.0, 0.0, 0.0, 10.0, x, 0.0], w: 1, h: 1, rgb: vec![1, 2, 3], alpha: None, stencil: false };
         let got = match_up(&[hit(5.0), hit(50.0)], vec![pic(50.0), pic(5.0)]).unwrap();
         assert_eq!(got[0].dev[4], 5.0);
         assert_eq!(got[1].dev[4], 50.0);
@@ -346,7 +386,7 @@ mod tests {
     #[test]
     fn verify_accepts_painted_and_refuses_plain() {
         let r = [red(0.0, 0.0, 2.0, 2.0)];
-        let mut p = Pic { dev: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0], w: 4, h: 4, rgb: vec![255; 48], alpha: None };
+        let mut p = Pic { dev: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0], w: 4, h: 4, rgb: vec![255; 48], alpha: None, stencil: false };
         assert!(verify(&p, &r).is_err());
         paint(&mut p.rgb, 4, 4, &p.dev.clone(), &r).unwrap();
         assert!(verify(&p, &r).is_ok());
@@ -357,7 +397,7 @@ mod tests {
         let r = [red(0.0, 0.0, 2.0, 2.0)];
         let dev = [4.0, 0.0, 0.0, 4.0, 0.0, 0.0];
         // alpha plane 2 x 2 for a picture of 4 x 4: one alpha pixel covers 2 x 2 picture pixels
-        let mut p = Pic { dev, w: 4, h: 4, rgb: vec![0; 48], alpha: Some(Alpha { w: 2, h: 2, data: vec![0; 4] }) };
+        let mut p = Pic { dev, w: 4, h: 4, rgb: vec![0; 48], alpha: Some(Alpha { w: 2, h: 2, data: vec![0; 4] }), stencil: false };
         assert!(verify(&p, &r).is_err());
         let n = paint_alpha(p.alpha.as_mut().unwrap(), &dev, &r).unwrap();
         assert_eq!(n, 1);
@@ -366,6 +406,27 @@ mod tests {
         assert_eq!(p.alpha.as_ref().unwrap().data, vec![0, 0, 255, 0]);
         let mut bad = Alpha { w: 2, h: 2, data: vec![0; 3] };
         assert!(paint_alpha(&mut bad, &dev, &r).is_err());
+    }
+
+    #[test]
+    fn stencil_cut_under_box_and_packed() {
+        let r = [red(0.0, 0.0, 2.0, 2.0)];
+        let dev = [4.0, 0.0, 0.0, 4.0, 0.0, 0.0];
+        // 4 x 4 stencil, everything painted
+        let mut p = Pic { dev, w: 4, h: 4, rgb: Vec::new(), alpha: Some(Alpha { w: 4, h: 4, data: vec![255; 16] }), stencil: true };
+        assert!(verify(&p, &r).is_err());
+        let n = paint_mask(p.alpha.as_mut().unwrap(), &dev, &r).unwrap();
+        assert_eq!(n, 4);
+        assert!(verify(&p, &r).is_ok());
+        let a = p.alpha.as_ref().unwrap();
+        // box = bottom left 2 x 2 (rows 2 and 3, columns 0 and 1)
+        assert_eq!(a.data, vec![255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255]);
+        // bit 1 = not painted, first bit = left, rows padded to a byte
+        assert_eq!(stencil_bits(a).unwrap(), vec![0x00, 0x00, 0xC0, 0xC0]);
+        // a stencil with an rgb plane, or a wrong size, is refused
+        p.rgb = vec![0; 3];
+        assert!(verify(&p, &r).is_err());
+        assert!(stencil_bits(&Alpha { w: 2, h: 2, data: vec![0; 3] }).is_err());
     }
 
     #[test]
