@@ -84,6 +84,8 @@ pub struct Copier<'a> {
     shrink: Option<Shrink>,
     /// I14: picture object -> size in points of the biggest place a scan page draws it at (the sharpest need wins).
     sized: HashMap<(u32, i32), (f64, f64)>,
+    /// I14: pictures that a page other than a scan page can draw: kept at full size.
+    blocked: std::collections::HashSet<(u32, i32)>,
 }
 
 /// Hands out object numbers of the output file.
@@ -103,7 +105,7 @@ impl Alloc {
 
 impl<'a> Copier<'a> {
     pub fn new(pdf: &'a Pdf, source_id: u64, scrub: bool, shrink: Option<Shrink>) -> Self {
-        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, scrub, shrink, sized: HashMap::new() }
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, scrub, shrink, sized: HashMap::new(), blocked: Default::default() }
     }
 
     pub fn pdf(&self) -> &'a Pdf {
@@ -242,6 +244,8 @@ impl<'a> Copier<'a> {
                 let (w, h) = (w * k, h * k);
                 let e = self.sized.entry(key).or_insert((w, h));
                 *e = (e.0.max(w), e.1.max(h));
+            } else {
+                self.blocked.extend(super::orig::picture_keys(page));
             }
         }
         let media = page.media_box();
@@ -577,7 +581,7 @@ impl<'a> Copier<'a> {
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref, key: (u32, i32)) {
         let data = s.raw_data();
         // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
-        let plan = self.shrink.zip(self.sized.get(&key).copied());
+        let plan = self.shrink.zip(self.sized.get(&key).copied()).filter(|_| !self.blocked.contains(&key));
         if let Some((cfg, (w_pt, h_pt))) = plan {
             if let Some(new) = shrunk(s, data.len(), w_pt, h_pt, cfg) {
                 let mut w = out.stream(id, &new.data);

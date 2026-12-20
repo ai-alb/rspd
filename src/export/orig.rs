@@ -397,3 +397,28 @@ pub fn sole_picture(page: &Page<'_>) -> Option<((u32, i32), f64, f64)> {
     });
     (complete && images == 1 && !other && drawn == want && size.0 > 0.0 && size.1 > 0.0).then_some((key, size.0, size.1))
 }
+
+/// Every picture object a page can draw: the pictures of its resources and, through forms, of theirs (to `MAX_FORM_DEPTH`).
+/// I14 uses it to keep a picture that a page other than a scan page draws at its full size.
+pub fn picture_keys(page: &Page<'_>) -> Vec<(u32, i32)> {
+    let mut out = Vec::new();
+    let mut seen = Vec::new();
+    keys_of(&page.resources().x_objects, 0, &mut out, &mut seen);
+    out
+}
+
+fn keys_of(xo: &Dict<'_>, depth: usize, out: &mut Vec<(u32, i32)>, seen: &mut Vec<(u32, i32)>) {
+    for (name, _) in xo.entries() {
+        let Some(MaybeRef::Ref(r)) = xo.get_raw::<Object<'_>>(&name) else { continue };
+        let key = (r.obj_number, r.gen_number);
+        let Some(s) = xo.get::<Stream<'_>>(&name) else { continue };
+        if is_name(s.dict(), b"Subtype", b"Image") {
+            out.push(key);
+        } else if depth < MAX_FORM_DEPTH && !seen.contains(&key) && seen.len() < 10_000 {
+            seen.push(key);
+            if let Some(inner) = s.dict().get::<Dict<'_>>(b"Resources").and_then(|r| r.get::<Dict<'_>>(b"XObject")) {
+                keys_of(&inner, depth + 1, out, seen);
+            }
+        }
+    }
+}
