@@ -43,17 +43,27 @@ pub fn plain_page(page: &Page) -> Option<Arc<Page>> {
 /// The room for the picture: 92 % of the width, and the height that is left above the caption and the buttons (the html
 /// stops at 78 % of the height and leaves an empty band below the buttons; the browser limit is gone, v7.0).
 pub fn avail(screen: Rect) -> egui::Vec2 {
-    vec2(screen.width() * 0.92, (screen.height() - (GAP + CAPTION_H + GAP + BUTTON_H) - 16.0).max(1.0))
+    avail_extra(screen, 0.0)
+}
+
+/// As `avail`, with `extra` px more under the caption (the slider row of the straighten tool).
+pub fn avail_extra(screen: Rect, extra: f32) -> egui::Vec2 {
+    vec2(screen.width() * 0.92, (screen.height() - (GAP + CAPTION_H + GAP + BUTTON_H + extra) - 16.0).max(1.0))
 }
 
 /// Where a picture of `w` x `h` px sits in the window, as large as fits in 92 % x 78 % of it with the caption and the
 /// buttons below (the layout of the page preview). Returns the picture box and the y of the caption.
 pub fn layout(ctx: &egui::Context, w: f32, h: f32) -> (Rect, f32) {
+    layout_extra(ctx, w, h, 0.0)
+}
+
+/// As `layout`, with `extra` px of room kept under the caption for a row of its own (straighten slider).
+pub fn layout_extra(ctx: &egui::Context, w: f32, h: f32, extra: f32) -> (Rect, f32) {
     let screen = ctx.content_rect();
-    let avail = avail(screen);
+    let avail = avail_extra(screen, extra);
     let k = (avail.x / w.max(1.0)).min(avail.y / h.max(1.0));
     let size = vec2((w * k).max(1.0), (h * k).max(1.0));
-    let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;
+    let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H + extra;
     let top = (screen.center().y - block / 2.0).max(screen.top() + 4.0);
     let fit = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
     (fit, fit.bottom() + GAP)

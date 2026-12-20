@@ -51,6 +51,9 @@ pub enum Outcome {
     Apply(i16),
 }
 
+/// Height of the slider row between the caption and the buttons.
+const SLIDER_ROW: f32 = 34.0;
+
 /// The picture box `fit` turned clockwise by `angle` degrees about its centre (the canvas keeps its size, like the export).
 fn draw_turned(painter: &egui::Painter, fit: Rect, img: Thumb, angle: f32) {
     let (s, c) = angle.to_radians().sin_cos();
@@ -92,7 +95,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
         return Outcome::Cancel;
     };
     let screen = ctx.content_rect();
-    let (fit, cap_y) = stage::layout(ctx, fw, fh);
+    let (fit, cap_y) = stage::layout_extra(ctx, fw, fh, SLIDER_ROW);
     let (thumb, failed) = stage::want_full(ctx, thumbs, &plain, fit);
 
     // the answer of the automatic finder, once
@@ -142,7 +145,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the straighten tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         // one row lower than the caption: the slider sits between
-        match stage::button_row(ui, screen, cap_y + 34.0, &row) {
+        match stage::button_row(ui, screen, cap_y + SLIDER_ROW, &row) {
             Some(0) => start_auto = true,
             Some(1) => reset = true,
             Some(2) => outcome = Outcome::Apply(crate::straighten::centi(edit.angle)),
