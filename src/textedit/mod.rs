@@ -58,8 +58,9 @@ pub struct Edited {
 pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) -> Result<Edited, String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     // a blank page has no `/Contents`: nothing to cut, but boxes and new text still go on it
-    let content = page.page_stream().unwrap_or(&[]);
-    let mut done = apply::apply(content, &found.frames, &found.init, &edits.boxes)?;
+    // the page's drawing runs closed in `q` ... `Q`: a `cm` it never undoes would move and mirror what is added after it
+    let content = walk::closed(page.page_stream().unwrap_or(&[]));
+    let mut done = apply::apply(&content, &found.frames, &found.init, &edits.boxes)?;
     for n in &edits.added {
         if n.text.trim().is_empty() || !n.size.is_finite() || n.size <= 0.0 {
             continue;
@@ -84,7 +85,7 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
 /// `Err` = why this page cannot be cleaned: never a half cut.
 pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<(Vec<u8>, Vec<CallGlyphs>, Vec<FontCut>), String> {
     let found = find(page).ok_or("The page has no usable size.")?;
-    let stream = page.page_stream().unwrap_or(&[]);
+    let stream = walk::closed(page.page_stream().unwrap_or(&[]));
     let stream: &[u8] = &stream;
     let w = walk::walk(stream);
     let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;

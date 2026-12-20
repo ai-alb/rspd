@@ -171,6 +171,32 @@ pub fn walk(d: &[u8]) -> Walk {
     Walk { shows, hidden, has_do, dos }
 }
 
+/// `d` wrapped so that nothing it leaves behind (a `cm` never undone, a clip, colours, an unclosed `q`) reaches what is
+/// appended after it: the page's own drawing runs inside `q` ... `Q`, and every `q` it left open is closed. Copies, new
+/// text and black boxes are computed from the page's initial transform, so they must be drawn in that state. Empty
+/// content stays empty.
+pub fn closed(d: &[u8]) -> Vec<u8> {
+    if d.iter().all(u8::is_ascii_whitespace) {
+        return d.to_vec();
+    }
+    let mut depth = 0usize;
+    for i in lex::parse(d) {
+        match i.op.as_slice() {
+            b"q" => depth += 1,
+            b"Q" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(d.len() + 8 + 2 * depth);
+    out.extend_from_slice(b"q\n");
+    out.extend_from_slice(d);
+    out.push(b'\n');
+    for _ in 0..=depth {
+        out.extend_from_slice(b"Q\n");
+    }
+    out
+}
+
 /// A copy of text to draw at the end of the page: the operator `show` of the walk, with the matrix that puts it where
 /// the first glyph of the run goes (`ctm` = the six numbers of a `cm`, built by the caller from the glyph transform).
 pub struct Copy {
@@ -262,6 +288,16 @@ mod tests {
         assert_eq!(&d[v.0..v.1], b"0 g");
         assert_eq!(w.dos[1].name, b"Im1".to_vec());
         assert!(w.dos[1].val.is_none());
+    }
+
+    #[test]
+    fn closed_wraps_and_closes_open_q() {
+        assert_eq!(closed(b"1 0 0 -1 0 792 cm BT ET"), b"q\n1 0 0 -1 0 792 cm BT ET\nQ\n".to_vec());
+        assert_eq!(closed(b"q q 1 0 0 1 5 5 cm Q"), b"q\nq q 1 0 0 1 5 5 cm Q\nQ\nQ\n".to_vec());
+        // a stray Q does not count below zero
+        assert_eq!(closed(b"Q Q"), b"q\nQ Q\nQ\n".to_vec());
+        assert!(closed(b"  \n").iter().all(u8::is_ascii_whitespace));
+        assert!(closed(b"").is_empty());
     }
 
     #[test]
