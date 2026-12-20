@@ -136,13 +136,13 @@ impl Page {
     }
 
     /// A new page of the same PDF page with its text boxes edited (`None` = the page as it is), same straightening, new id and
-    /// own thumbnail key. `None` unless this is a PDF page.
+    /// own thumbnail key. `None` unless this is a PDF page without a crop (`keep`): the two do not combine yet, the text tool
+    /// works on the whole page.
     pub fn with_edits(&self, id: u64, edits: Option<Arc<TextEdits>>) -> Option<Self> {
-        if !matches!(self.src, PageSrc::Pdf { .. }) {
+        if !matches!(self.src, PageSrc::Pdf { .. }) || self.keep.is_some() {
             return None;
         }
         let mut page = Self::new(id, self.src.clone(), self.w, self.h);
-        page.keep = self.keep;
         page.skew = self.skew;
         page.edits = edits;
         Some(page)

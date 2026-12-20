@@ -17,6 +17,7 @@ use libjpeg_turbo_rs::{Decoder, PixelFormat, ScalingFactor};
 
 use crate::io::imghead::{ImgInfo, ImgKind};
 use crate::model::crop::Crop;
+use crate::model::keep::Keep;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -265,12 +266,13 @@ fn make(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
 fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     match &page.src {
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } if page.edits.is_none() => pdf_thumb(pdf, *index, bucket, page.skew_deg()),
+            SourceKind::Pdf { pdf, .. } if page.edits.is_none() => pdf_thumb(pdf, *index, bucket, page.skew_deg(), page.keep.as_ref()),
             // a page with text edits is drawn from the one-page file the export would write
             SourceKind::Pdf { .. } => {
                 let bytes = crate::export::onepage::bytes(page).ok()?;
                 let one = Pdf::new_with_password(Arc::new(bytes), "").ok()?;
-                pdf_thumb(&one, 0, bucket, page.skew_deg())
+                // text edits and a crop do not combine (`Page::with_edits`), so `keep` is none here
+                pdf_thumb(&one, 0, bucket, page.skew_deg(), None)
             }
             SourceKind::Image { .. } => None,
         },
@@ -282,8 +284,9 @@ fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
-/// The page on white, `bucket` pixels wide, straightened by `skew` degrees (the corners it uncovers are white).
-fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32, skew: f32) -> Option<(u32, u32, Vec<u8>)> {
+/// The page on white, `bucket` pixels wide, only `keep` of it when a part is kept (I12), straightened by `skew` degrees (the
+/// corners it uncovers are white).
+fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32, skew: f32, keep: Option<&Keep>) -> Option<(u32, u32, Vec<u8>)> {
     let pages = pdf.pages();
     let page = pages.get(index)?;
     let (w, h) = page.render_dimensions();
@@ -291,7 +294,9 @@ fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32, skew: f32) -> Option<(u32, u3
     if !(w >= 1.0 && h >= 1.0) {
         return None;
     }
-    let scale = (bucket as f32 / w).min(MAX_SIDE / w.max(h));
+    // the whole page is drawn, so that the part kept gets the `bucket` width (the share of the page it is)
+    let part_w = keep.map_or(w, |k| w * k.w / k.fw.max(1e-6)).max(1.0);
+    let scale = (bucket as f32 / part_w).min(MAX_SIDE / w.max(h));
     let cache = RenderCache::new();
     let pixmap = render(
         page,
@@ -305,6 +310,15 @@ fn pdf_thumb(pdf: &Pdf, index: usize, bucket: u32, skew: f32) -> Option<(u32, u3
         return None;
     }
     let data = pixmap.data_as_u8_slice().to_vec();
+    let (pw, ph, data) = match keep {
+        Some(k) => {
+            let (x, y, cw, ch) = k.px(pw, ph);
+            let whole = image::RgbaImage::from_raw(pw, ph, data)?;
+            let part = image::imageops::crop_imm(&whole, x, y, cw, ch).to_image();
+            (part.width(), part.height(), part.into_raw())
+        }
+        None => (pw, ph, data),
+    };
     if skew == 0.0 {
         return Some((pw, ph, data));
     }

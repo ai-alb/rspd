@@ -4,6 +4,7 @@
 use hayro_syntax::page::{Page, Rotation};
 
 use super::pdf::{page_dims, resizes, Options};
+use crate::model::keep::Keep;
 
 pub(super) fn degrees(r: Rotation) -> i32 {
     match r {
@@ -33,18 +34,24 @@ impl Place {
     }
 }
 
-/// `None` when the pages keep their size and are not straightened (option off, a picture-fit size, or a page without a
-/// usable box). `skew` = straightening turn in degrees, clockwise, about the middle of the shown page (0 = none).
-pub fn place(page: &Page<'_>, own: u16, o: &Options, skew: f32) -> Option<Place> {
+/// `Ok(None)` when the pages keep their size and are not straightened or cropped (option off, a picture-fit size, or a page
+/// without a usable box). `skew` = straightening turn in degrees, clockwise, about the middle of the shown page (0 = none).
+/// `keep` = the part of the page that stays (I12, hide mode): the page box shrinks to it and the rest is clipped, the content
+/// outside stays in the file. `Err` only when `keep` cannot be used (never dropped silently).
+pub fn place(page: &Page<'_>, own: u16, o: &Options, skew: f32, keep: Option<&Keep>) -> Result<Option<Place>, String> {
     let resized = resizes(o);
     let skew = if skew.is_finite() { skew } else { 0.0 };
-    if !resized && skew == 0.0 {
-        return None;
+    if !resized && skew == 0.0 && keep.is_none() {
+        return Ok(None);
     }
     let b = page.intersected_crop_box();
-    let (x0, y0, bw, bh) = (b.x0, b.y0, b.width(), b.height());
+    let (mut x0, mut y0, mut bw, mut bh) = (b.x0, b.y0, b.width(), b.height());
     if !(bw > 0.001 && bh > 0.001 && bw < 1e7 && bh < 1e7 && x0.abs() < 1e7 && y0.abs() < 1e7) {
-        return None;
+        return if keep.is_some() { Err("The page has no usable size to crop.".to_owned()) } else { Ok(None) };
+    }
+    if let Some(k) = keep {
+        let part = k.user_box([x0, y0, bw, bh], degrees(page.rotation())).ok_or_else(|| "The cropped part of the page is empty.".to_owned())?;
+        [x0, y0, bw, bh] = part;
     }
     let t = (degrees(page.rotation()) + i32::from(own)).rem_euclid(360);
     let (vw, vh) = if t == 90 || t == 270 { (bh, bw) } else { (bw, bh) };
@@ -53,7 +60,7 @@ pub fn place(page: &Page<'_>, own: u16, o: &Options, skew: f32) -> Option<Place>
     // the scale does not depend on `UserUnit`: it only scales the page size, which cancels out
     let k = ((pw - 2.0 * margin) / vw).min((ph - 2.0 * margin) / vh);
     if !(k > 0.0 && k.is_finite()) {
-        return None;
+        return if keep.is_some() { Err("The cropped part of the page has no usable size.".to_owned()) } else { Ok(None) };
     }
     let [a, b2, c, d, e, f] = match t {
         90 => [0.0, -1.0, 1.0, 0.0, -y0, bw + x0],
@@ -65,7 +72,7 @@ pub fn place(page: &Page<'_>, own: u16, o: &Options, skew: f32) -> Option<Place>
     if skew != 0.0 {
         m = turn_about(m, f64::from(skew), pw / 2.0, ph / 2.0);
     }
-    Some(Place { w: pw as f32, h: ph as f32, resized, m, bx: [x0, y0, bw, bh] })
+    Ok(Some(Place { w: pw as f32, h: ph as f32, resized, m, bx: [x0, y0, bw, bh] }))
 }
 
 /// The matrix `m` followed by a clockwise turn of `deg` degrees about (`cx`, `cy`) (PDF y points up, so clockwise is

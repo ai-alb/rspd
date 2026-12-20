@@ -31,6 +31,43 @@ impl Keep {
         }
         Some(Self { x: left, y: top, w: right - left, h: bottom - top, fw, fh })
     }
+
+    /// The kept part on a picture of the whole page that is `w` x `h` px: left, top, width, height in pixels, inside the
+    /// picture, at least 1 px each.
+    pub fn px(&self, w: u32, h: u32) -> (u32, u32, u32, u32) {
+        let (w, h) = (w.max(1), h.max(1));
+        let sx = f64::from(w) / f64::from(self.fw).max(1e-6);
+        let sy = f64::from(h) / f64::from(self.fh).max(1e-6);
+        let x0 = (f64::from(self.x) * sx).round().clamp(0.0, f64::from(w - 1)) as u32;
+        let y0 = (f64::from(self.y) * sy).round().clamp(0.0, f64::from(h - 1)) as u32;
+        let x1 = (f64::from(self.x + self.w) * sx).round().clamp(f64::from(x0 + 1), f64::from(w)) as u32;
+        let y1 = (f64::from(self.y + self.h) * sy).round().clamp(f64::from(y0 + 1), f64::from(h)) as u32;
+        (x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /// The kept part in the user space of the source page: `b` = x0, y0, width, height of its crop box, `rot` = the page's own
+    /// /Rotate in degrees (0, 90, 180, 270). The answer has the same shape. `None` when it comes out empty or not finite.
+    /// The part is a share of the whole page (`x / fw` ...), so it holds whatever unit the size was measured in.
+    pub fn user_box(&self, b: [f64; 4], rot: i32) -> Option<[f64; 4]> {
+        let [x0, y0, bw, bh] = b;
+        let rot = rot.rem_euclid(360);
+        // the page as shown: crop box turned by /Rotate
+        let (sw, sh) = if rot == 90 || rot == 270 { (bh, bw) } else { (bw, bh) };
+        let (fw, fh) = (f64::from(self.fw).max(1e-6), f64::from(self.fh).max(1e-6));
+        let (left, right) = (f64::from(self.x) / fw * sw, f64::from(self.x + self.w) / fw * sw);
+        let (top, bottom) = (f64::from(self.y) / fh * sh, f64::from(self.y + self.h) / fh * sh);
+        // a point of the shown page (x right, y down from its top left corner) in user space (y up)
+        let at = |sx: f64, sy: f64| match rot {
+            90 => (x0 + sy, y0 + sx),
+            180 => (x0 + bw - sx, y0 + sy),
+            270 => (x0 + bw - sy, y0 + bh - sx),
+            _ => (x0 + sx, y0 + bh - sy),
+        };
+        let (ax, ay) = at(left, top);
+        let (cx, cy) = at(right, bottom);
+        let out = [ax.min(cx), ay.min(cy), (ax - cx).abs(), (ay - cy).abs()];
+        (out.iter().all(|v| v.is_finite()) && out[2] > 1e-3 && out[3] > 1e-3).then_some(out)
+    }
 }
 
 #[cfg(test)]
@@ -48,6 +85,44 @@ mod tests {
         let k = Keep::new(300.0, 500.0, 100.0, 50.0, 600.0, 800.0).unwrap();
         assert_eq!((k.x, k.y, k.w, k.h), (100.0, 50.0, 200.0, 450.0));
         assert_eq!((k.fw, k.fh), (600.0, 800.0));
+    }
+
+    #[test]
+    fn pixels_of_the_part() {
+        let k = Keep::new(100.0, 50.0, 300.0, 350.0, 600.0, 800.0).unwrap();
+        // the same page drawn at half size: 300 x 400 px
+        assert_eq!(k.px(300, 400), (50, 25, 100, 150));
+        // never empty, never outside
+        let tiny = Keep::new(599.0, 799.0, 600.0, 800.0, 600.0, 800.0).unwrap();
+        let (x, y, w, h) = tiny.px(30, 40);
+        assert!(w >= 1 && h >= 1 && x + w <= 30 && y + h <= 40);
+    }
+
+    #[test]
+    fn user_box_for_each_page_turn() {
+        // crop box 10, 20, 600 x 800; keep 100, 50 .. 300, 350 of the page as shown
+        let b = [10.0, 20.0, 600.0, 800.0];
+        let k = Keep::new(100.0, 50.0, 300.0, 350.0, 600.0, 800.0).unwrap();
+        let got = k.user_box(b, 0).unwrap();
+        assert_eq!(got, [110.0, 20.0 + 800.0 - 350.0, 200.0, 300.0]);
+        // turned 180: the part comes from the other corner
+        let got = k.user_box(b, 180).unwrap();
+        assert_eq!(got, [10.0 + 600.0 - 300.0, 20.0 + 50.0, 200.0, 300.0]);
+        // turned 90 (shown 800 x 600): shown x runs up the page, shown y runs right
+        let k90 = Keep::new(100.0, 50.0, 300.0, 350.0, 800.0, 600.0).unwrap();
+        let got = k90.user_box(b, 90).unwrap();
+        assert_eq!(got, [10.0 + 50.0, 20.0 + 100.0, 300.0, 200.0]);
+        // turned 270: shown x runs down the page, shown y runs left
+        let got = k90.user_box(b, 270).unwrap();
+        assert_eq!(got, [10.0 + 600.0 - 350.0, 20.0 + 800.0 - 300.0, 300.0, 200.0]);
+    }
+
+    #[test]
+    fn user_box_follows_the_share_not_the_unit() {
+        // the size was measured in other units than the crop box: the part is the same share of the page
+        let k = Keep::new(0.0, 0.0, 150.0, 200.0, 300.0, 400.0).unwrap();
+        let got = k.user_box([0.0, 0.0, 600.0, 800.0], 0).unwrap();
+        assert_eq!(got, [0.0, 400.0, 300.0, 400.0]);
     }
 
     #[test]

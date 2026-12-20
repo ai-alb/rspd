@@ -28,8 +28,8 @@ pub fn facts(page: &Page, own: u16) -> Facts {
                 match pages.get(*index) {
                     Some(p) => {
                         let (pic, native) = orig::picture_facts(p);
-                        // a straightened page is no longer the stored picture
-                        let raw = if page.skew == 0 { orig::raw_jpeg(p).map(|bytes| bytes.len() as u64) } else { None };
+                        // a straightened or cropped page is no longer the stored picture
+                        let raw = if page.skew == 0 && page.keep.is_none() { orig::raw_jpeg(p).map(|bytes| bytes.len() as u64) } else { None };
                         What::Pdf { pic, native, raw }
                     }
                     None => What::Pdf { pic: None, native: None, raw: None },
@@ -39,7 +39,7 @@ pub fn facts(page: &Page, own: u16) -> Facts {
         },
     };
     // a cropped or straightened picture is never saved as the file it is; a turned one only by the lossless turn (R58)
-    Facts { what, w, h, turned: own % 360 != 0, crop: page.crop.is_some() || page.skew != 0 }
+    Facts { what, w, h, turned: own % 360 != 0, crop: page.crop.is_some() || page.keep.is_some() || page.skew != 0 }
 }
 
 /// Facts of every page, `None` when `stop` says so.

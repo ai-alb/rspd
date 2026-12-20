@@ -16,6 +16,7 @@ use super::webp;
 use crate::io::imghead::ImgKind;
 use crate::io::orient;
 use crate::model::crop::Crop;
+use crate::model::keep::Keep;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -95,8 +96,8 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
             }
         }
     }
-    // a PDF page that is one plain JPEG: the picture's own bytes
-    if st.format == Format::Originals && !turned && page.skew == 0 {
+    // a PDF page that is one plain JPEG: the picture's own bytes (not when only a part of the page is kept)
+    if st.format == Format::Originals && !turned && page.skew == 0 && page.keep.is_none() {
         if let Some(bytes) = raw_jpeg(page) {
             return Ok(Made { bytes, rendered: false, pixels: 0 });
         }
@@ -116,7 +117,7 @@ fn shown_rgb(page: &Page, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
     Ok(match &page.src {
         PageSrc::Blank { .. } => blank_image(page, own, dpi),
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, dpi, page.skew_deg())?,
+            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, dpi, page.skew_deg(), page.keep.as_ref())?,
             SourceKind::Image { .. } => return Err("The page has no source.".to_owned()),
         },
         PageSrc::Image { source } => match &source.kind {
@@ -161,8 +162,9 @@ fn blank_image(page: &Page, own: u16, dpi: Dpi) -> RgbImage {
     RgbImage::from_pixel(pw, ph, Rgb([255, 255, 255]))
 }
 
-/// The page as a picture, turned by `own`, then straightened by `skew` degrees about its middle (white corners).
-fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32) -> Result<RgbImage, String> {
+/// The page as a picture, `keep` cut out (I12 crop of a PDF page), turned by `own`, then straightened by `skew` degrees about
+/// its middle (white corners). The sharpness follows the kept part, the whole page stays inside the size limits.
+fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32, keep: Option<&Keep>) -> Result<RgbImage, String> {
     let pages = pdf.pages();
     let page = pages.get(index).ok_or_else(|| "The page was not found in its file.".to_owned())?;
     let (w, h) = page.render_dimensions();
@@ -172,8 +174,11 @@ fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32) -> Result<R
         return Err("The page has no size.".to_owned());
     }
     let (tw, th) = turned_size(w, h, own);
+    // the part that is kept, as a share of the whole page (the sharpness is worked out on it)
+    let (kw, kh) = keep.map_or((w, h), |k| (w * f64::from(k.w) / f64::from(k.fw).max(1e-6), h * f64::from(k.h) / f64::from(k.fh).max(1e-6)));
+    let (ktw, kth) = turned_size(kw.max(1.0), kh.max(1.0), own);
     let native = if matches!(dpi, Dpi::Full) { orig::native_scale(page) } else { None };
-    let sc = imgs::pdf_scale(dpi, tw, th, native) as f32;
+    let sc = imgs::fit_scale(imgs::pdf_scale(dpi, ktw, kth, native), tw, th) as f32;
     let cache = RenderCache::new();
     let pixmap = render(
         page,
@@ -201,6 +206,13 @@ fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32) -> Result<R
     }
     rgb.truncate(n * 3);
     let img = RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| "The page came out damaged.".to_owned())?;
+    let img = match keep {
+        Some(k) => {
+            let (x, y, cw, ch) = k.px(pw, ph);
+            imageops::crop_imm(&img, x, y, cw, ch).to_image()
+        }
+        None => img,
+    };
     let img = turn(img, own);
     if skew == 0.0 {
         return Ok(img);

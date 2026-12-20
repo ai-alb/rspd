@@ -97,14 +97,14 @@ pub fn find(model: Model, gpu: bool) -> Result<Cfg, String> {
     }
 }
 
-/// A page that should get a text layer: a picture, or a PDF page without text of its own. PDF pages that are resized
-/// or straightened get none (pdf.rs writes no layer for them), and pages with text keep theirs.
+/// A page that should get a text layer: a picture, or a PDF page without text of its own. PDF pages that are resized,
+/// straightened or cropped get none (pdf.rs writes no layer for them), and pages with text keep theirs.
 fn wants(page: &Page, o: &Options) -> bool {
     match &page.src {
         PageSrc::Blank { .. } => false,
         PageSrc::Image { .. } => true,
         PageSrc::Pdf { source, index } => {
-            if page.skew != 0 || pdf::resizes(o) {
+            if page.skew != 0 || page.keep.is_some() || pdf::resizes(o) {
                 return false;
             }
             let SourceKind::Pdf { pdf, .. } = &source.kind else { return false };
