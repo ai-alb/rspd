@@ -11,6 +11,8 @@ mod group;
 mod lex;
 #[allow(dead_code)]
 mod walk;
+#[allow(dead_code)] // used by the OCR boxes of the tool (E6b2)
+mod ocrbox;
 #[allow(dead_code)]
 mod typeset;
 mod xform;
