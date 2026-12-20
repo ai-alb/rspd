@@ -31,13 +31,21 @@ impl TextEdit {
     /// Notes that box `i` is being changed (`t0` = its matrix now). A box that already has a ghost keeps the first one:
     /// the picture still shows it there. No ghost when `ok` is false (see `ghostable`) or the glyphs cannot be cut out
     /// (no pixels, a busy background): the picture is asked for again while the drag goes on.
-    pub(super) fn hold(&mut self, ctx: &egui::Context, px: Option<&Pixels>, b: &TextBox, i: usize, t0: Mat, ok: bool, v: &View) {
+    pub(super) fn hold(&mut self, ctx: &egui::Context, px: Option<&Pixels>, found: &Found, b: &TextBox, i: usize, t0: Mat, ok: bool, v: &View) {
         if !ok || self.ghosts.iter().any(|g| g.i == i) {
             return;
         }
         let (r, pad) = (bounds(b, v), v.pad());
         let local = [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)];
-        if let Some(cut) = px.and_then(|px| cut_out(ctx, px, local.map(|p| textedit::map(&t0, p)), v)) {
+        // only what lies in the boxes of the glyphs can be ink: a fill or a line beside the text is not cut out with it
+        let mask: Vec<[(f64, f64); 4]> = b
+            .calls
+            .iter()
+            .filter_map(|c| found.calls.get(*c))
+            .flat_map(|c| c.glyphs.iter())
+            .map(|g| [(g.rect[0], g.rect[1]), (g.rect[2], g.rect[1]), (g.rect[2], g.rect[3]), (g.rect[0], g.rect[3])].map(|p| textedit::map(&t0, p)))
+            .collect();
+        if let Some(cut) = px.and_then(|px| cut_out(ctx, px, local.map(|p| textedit::map(&t0, p)), &mask, v)) {
             self.ghosts.push(Ghost { i, t0, cut });
         }
     }
@@ -76,7 +84,7 @@ impl TextEdit {
         let pad = v.pad();
         let (w, h) = (n.width, rows(n) * n.size * 1.2);
         let from = [(-pad, -pad), (w + pad, -pad), (w + pad, h + pad), (-pad, h + pad)].map(|p| (at.0 + p.0, at.1 + p.1));
-        if let Some(cut) = px.and_then(|px| cut_out(ctx, px, from, v)) {
+        if let Some(cut) = px.and_then(|px| cut_out(ctx, px, from, &[], v)) {
             self.ghost_new.push(GhostNew { k, at, cut });
         }
     }
@@ -110,6 +118,24 @@ fn paint(painter: &egui::Painter, cut: &Cut, old: [(f64, f64); 4], new: [(f64, f
     }
 }
 
+/// Is `p` in the convex quadrilateral `q` (either winding)?
+fn in_quad(q: &[(f64, f64); 4], p: (f64, f64)) -> bool {
+    let mut sign = 0.0_f64;
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) % 4]);
+        let c = (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+        if c == 0.0 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = c;
+        } else if sign * c < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Smallest difference from the paper colour that counts as glyph, and the difference that counts as full ink.
 const MIN_DIFF: i32 = 14;
 const FULL_DIFF: i32 = 200;
@@ -118,9 +144,11 @@ const BUSY: f64 = 0.6;
 /// Largest rectangle cut out, in pixels.
 const MAX_AREA: u64 = 16_000_000;
 
-/// Cuts the glyphs out of the rectangle that `from` (page points) covers in `px`. `None` when the rectangle is empty or
+/// Cuts the glyphs out of the rectangle that `from` (page points) covers in `px`. With `mask` (the boxes of the glyphs, page
+/// points) only pixels inside them can be ink and the paper colour is the commonest colour inside them (a fill behind the text
+/// is paper then, and is not copied). `None` when the rectangle is empty or
 /// huge, or its background is not one plain colour.
-fn cut_out(ctx: &egui::Context, px: &Pixels, from: [(f64, f64); 4], v: &View) -> Option<Cut> {
+fn cut_out(ctx: &egui::Context, px: &Pixels, from: [(f64, f64); 4], mask: &[[(f64, f64); 4]], v: &View) -> Option<Cut> {
     let (w, h) = (px.w as usize, px.h as usize);
     if w == 0 || h == 0 || px.rgba.len() != w * h * 4 {
         return None;
@@ -142,7 +170,22 @@ fn cut_out(ctx: &egui::Context, px: &Pixels, from: [(f64, f64); 4], v: &View) ->
         let k = (y * w + x) * 4;
         [i32::from(px.rgba[k]), i32::from(px.rgba[k + 1]), i32::from(px.rgba[k + 2])]
     };
-    // the paper colour: the commonest colour on the border of the rectangle
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut inside = vec![mask.is_empty(); cw * ch];
+    for q in mask {
+        let xs = q.iter().map(|p| p.0 * sx);
+        let ys = q.iter().map(|p| p.1 * sy);
+        let (qx0, qx1) = (xs.clone().fold(f64::MAX, f64::min).floor().max(x0 as f64) as usize, xs.fold(f64::MIN, f64::max).ceil().min(x1 as f64) as usize);
+        let (qy0, qy1) = (ys.clone().fold(f64::MAX, f64::min).floor().max(y0 as f64) as usize, ys.fold(f64::MIN, f64::max).ceil().min(y1 as f64) as usize);
+        for y in qy0..qy1 {
+            for x in qx0..qx1 {
+                if in_quad(q, ((x as f64 + 0.5) / sx, (y as f64 + 0.5) / sy)) {
+                    inside[(y - y0) * cw + (x - x0)] = true;
+                }
+            }
+        }
+    }
+    // the paper colour: the commonest colour on the border of the rectangle (with a mask: inside the glyph boxes)
     let mut votes: std::collections::HashMap<[i32; 3], (u32, [i64; 3])> = std::collections::HashMap::new();
     let mut vote = |c: [i32; 3]| {
         let e = votes.entry([c[0] >> 3, c[1] >> 3, c[2] >> 3]).or_insert((0, [0; 3]));
@@ -151,17 +194,26 @@ fn cut_out(ctx: &egui::Context, px: &Pixels, from: [(f64, f64); 4], v: &View) ->
             e.1[k] += i64::from(c[k]);
         }
     };
-    for x in x0..x1 {
-        vote(at(x, y0));
-        vote(at(x, y1 - 1));
-    }
-    for y in y0..y1 {
-        vote(at(x0, y));
-        vote(at(x1 - 1, y));
+    if mask.is_empty() {
+        for x in x0..x1 {
+            vote(at(x, y0));
+            vote(at(x, y1 - 1));
+        }
+        for y in y0..y1 {
+            vote(at(x0, y));
+            vote(at(x1 - 1, y));
+        }
+    } else {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if inside[(y - y0) * cw + (x - x0)] {
+                    vote(at(x, y));
+                }
+            }
+        }
     }
     let (n, sum) = votes.values().max_by_key(|e| e.0).map(|e| (i64::from(e.0), e.1))?;
     let bg = [(sum[0] / n) as i32, (sum[1] / n) as i32, (sum[2] / n) as i32];
-    let (cw, ch) = (x1 - x0, y1 - y0);
     let mut text = Vec::with_capacity(cw * ch * 4);
     let mut erase = Vec::with_capacity(cw * ch * 4);
     let mut ink = 0usize;
@@ -169,7 +221,7 @@ fn cut_out(ctx: &egui::Context, px: &Pixels, from: [(f64, f64); 4], v: &View) ->
         for x in x0..x1 {
             let c = at(x, y);
             let d = (c[0] - bg[0]).abs().max((c[1] - bg[1]).abs()).max((c[2] - bg[2]).abs());
-            let a = if d < MIN_DIFF { 0 } else { (d * 255 / FULL_DIFF).min(255) };
+            let a = if d < MIN_DIFF || !inside[(y - y0) * cw + (x - x0)] { 0 } else { (d * 255 / FULL_DIFF).min(255) };
             if a > 0 {
                 ink += 1;
             }

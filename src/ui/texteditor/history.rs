@@ -47,6 +47,33 @@ pub(super) fn kept(edits: Option<&Arc<TextEdits>>, base: Snap) -> Option<Hist> {
     Some(h.clone().rebased(base))
 }
 
+/// Histories of pages that Apply left with no edits at all (everything was taken back): such a page has no `TextEdits` to know it
+/// by, so it is known by its place in its file, `(source id, page number)`. Without this the steps were lost, and the way back
+/// was the undo of the main window.
+static KEPT_PLAIN: Mutex<Vec<((u64, usize), Hist)>> = Mutex::new(Vec::new());
+
+fn place(page: &Page) -> Option<(u64, usize)> {
+    Some((page.source()?.id, page.pdf_page_no()?))
+}
+
+/// Keeps `hist` for the page `page` (as the tool read it) when Apply leaves it with no edits; with edits the entry of the place is dropped.
+pub(super) fn keep_plain(page: &Page, edits: Option<&Arc<TextEdits>>, hist: &Hist) {
+    let Some(at) = place(page) else { return };
+    let mut list = KEPT_PLAIN.lock().unwrap_or_else(PoisonError::into_inner);
+    list.retain(|(k, _)| *k != at);
+    if edits.is_none() && hist.can_undo(&hist.base) {
+        list.insert(0, (at, hist.clone()));
+        list.truncate(KEPT_MAX);
+    }
+}
+
+/// The history kept for a page with no edits, with `base` as its present state.
+pub(super) fn kept_plain(page: &Page, base: Snap) -> Option<Hist> {
+    let at = place(page)?;
+    let list = KEPT_PLAIN.lock().unwrap_or_else(PoisonError::into_inner);
+    list.iter().find(|(k, _)| *k == at).map(|(_, h)| h.clone().rebased(base))
+}
+
 /// The steps taken so far and the state they lead to.
 #[derive(Clone, Default)]
 pub(super) struct Hist {

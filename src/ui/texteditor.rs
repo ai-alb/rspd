@@ -104,7 +104,7 @@ impl TextEdit {
         reds.on = black;
         let live = Live::new(&plain);
         let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), ghost_new: Vec::new(), black };
-        me.hist = history::kept(page.edits.as_ref(), me.snap()).unwrap_or_else(|| Hist::new(me.snap()));
+        me.hist = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) }.unwrap_or_else(|| Hist::new(me.snap()));
         Some(me)
     }
 }
@@ -466,7 +466,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
                         let corner = handles.as_ref().map_or(0, |g| cursor::nearest(g, p));
                         let t0 = matrix_of(&edit.edits, &b.calls);
-                        edit.hold(ctx, px.as_deref(), b, i, t0, ghost::ghostable(found, b), &v);
+                        edit.hold(ctx, px.as_deref(), found, b, i, t0, ghost::ghostable(found, b), &v);
                         edit.grip = Some(Grip { handle, i, from, start, corner });
                         edit.error = None;
                     } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
@@ -482,7 +482,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
                         if let Some((i, b)) = edit.drag.and_then(|i| found.boxes.get(i).map(|b| (i, b))) {
                             let t0 = matrix_of(&edit.edits, &b.calls);
-                            edit.hold(ctx, px.as_deref(), b, i, t0, ghost::ghostable(found, b), &v);
+                            edit.hold(ctx, px.as_deref(), found, b, i, t0, ghost::ghostable(found, b), &v);
                             edit.picked = edit.drag;
                             edit.error = None;
                         }
@@ -798,6 +798,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         match made.as_ref().map_or(Ok(()), |m| check(&plain, m)) {
             Ok(()) => {
                 history::keep(made.as_ref(), &edit.hist);
+                history::keep_plain(&plain, made.as_ref(), &edit.hist);
                 outcome = Outcome::Apply(made);
             }
             Err(why) => edit.error = Some(why),
