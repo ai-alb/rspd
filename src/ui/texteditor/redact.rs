@@ -24,6 +24,11 @@ impl Reds {
         Self { list, ..Self::default() }
     }
 
+    /// True while a box is being drawn by a drag.
+    pub fn drawing(&self) -> bool {
+        self.from.is_some()
+    }
+
     /// Removes the picked box.
     pub fn remove(&mut self) {
         if let Some(k) = self.picked.filter(|k| *k < self.list.len()) {

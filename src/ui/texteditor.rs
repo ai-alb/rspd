@@ -16,9 +16,11 @@ use crate::model::source::SourceKind;
 use crate::textedit::{self, Align, BoxEdit, Found, Mat, NewBox, Pose, TextBox, TextEdits};
 use crate::thumbs::Thumbs;
 
+mod history;
 mod redact;
 mod scan;
 mod typing;
+use history::{Hist, Live};
 use redact::Reds;
 use scan::{lock_scan, Scan};
 use typing::{typing_ui, Typing};
@@ -59,6 +61,9 @@ pub struct TextEdit {
     reds: Reds,
     /// Why the last Apply was refused.
     error: Option<String>,
+    /// Undo and redo, and the picture of the page with the edits made so far (v6.9).
+    hist: Hist,
+    live: Live,
 }
 
 fn lock(m: &Mutex<Load>) -> MutexGuard<'_, Load> {
@@ -77,7 +82,10 @@ impl TextEdit {
         let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
         let reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
-        Some(Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None })
+        let live = Live::new(&plain);
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live };
+        me.hist = Hist::new(me.snap());
+        Some(me)
     }
 }
 
@@ -261,6 +269,12 @@ fn check(page: &Page, edits: &TextEdits) -> Result<(), String> {
     }
 }
 
+/// Places of the buttons in the row under the picture that the code below reads.
+const UNDO: usize = 5;
+const REDO: usize = 6;
+const BLACK: usize = 7;
+const CANCEL: usize = 8;
+
 /// What the person did this frame.
 pub enum Outcome {
     Stay,
@@ -307,7 +321,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let plain = edit.plain.clone();
     let screen = ctx.content_rect();
     let (fit, cap_y) = stage::layout(ctx, plain.w, plain.h);
-    let (thumb, failed) = stage::want_full(ctx, thumbs, &plain, fit);
+    // the picture is the page with the edits made so far (a drag counts as one step, drawn again while it goes on)
+    let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.reds.drawing();
+    let now = edit.snap();
+    edit.hist.track(&now, busy);
+    edit.live.update(&plain, &now, busy);
+    let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
 
     if matches!(*lock(&edit.load), Load::Idle) {
         begin(ctx, &plain, &edit.load);
@@ -492,7 +511,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     clip.add(Shape::convex_polygon(q.to_vec(), colour.gamma_multiply(if on { 0.22 } else { 0.12 }), Stroke::NONE));
                 }
                 if changed || gone {
-                    // where the text was: a grey outline, and the page's picture of it stays until Apply
+                    // where the text was: a grey outline
                     let home = quad(b, &textedit::IDENTITY, &v);
                     for k in 0..4 {
                         clip.line_segment([home[k], home[(k + 1) % 4]], Stroke::new(1.0, Color32::from_gray(140)));
@@ -534,7 +553,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         caption.push_str(&format!(" Turned {:.0}\u{b0}.", p.turn.to_degrees()));
                     }
                     if slot(&edit.edits, &b.calls).is_some_and(|k| edit.edits[k].text.is_some()) {
-                        caption.push_str(" Words changed: shown after Apply.");
+                        caption.push_str(" Words changed.");
                     }
                 }
             }
@@ -546,7 +565,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
         }
         if !edit.added.is_empty() {
-            caption.push_str(&format!(" {} new text box{}: shown after Apply.", edit.added.len(), if edit.added.len() == 1 { "" } else { "es" }));
+            caption.push_str(&format!(" {} new text box{}.", edit.added.len(), if edit.added.len() == 1 { "" } else { "es" }));
+        }
+        if undrawn {
+            caption.push_str(" The page with these edits cannot be drawn here: Apply says why.");
         }
         caption.push_str(&scan_note);
         if edit.adding {
@@ -570,6 +592,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading },
             Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() || (edit.reds.on && edit.reds.picked.is_some()) },
             Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
+            Btn { label: "Undo", icon: None, tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) },
+            Btn { label: "Redo", icon: None, tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() },
             Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. Apply removes what is under a box from the file (text, hidden text, pictures, lines, links), or stops and says why. Bookmark titles are not changed.", role: Role::Secondary, enabled: found.is_some() },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
@@ -591,7 +615,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         edit.error = None;
         scan::begin(ctx, &plain, &edit.scan);
     }
-    if clicked == Some(5) {
+    if clicked == Some(BLACK) {
         edit.reds.on = !edit.reds.on;
         edit.adding = false;
         edit.error = None;
@@ -605,6 +629,24 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         } else if let Some(b) = pick.filter(|b| editable(b, &edit.edits)) {
             remove_box(&mut edit.edits, &b.calls);
         }
+    }
+    let keys = ctx.input(|i| (i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::Z), i.modifiers.command && ((i.modifiers.shift && i.key_pressed(Key::Z)) || i.key_pressed(Key::Y))));
+    // the words field has its own undo; a drag in progress is not a step yet
+    if !busy && !typing {
+        if clicked == Some(UNDO) || keys.0 {
+            let at = edit.snap();
+            if let Some(s) = edit.hist.back(&at) {
+                edit.restore(s);
+            }
+        } else if clicked == Some(REDO) || keys.1 {
+            let at = edit.snap();
+            if let Some(s) = edit.hist.forward(&at) {
+                edit.restore(s);
+            }
+        }
+    }
+    if clicked.is_some() || typing {
+        ctx.request_repaint();
     }
     if clicked == Some(4) {
         if let Some(b) = pick {
@@ -623,7 +665,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         edit.adding = false;
     } else if esc && edit.reds.on {
         edit.reds.on = false;
-    } else if matches!(outcome, Outcome::Stay) && (clicked == Some(6) || esc) {
+    } else if matches!(outcome, Outcome::Stay) && (clicked == Some(CANCEL) || esc) {
         outcome = Outcome::Close;
     }
     outcome

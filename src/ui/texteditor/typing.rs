@@ -53,44 +53,81 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         (None, None) => return,
     };
     let (mut ok, mut cancel) = (false, false);
-    egui::Area::new(Id::unique("text edit words")).order(Order::Tooltip).fixed_pos(pos2(left, top)).show(ctx, |ui| {
-        egui::Frame::window(ui.style()).show(ui, |ui| {
-            let field = ui.add(egui::TextEdit::multiline(&mut buf).desired_width((right - left).max(260.0)).desired_rows(rows.clamp(2, 12)));
+    let new_box = b.is_none();
+    let (title, what) = if !new_box {
+        ("Change the words", "Type the new words for this text box. The look below applies to all of it. Set words keeps them, Cancel drops them.")
+    } else if which.is_some() {
+        ("Change the new text", "Change the words or the look of the text you added. Set words keeps it, Cancel drops the change.")
+    } else {
+        ("New text box", "Type the words, choose how they look, then Set words. The text is added to the page here; drag it to move it, double click it to change it.")
+    };
+    // Nothing in here opens a popup (a list or a colour picker): it would open behind this layer. Fonts are buttons and
+    // colours are swatches.
+    egui::Area::new(Id::unique("text edit words")).order(Order::Tooltip).fixed_pos(pos2(left, top)).constrain(true).show(ctx, |ui| {
+        egui::Frame::window(ui.style()).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+            ui.set_width(((right - left).max(0.0)).clamp(380.0, 520.0));
+            ui.strong(title);
+            ui.add(egui::Label::new(RichText::new(what).weak().small()).wrap());
+            ui.add_space(4.0);
+            let field = ui.add(egui::TextEdit::multiline(&mut buf).desired_width(f32::INFINITY).desired_rows(rows.clamp(2, 12)));
             if fresh {
                 field.request_focus();
             }
-            ui.horizontal(|ui| {
-                ok = ui.button("Set words").clicked();
-                cancel = ui.button("Cancel").clicked();
-                ui.add(egui::DragValue::new(&mut size).range(4.0..=400.0).speed(0.2).suffix(" pt"));
-                for (a, label) in [(Align::Left, "Left"), (Align::Centre, "Centre"), (Align::Right, "Right")] {
-                    ui.selectable_value(&mut align, a, label);
-                }
-                ui.toggle_value(&mut bold, RichText::new("B").strong());
-                ui.toggle_value(&mut italic, RichText::new("I").italics());
-                egui::ComboBox::from_id_salt("text edit family").selected_text(textedit::FAMILY_NAMES[usize::from(family.min(5))]).show_ui(ui, |ui| {
-                    for (k, name) in textedit::FAMILY_NAMES.iter().enumerate() {
-                        ui.selectable_value(&mut family, k as u8, *name);
-                    }
-                });
-            });
-            if at.is_some() {
+            ui.add_space(6.0);
+            egui::Grid::new("text edit look").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                ui.label("Font");
                 ui.horizontal(|ui| {
-                    ui.label("Width");
-                    ui.add(egui::DragValue::new(&mut wide).range(10.0..=2000.0).speed(1.0).suffix(" pt"));
-                    ui.checkbox(&mut cover, "Cover what is under");
-                    if cover {
-                        ui.color_edit_button_srgb(&mut cover_rgb);
+                    for (k, name) in textedit::FAMILY_NAMES.iter().enumerate() {
+                        let tip = if k == 0 { "Auto: the first of Arial, Segoe UI, Calibri that has the style" } else { "Use this Windows font; the letters used are stored in the file. Refused if it has no bold or italic when you ask for one." };
+                        ui.selectable_value(&mut family, k as u8, *name).on_hover_text(tip);
                     }
                 });
-            }
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut own, "Own colour");
-                if own {
-                    ui.color_edit_button_srgb(&mut rgb);
+                ui.end_row();
+                ui.label("Size");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut size).range(4.0..=400.0).speed(0.2).suffix(" pt")).on_hover_text("Letter size in points. Drag or type.");
+                    ui.toggle_value(&mut bold, RichText::new("B").strong()).on_hover_text("Bold");
+                    ui.toggle_value(&mut italic, RichText::new("I").italics()).on_hover_text("Italic");
+                });
+                ui.end_row();
+                ui.label("Align");
+                ui.horizontal(|ui| {
+                    for (a, label, tip) in [(Align::Left, "Left", "Lines start at the left edge of the box"), (Align::Centre, "Centre", "Lines are centred in the box"), (Align::Right, "Right", "Lines end at the right edge of the box")] {
+                        ui.selectable_value(&mut align, a, label).on_hover_text(tip);
+                    }
+                });
+                ui.end_row();
+                ui.label("Colour");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut own, "Own colour").on_hover_text("Off: the colour the text has now (black for new text). On: pick one.");
+                    if own {
+                        swatches(ui, &mut rgb);
+                    }
+                });
+                ui.end_row();
+                if at.is_some() {
+                    ui.label("Width");
+                    ui.add(egui::DragValue::new(&mut wide).range(10.0..=2000.0).speed(1.0).suffix(" pt")).on_hover_text("Lines wrap at this width. 72 pt = 1 inch.");
+                    ui.end_row();
+                    ui.label("Cover");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut cover, "Cover what is under").on_hover_text("Paints a rectangle under the text first, so old text or a scan under it is hidden (not removed from the file).");
+                        if cover {
+                            swatches(ui, &mut cover_rgb);
+                        }
+                    });
+                    ui.end_row();
                 }
             });
-            ui.weak("Ctrl+Enter sets, Esc cancels. Lines wrap at the width of the box.");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.weak("Ctrl+Enter sets, Esc cancels.");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let set = egui::Button::new(RichText::new("Set words").color(Color32::WHITE)).fill(theme::ACCENT);
+                    ok = ui.add(set).on_hover_text("Keep these words and this look (Ctrl+Enter)").clicked();
+                    cancel = ui.button("Cancel").on_hover_text("Drop the change (Esc)").clicked();
+                });
+            });
         });
     });
     let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
@@ -139,3 +176,20 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     }
 }
 
+
+/// Colours to pick from, and the three numbers of the colour for any other.
+const SWATCHES: [[u8; 3]; 8] = [[0, 0, 0], [255, 255, 255], [200, 30, 30], [30, 140, 60], [30, 80, 200], [240, 200, 30], [120, 120, 120], [230, 120, 20]];
+
+fn swatches(ui: &mut egui::Ui, rgb: &mut [u8; 3]) {
+    for c in SWATCHES {
+        let on = *rgb == c;
+        let stroke = Stroke::new(if on { 2.0 } else { 1.0 }, if on { theme::ACCENT } else { Color32::from_gray(120) });
+        let button = egui::Button::new("").fill(Color32::from_rgb(c[0], c[1], c[2])).stroke(stroke).min_size(vec2(18.0, 18.0));
+        if ui.add(button).on_hover_text("Use this colour").clicked() {
+            *rgb = c;
+        }
+    }
+    for (v, name) in rgb.iter_mut().zip(["Red", "Green", "Blue"]) {
+        ui.add(egui::DragValue::new(v).range(0.0..=255.0).speed(1.0)).on_hover_text(format!("{name}, 0 to 255"));
+    }
+}

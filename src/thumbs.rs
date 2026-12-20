@@ -147,6 +147,11 @@ impl Thumbs {
         self.entries.retain(|k, _| *k == id);
     }
 
+    /// Drops every texture but the ones of pages `a` and `b` (the text tool keeps the old picture until the new one is ready).
+    pub fn keep_two(&mut self, a: u64, b: u64) {
+        self.entries.retain(|k, _| *k == a || *k == b);
+    }
+
     /// The pages wanted now with the width each needs, nearest to the view first. Replaces the queue.
     pub fn want(&mut self, wanted: &[(Arc<Page>, u32)]) {
         let mut jobs = VecDeque::new();
