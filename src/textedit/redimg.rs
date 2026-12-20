@@ -26,7 +26,7 @@ pub struct ImgScan {
 }
 
 /// Box (min x, min y, max x, max y) of the unit square under `m`.
-fn unit_box(m: &Mat) -> [f64; 4] {
+pub(super) fn unit_box(m: &Mat) -> [f64; 4] {
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         let (x, y) = (m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]);
@@ -35,7 +35,7 @@ fn unit_box(m: &Mat) -> [f64; 4] {
     b
 }
 
-fn over(b: [f64; 4], rects: &[Redact]) -> bool {
+pub(super) fn over(b: [f64; 4], rects: &[Redact]) -> bool {
     rects.iter().any(|r| b[0] < r.at.0 + r.w && b[2] > r.at.0 && b[1] < r.at.1 + r.h && b[3] > r.at.1)
 }
 
@@ -116,6 +116,63 @@ pub fn paint(rgb: &mut [u8], w: usize, h: usize, dev: &Mat, rects: &[Redact]) ->
     Ok(n)
 }
 
+/// A picture the page draws under a box, as the interpreter decoded it.
+#[derive(Clone, Debug)]
+pub struct Pic {
+    /// Unit square of the picture to device space.
+    pub dev: Mat,
+    pub w: usize,
+    pub h: usize,
+    /// 3 bytes a pixel, first row = top.
+    pub rgb: Vec<u8>,
+}
+
+/// How far two matrices may differ and still be the same placement (device points, the unit square is page sized).
+const SAME_MAX: f64 = 0.01;
+
+fn same(a: &Mat, b: &Mat) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= SAME_MAX * (1.0 + x.abs().max(y.abs()) * 1e-3))
+}
+
+/// The pictures in the order of `hits` (each picture used once). Fail closed: every hit needs its picture and every
+/// picture its hit, else a picture under a box is drawn some way the content walk did not see (form, pattern).
+pub fn match_up(hits: &[ImgHit], pics: Vec<Pic>) -> Result<Vec<Pic>, String> {
+    if hits.len() != pics.len() {
+        return Err("A picture under a black box is drawn in a way the program does not read (form or pattern).".to_owned());
+    }
+    let mut left: Vec<Option<Pic>> = pics.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(hits.len());
+    for h in hits {
+        let k = left.iter().position(|p| p.as_ref().is_some_and(|p| same(&p.dev, &h.dev)));
+        match k.and_then(|k| left[k].take()) {
+            Some(p) => out.push(p),
+            None => return Err("A picture under a black box was not found where the page draws it.".to_owned()),
+        }
+    }
+    Ok(out)
+}
+
+/// Name of the new picture number `n`.
+pub fn new_name(n: usize) -> String {
+    format!("RdPx{n}")
+}
+
+/// `d` with the `Do` of each hit (in `hits` order, ascending) now drawing the new picture `RdPx<k>`. Bytes elsewhere stay.
+pub fn rewrite(d: &[u8], hits: &[ImgHit]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(d.len() + hits.len() * 16);
+    let mut at = 0;
+    for (k, h) in hits.iter().enumerate() {
+        if h.start < at || h.end > d.len() || h.start > h.end {
+            return Err("The picture operators of the page are not in order.".to_owned());
+        }
+        out.extend_from_slice(&d[at..h.start]);
+        out.extend_from_slice(format!("/{} Do", new_name(k)).as_bytes());
+        at = h.end;
+    }
+    out.extend_from_slice(&d[at..]);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +229,24 @@ mod tests {
         let mut p = vec![255u8; 4 * 4 * 3];
         let n = paint(&mut p, 4, 4, &[0.0, 4.0, -4.0, 0.0, 4.0, 0.0], &[red(0.0, 0.0, 1.0, 1.0)]).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn match_up_orders_and_fails_closed() {
+        let hit = |x: f64| ImgHit { start: 0, end: 1, name: b"A".to_vec(), dev: [10.0, 0.0, 0.0, 10.0, x, 0.0] };
+        let pic = |x: f64| Pic { dev: [10.0, 0.0, 0.0, 10.0, x, 0.0], w: 1, h: 1, rgb: vec![1, 2, 3] };
+        let got = match_up(&[hit(5.0), hit(50.0)], vec![pic(50.0), pic(5.0)]).unwrap();
+        assert_eq!(got[0].dev[4], 5.0);
+        assert_eq!(got[1].dev[4], 50.0);
+        assert!(match_up(&[hit(5.0)], vec![pic(5.0), pic(50.0)]).is_err());
+        assert!(match_up(&[hit(5.0)], vec![pic(80.0)]).is_err());
+    }
+
+    #[test]
+    fn rewrite_swaps_only_the_do() {
+        let d = b"q 10 0 0 10 0 0 cm /Im1 Do Q /Im9 Do";
+        let s = scan(d, &ID, &[red(1.0, 1.0, 2.0, 2.0)]).unwrap();
+        let out = rewrite(d, &s.hits).unwrap();
+        assert_eq!(out, b"q 10 0 0 10 0 0 cm /RdPx0 Do Q /Im9 Do".to_vec());
     }
 }

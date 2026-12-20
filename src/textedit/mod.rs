@@ -16,6 +16,8 @@ mod ocrbox;
 mod redapply;
 #[allow(dead_code)] // R3a: used by R3b (wip-5.4)
 mod redimg;
+#[allow(dead_code)] // R3b: used by R3c (wip-5.4)
+mod redpix;
 #[allow(dead_code)]
 mod redtext;
 #[allow(dead_code)]

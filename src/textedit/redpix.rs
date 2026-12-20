@@ -1,0 +1,117 @@
+//! Pictures under black boxes (redaction R3b, design.md "R3"). Runs the interpreter with a device that keeps the pixels of
+//! every picture that lies under a box, matches them to the `Do` found by `redimg::scan`, paints the pixels under the
+//! boxes black and says what the content stream must draw instead. Writing the new picture objects and dropping the old
+//! ones is the copier's job (R3c). Fail closed: anything the program cannot prove it handled = `Err`, never a half cut.
+
+use hayro::hayro_interpret::font::GlyphRun;
+use hayro::hayro_interpret::kurbo::{BezPath, Rect};
+use hayro::hayro_interpret::{
+    interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageData, ImageDrawProps, InterpreterCache,
+    InterpreterSettings, SoftMask, TransformExt,
+};
+use hayro_syntax::page::Page;
+
+use super::apply::{mul, Mat, Redact};
+use super::redimg::{self, Pic};
+
+/// Pixels kept at most from one page (a hostile page): 60 million = 180 MB of RGB.
+const MAX_PIXELS: usize = 60_000_000;
+
+/// Pictures with their pixels painted, and the content that draws them.
+pub struct Redone {
+    pub content: Vec<u8>,
+    /// New picture number `k` is drawn by `/RdPx<k> Do` (`redimg::new_name`).
+    pub pics: Vec<Pic>,
+    /// Names of the pictures of the page that the content no longer draws (the copier must not copy them).
+    pub replaced: Vec<Vec<u8>>,
+}
+
+struct Grab<'r> {
+    rects: &'r [Redact],
+    pics: Vec<Pic>,
+    pixels: usize,
+    err: Option<String>,
+}
+
+impl Grab<'_> {
+    fn fail(&mut self, why: &str) {
+        self.err.get_or_insert_with(|| why.to_owned());
+    }
+}
+
+impl<'a> Device<'a> for Grab<'_> {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
+    fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, _: &DrawMode) {}
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        // the transform maps pixels (y down) to device: `ctm * [1/w 0 0 -1/h 0 1]` (hayro-interpret 0.10.0 `x_object/image.rs`)
+        let (ow, oh) = (f64::from(image.width()), f64::from(image.height()));
+        let dev: Mat = mul(&props.transform.as_coeffs(), &[ow, 0.0, 0.0, -oh, 0.0, oh]);
+        if !dev.iter().all(|v| v.is_finite()) || !redimg::over(redimg::unit_box(&dev), self.rects) {
+            return;
+        }
+        let Image::Raster(r) = image else {
+            self.fail("A stencil picture lies under a black box.");
+            return;
+        };
+        let mut got = None;
+        r.with_rgba(|d, a| got = Some((d, a)), None);
+        let (data, alpha) = match got {
+            Some(g) => g,
+            None => return self.fail("A picture under a black box could not be decoded."),
+        };
+        if alpha.is_some() {
+            return self.fail("A picture under a black box has transparency, which the program does not redact yet.");
+        }
+        let (w, h) = (data.width() as usize, data.height() as usize);
+        self.pixels = self.pixels.saturating_add(w.saturating_mul(h));
+        if self.pixels > MAX_PIXELS {
+            return self.fail("The pictures under the black boxes are too big.");
+        }
+        let rgb = match data {
+            ImageData::Rgb(d) => d.data,
+            ImageData::Luma(d) => d.data.iter().flat_map(|&g| [g, g, g]).collect(),
+        };
+        if w == 0 || h == 0 || rgb.len() != w * h * 3 {
+            return self.fail("A picture under a black box has data that does not match its size.");
+        }
+        self.pics.push(Pic { dev, w, h, rgb });
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// `content` = the content stream of `page` (the text cut may already be in it; the pictures are read from `page`
+/// itself, the places come from `content`, and a cut keeps every place). `rects` = black boxes in device space.
+pub fn redo(page: &Page<'_>, content: &[u8], rects: &[Redact]) -> Result<Redone, String> {
+    let (w, h) = page.render_dimensions();
+    // also false for NaN
+    if !(w >= 1.0 && h >= 1.0) {
+        return Err("The page has no usable size.".to_owned());
+    }
+    let init = page.initial_transform(true).to_kurbo().as_coeffs();
+    let sc = redimg::scan(content, &init, rects)?;
+    if sc.hits.is_empty() {
+        return Ok(Redone { content: content.to_vec(), pics: Vec::new(), replaced: Vec::new() });
+    }
+    let cache = InterpreterCache::new();
+    let mut ctx = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), &cache, page.xref(), InterpreterSettings::default());
+    let mut dev = Grab { rects, pics: Vec::new(), pixels: 0, err: None };
+    interpret_page(page, &mut ctx, &mut dev);
+    if let Some(e) = dev.err {
+        return Err(e);
+    }
+    let mut pics = redimg::match_up(&sc.hits, dev.pics)?;
+    for p in &mut pics {
+        redimg::paint(&mut p.rgb, p.w, p.h, &p.dev, rects)?;
+    }
+    let content = redimg::rewrite(content, &sc.hits)?;
+    let mut replaced: Vec<Vec<u8>> = Vec::new();
+    for h in &sc.hits {
+        if !replaced.contains(&h.name) {
+            replaced.push(h.name.clone());
+        }
+    }
+    Ok(Redone { content, pics, replaced })
+}
