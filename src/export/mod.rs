@@ -1,3 +1,4 @@
+pub mod cidw;
 pub mod copier;
 pub mod editfont;
 pub mod estimate;

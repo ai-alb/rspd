@@ -1,13 +1,15 @@
 //! R6b: a copy of a font dict whose `/Widths` and `/ToUnicode` no longer tell what a black box cut (PETS 2023 reads cut
 //! words back from them). The cut codes get the missing width, and the new ToUnicode map holds only the codes the page
-//! still draws. The font program (outlines) stays: the UI says so. Type0 fonts: only ToUnicode (their `/W` stays, R6b-3).
+//! still draws. The font program (outlines) stays: the UI says so. Type0 fonts with Identity-H / Identity-V (code = CID): `/W` of the
+//! descendant is rewritten too (R6b-3); other encodings keep their `/W` (needs the code to CID map).
 
 use std::fmt::Write as _;
 
 use hayro::hayro_interpret::hayro_cmap::{BfString, CMap};
-use hayro_syntax::object::{Array, Dict, Name as SrcName, Stream};
+use hayro_syntax::object::{Array, Dict, MaybeRef, Name as SrcName, Object, Stream};
 use pdf_writer::{Name, Ref};
 
+use super::cidw::{self, W};
 use super::copier::{Alloc, Copier};
 use super::sink::Sink;
 use crate::textedit::FontCut;
@@ -42,6 +44,58 @@ pub fn scrub_widths(first: i64, widths: &[f32], gone: &[u32], missing: f32) -> V
     widths.iter().enumerate().map(|(i, &w)| if gone.iter().any(|&c| i64::from(c) == first + i as i64) { missing } else { w }).collect()
 }
 
+/// A CID in `/W`: a whole number 0..=65535.
+fn cid(f: f32) -> Option<u32> {
+    (f.is_finite() && (0.0..=65535.0).contains(&f) && f.fract() == 0.0).then_some(f as u32)
+}
+
+/// The `/W` array of a CID font. `None` on anything unusual (indirect items, bad numbers): the caller keeps the original.
+fn parse_w(a: &Array<'_>) -> Option<Vec<W>> {
+    let num = |m: Option<MaybeRef<Object<'_>>>| match m? {
+        MaybeRef::NotRef(Object::Number(n)) => Some(n.as_f32()),
+        _ => None,
+    };
+    let mut it = a.raw_iter();
+    let mut out = Vec::new();
+    while let Some(first) = it.next() {
+        let c = cid(num(Some(first))?)?;
+        match it.next()? {
+            MaybeRef::NotRef(Object::Array(list)) => {
+                let ws = list.raw_iter().map(|m| num(Some(m))).collect::<Option<Vec<f32>>>()?;
+                out.push(W::List(c, ws));
+            }
+            MaybeRef::NotRef(Object::Number(n)) => {
+                let end = cid(n.as_f32())?;
+                if end < c {
+                    return None;
+                }
+                out.push(W::Range(c, end, num(it.next())?));
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn write_w(mut a: pdf_writer::Array<'_>, w: &[W]) {
+    for e in w {
+        match e {
+            W::List(c, ws) => {
+                a.push().primitive(*c as i32);
+                let mut l = a.push().array();
+                for x in ws {
+                    l.push().primitive(*x);
+                }
+            }
+            W::Range(x, y, v) => {
+                a.push().primitive(*x as i32);
+                a.push().primitive(*y as i32);
+                a.push().primitive(*v);
+            }
+        }
+    }
+}
+
 /// Writes the scrubbed copy of `font` as a new object. `None` = nothing to scrub in this font (the caller keeps the
 /// original) and nothing was written.
 pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, font: &Dict<'_>, cut: &FontCut) -> Option<Ref> {
@@ -65,6 +119,19 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, fon
             .collect();
         Some(cmap_text(&entries, len))
     });
+    // Type0 with Identity encoding: the code is the CID, so the cut codes are the CIDs whose `/W` width goes
+    let identity = font.get::<SrcName<'_>>(b"Encoding").is_some_and(|n| {
+        let n: &[u8] = &n;
+        n == b"Identity-H" || n == b"Identity-V"
+    });
+    let cid_font: Option<(Dict<'_>, Vec<W>)> = if type0 && identity {
+        font.get::<Array<'_>>(b"DescendantFonts").and_then(|a| a.iter::<Dict<'_>>().next()).and_then(|desc| {
+            let w = parse_w(&desc.get::<Array<'_>>(b"W")?)?;
+            Some((desc, w))
+        })
+    } else {
+        None
+    };
     let widths: Option<Vec<f32>> = if type0 {
         None
     } else {
@@ -79,7 +146,7 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, fon
             _ => None,
         }
     };
-    if tu.is_none() && widths.is_none() {
+    if tu.is_none() && widths.is_none() && cid_font.is_none() {
         return None;
     }
     let id = alloc.next();
@@ -89,10 +156,27 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, fon
         out.stream(id, text.as_bytes());
         id
     });
+    // the descendant CID font again, with the new `/W`
+    let desc_id = match &cid_font {
+        Some((desc, w)) => {
+            let did = alloc.next();
+            let mut d = out.indirect(did).dict();
+            for (key, value) in desc.entries() {
+                let k: &[u8] = &key;
+                if k == b"Parent" || k == b"W" {
+                    continue;
+                }
+                copier.value(value, d.insert(Name(k)), alloc, 1);
+            }
+            write_w(d.insert(Name(b"W")).array(), &cidw::scrub(w, &cut.gone));
+            Some(did)
+        }
+        None => None,
+    };
     let mut w = out.indirect(id).dict();
     for (key, value) in font.entries() {
         let k: &[u8] = &key;
-        if k == b"Parent" || (tu_id.is_some() && k == b"ToUnicode") || (widths.is_some() && k == b"Widths") {
+        if k == b"Parent" || (tu_id.is_some() && k == b"ToUnicode") || (widths.is_some() && k == b"Widths") || (desc_id.is_some() && k == b"DescendantFonts") {
             continue;
         }
         copier.value(value, w.insert(Name(k)), alloc, 1);
@@ -105,6 +189,9 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, copier: &mut Copier<'_>, fon
     }
     if let Some(t) = tu_id {
         w.pair(Name(b"ToUnicode"), t);
+    }
+    if let Some(did) = desc_id {
+        w.insert(Name(b"DescendantFonts")).array().push().primitive(did);
     }
     Some(id)
 }
