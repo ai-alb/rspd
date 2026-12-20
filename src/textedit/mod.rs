@@ -13,6 +13,8 @@ mod lex;
 mod walk;
 mod ocrbox;
 #[allow(dead_code)]
+mod redtext;
+#[allow(dead_code)]
 mod typeset;
 mod xform;
 
