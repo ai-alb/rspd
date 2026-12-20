@@ -87,14 +87,18 @@ fn wrap(glyphs: &[G], max: f64) -> Vec<Vec<G>> {
     lines
 }
 
-/// A filled rectangle under a box: `q M cm r g b rg x y w h re f Q`, in the box's device space (y down, like the lines).
+/// How far the cover reaches past the box on every side, in points: the edge of the old ink is soft (E6c).
+const COVER_PAD: f64 = 1.0;
+
+/// A filled rectangle under a box: `q M cm r g b rg x y w h re f Q`, in the box's device space (y down, like the lines),
+/// `COVER_PAD` wider on every side.
 pub fn cover(m: &Mat, rgb: [u8; 3], origin: (f64, f64), width: f64, rows: usize, size: f64) -> Vec<u8> {
     let c = |v: u8| num(f64::from(v) / 255.0);
     let h = rows.max(1) as f64 * LINE_STEP * size;
     format!(
         "q {} {} {} {} {} {} cm {} {} {} rg {} {} {} {} re f Q\n",
         num(m[0]), num(m[1]), num(m[2]), num(m[3]), num(m[4]), num(m[5]), c(rgb[0]), c(rgb[1]), c(rgb[2]),
-        num(origin.0), num(origin.1), num(width), num(h)
+        num(origin.0 - COVER_PAD), num(origin.1 - COVER_PAD), num(width + 2.0 * COVER_PAD), num(h + 2.0 * COVER_PAD)
     )
     .into_bytes()
 }
@@ -226,7 +230,7 @@ mod tests {
     #[test]
     fn cover_rect_and_rows() {
         let c = cover(&ID, [255, 0, 0], (10.0, 20.0), 100.0, 2, 10.0);
-        assert_eq!(String::from_utf8(c).unwrap(), "q 1 0 0 1 0 0 cm 1 0 0 rg 10 20 100 24 re f Q\n");
+        assert_eq!(String::from_utf8(c).unwrap(), "q 1 0 0 1 0 0 cm 1 0 0 rg 9 19 102 26 re f Q\n");
         let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
         assert_eq!(l.rows, 3);
     }
