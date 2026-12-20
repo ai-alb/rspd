@@ -43,6 +43,8 @@ pub struct BarAction {
     pub blank: bool,
     /// `Select blank pages` in the Select menu.
     pub scan_blank: bool,
+    /// `Select duplicate pages` in the Select menu.
+    pub scan_dupes: bool,
     /// `Straighten pages` in the Select menu.
     pub straighten: bool,
     /// `Trim pages` in the Select menu.
@@ -123,6 +125,10 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
         }
         if look::menu_item(ui, Some(Glyph::FileP), "Select blank pages", "Finds PDF pages that look empty and selects them (nothing is deleted)", can_scan) {
             a.scan_blank = true;
+            ui.close();
+        }
+        if look::menu_item(ui, Some(Glyph::Copy), "Select duplicate pages", "Finds pages that look the same (also a re-scan of one sheet) and selects all but the first of each; nothing is deleted", can_scan) {
+            a.scan_dupes = true;
             ui.close();
         }
         if look::menu_item(ui, Some(Glyph::RotR), "Straighten pages", "Finds the tilt of scanned pictures (selected pages, or all) and turns them straight", can_scan) {

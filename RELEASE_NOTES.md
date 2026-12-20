@@ -1,2 +1,2 @@
-# v9.25
-- Shrink scans and Text scan: very large or damaged pictures are now left as they are instead of using too much memory, and a scan is decoded once, so saving is faster when Text scan falls back to the plain shrink.
+# v9.26
+- Select, Select duplicate pages: finds pages that look the same, also a re-scan of one sheet that sits a little shifted or tilted. All pages of a group except the first are selected, nothing is deleted: look through them, then press Delete (Undo brings them back). Empty and blank pages are skipped (use Select blank pages for those).

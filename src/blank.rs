@@ -61,6 +61,8 @@ pub struct Found {
     pub skipped: usize,
     /// Stopped by the person; the pages before that were checked.
     pub stopped: bool,
+    /// Duplicate page finder only (`dupescan.rs`): the number of groups of same pages. `None` for the blank page scan.
+    pub groups: Option<usize>,
 }
 
 /// A running scan on its own thread.
@@ -69,6 +71,8 @@ pub struct Scan {
     done: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     pub total: usize,
+    /// The duplicate page finder, not the blank page scan.
+    pub dupes: bool,
 }
 
 impl Scan {
@@ -84,7 +88,22 @@ impl Scan {
             let _ = tx.send(found);
             repaint();
         });
-        Scan { rx, done, cancel, total }
+        Scan { rx, done, cancel, total, dupes: false }
+    }
+
+    /// Starts looking for same pages among `items` (page, own turn) in order (`dupescan.rs`).
+    pub fn start_dupes(items: Vec<(Arc<Page>, u16)>, repaint: Arc<dyn Fn() + Send + Sync>) -> Scan {
+        let total = items.len();
+        let (tx, rx) = channel();
+        let done = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (done_w, cancel_w) = (done.clone(), cancel.clone());
+        thread::spawn(move || {
+            let found = crate::dupescan::run(&items, &done_w, &cancel_w, &*repaint);
+            let _ = tx.send(found);
+            repaint();
+        });
+        Scan { rx, done, cancel, total, dupes: true }
     }
 
     pub fn done(&self) -> usize {
@@ -104,7 +123,7 @@ impl Scan {
         match self.rx.try_recv() {
             Ok(found) => Some(found),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Found { hits: Vec::new(), skipped: 0, stopped: true }),
+            Err(TryRecvError::Disconnected) => Some(Found { hits: Vec::new(), skipped: 0, stopped: true, groups: None }),
         }
     }
 }
@@ -161,7 +180,7 @@ fn run(pages: &[Arc<Page>], done: &AtomicUsize, cancel: &AtomicBool, repaint: &(
     let marks = marks.into_inner().unwrap_or_else(PoisonError::into_inner);
     let hits = marks.iter().enumerate().filter(|(_, m)| **m == Mark::Blank).map(|(i, _)| i).collect();
     let skipped = marks.iter().filter(|m| **m == Mark::Skipped).count();
-    Found { hits, skipped, stopped: marks.contains(&Mark::Todo) }
+    Found { hits, skipped, stopped: marks.contains(&Mark::Todo), groups: None }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -2,6 +2,8 @@
 
 mod app;
 mod blank;
+mod dupes;
+mod dupescan;
 mod export;
 mod guard;
 mod io;

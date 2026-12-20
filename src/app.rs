@@ -470,6 +470,10 @@ impl App {
             self.start_scan(ctx);
             return;
         }
+        if a.scan_dupes {
+            self.start_dupes(ctx);
+            return;
+        }
         if a.straighten {
             self.start_straighten(ctx, crate::straighten::Mode::Straighten);
             return;
