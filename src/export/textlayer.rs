@@ -3,7 +3,11 @@
 //! Lines come as pixel boxes of the page picture as shown (page rotation already applied). The content stream uses
 //! font resource `FONT_NAME` (Helvetica, WinAnsi, not embedded); the caller adds that font to the page resources.
 //! Only ASCII and a few punctuation marks are written; other characters are dropped (English first, design.md s65).
-#![allow(dead_code)] // wired into the PDF export in the next slice
+#![allow(dead_code)] // the source of the lines (helper exe) comes in the next slice
+
+use std::sync::Arc;
+
+use crate::model::page::Page;
 
 /// Resource name of the font used by the stream.
 pub const FONT_NAME: &str = "RsTx";
@@ -16,6 +20,56 @@ pub struct TextLine {
     pub x1: f32,
     pub y1: f32,
     pub text: String,
+}
+
+/// Recognised lines of one page and the size in pixels of the picture they were read from (the page as shown).
+#[derive(Clone, Debug)]
+pub struct PageText {
+    pub lines: Vec<TextLine>,
+    pub px_w: f32,
+    pub px_h: f32,
+}
+
+/// Gives the lines of an output page (`None` = no text layer for it). Called once per page while the PDF is written.
+#[derive(Clone)]
+pub struct TextSource(Arc<dyn Fn(&Page, u16) -> Option<PageText> + Send + Sync>);
+
+impl TextSource {
+    pub fn new(f: impl Fn(&Page, u16) -> Option<PageText> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+
+    /// `own` = the turn of the page in the list.
+    pub fn get(&self, page: &Page, own: u16) -> Option<PageText> {
+        (self.0)(page, own)
+    }
+}
+
+impl std::fmt::Debug for TextSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TextSource")
+    }
+}
+
+/// Lines of a helper box file: `n<TAB>x0<TAB>y0<TAB>x1<TAB>y1<TAB>text` per line; a line that does not fit is skipped.
+pub fn parse_boxes(tsv: &str) -> Vec<TextLine> {
+    let mut out = Vec::new();
+    for row in tsv.lines() {
+        let mut f = row.splitn(6, '\t');
+        let _n = f.next();
+        let mut v = [0.0f32; 4];
+        let mut ok = true;
+        for slot in v.iter_mut() {
+            match f.next().and_then(|t| t.trim().parse::<f32>().ok()).filter(|x| x.is_finite()) {
+                Some(x) => *slot = x,
+                None => ok = false,
+            }
+        }
+        if let (true, Some(text)) = (ok, f.next()) {
+            out.push(TextLine { x0: v[0], y0: v[1], x1: v[2], y1: v[3], text: text.to_owned() });
+        }
+    }
+    out
 }
 
 /// Page geometry. `x`, `y`, `w`, `h`: the unrotated page box in PDF user space (origin at its lower left corner);
@@ -213,6 +267,14 @@ mod tests {
     fn text_is_cleaned_and_escaped() {
         let out = s(content(&[line("a(b)\\\u{2019}\u{4E2D}\u{2014}")], &g(0)));
         assert!(out.contains("(a\\(b\\)\\\\'-) Tj"), "{out}");
+    }
+
+    #[test]
+    fn boxes_file_is_parsed() {
+        let v = parse_boxes("0\t10\t20\t110\t40\tHello there\n1\tx\t2\t3\t4\tbad\n2\t1\t2\t3\t4\n3\t1\t2\t3\t4\ta\tb\n");
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].x0, v[0].y1, v[0].text.as_str()), (10.0, 40.0, "Hello there"));
+        assert_eq!(v[1].text, "a\tb");
     }
 
     #[test]

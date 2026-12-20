@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
 
-use super::copier::{Alloc, Copier};
+use super::copier::{Alloc, Copier, Layer};
 use super::imgpage::{self, Img};
 use super::links::Targets;
 use super::outline;
 use super::place;
 use super::sink::Sink;
+use super::textlayer::{self, Geometry, PageText, TextSource, FONT_NAME};
 use crate::model::crop::Crop;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -59,12 +60,14 @@ pub struct Options {
     /// Also put the pages of PDFs (and blank pages) on pages of the chosen size (A4, Letter, Legal), as the pictures.
     pub fit_pdf: bool,
     pub title: String,
+    /// Hidden text layer (recognised text) for pages that give some; pages that are resized or straightened get none.
+    pub text: Option<TextSource>,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into() }
+        Self { size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None }
     }
 }
 
@@ -117,6 +120,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     // every output page gets its number first, so a link can point to a page that comes later (I2)
     let kids: Vec<Ref> = list.iter().map(|_| alloc.next()).collect();
     let mut targets = Targets::new();
+    // the one font object of all text layers, made with the first layer
+    let mut font: Option<Ref> = None;
     // sources of PDF pages in the order of first use
     let mut order: Vec<u64> = Vec::new();
     let mut seen: HashSet<u64> = HashSet::new();
@@ -161,7 +166,17 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id));
                 let place = place::place(src_page, *own, o, page.skew_deg());
                 let annots = copier.links(&mut out, &mut alloc, src_page, &targets, dropped, place.as_ref());
-                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref());
+                // the hidden text layer, in the user space of the page as it is written (crop box, turned)
+                let layer = match (&o.text, &place) {
+                    (Some(t), None) => t.get(page, *own).and_then(|pt| {
+                        let c = src_page.crop_box();
+                        let turn = (place::degrees(src_page.rotation()) + i32::from(*own)).rem_euclid(360) as u32;
+                        let geo = Geometry { x: c.x0 as f32, y: c.y0 as f32, w: (c.x1 - c.x0) as f32, h: (c.y1 - c.y0) as f32, rotate: turn, px_w: pt.px_w, px_h: pt.px_h };
+                        text_stream(&mut out, &mut alloc, &mut font, &pt, &geo)
+                    }),
+                    _ => None,
+                };
+                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer);
             }
             PageSrc::Image { source } => {
                 let SourceKind::Image { data, info } = &source.kind else {
@@ -183,9 +198,15 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 if img.w == 0 || img.h == 0 {
                     return Err(format!("\"{}\" is a picture without pixels.", source.name));
                 }
-                image_page(&mut out, &mut alloc, id, tree, img, *own, o);
+                let text = o.text.as_ref().and_then(|t| t.get(page, *own));
+                image_page(&mut out, &mut alloc, id, tree, img, *own, o, text.as_ref(), &mut font);
             }
         }
+    }
+    if let Some(f) = font {
+        let mut d = out.indirect(f).dict();
+        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"Type1")).pair(Name(b"BaseFont"), Name(b"Helvetica")).pair(Name(b"Encoding"), Name(b"WinAnsiEncoding"));
+        d.finish();
     }
     // in order of first use: the same list gives the same file every time (R53)
     for sid in &order {
@@ -231,8 +252,22 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     out.finish()
 }
 
-/// A page with the picture centred and as large as the margins allow (html `drawImage`).
-fn image_page(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, tree: Ref, img: Img, own: u16, o: &Options) {
+/// Writes the content stream of a text layer and gives it with the shared font; `None` when there is nothing to write.
+fn text_stream(out: &mut Sink<'_>, alloc: &mut Alloc, font: &mut Option<Ref>, pt: &PageText, geo: &Geometry) -> Option<Layer> {
+    let bytes = textlayer::content(&pt.lines, geo);
+    if bytes.is_empty() {
+        return None;
+    }
+    let stream = alloc.next();
+    out.stream(stream, &bytes);
+    let font = *font.get_or_insert_with(|| alloc.next());
+    Some(Layer { stream, font })
+}
+
+/// A page with the picture centred and as large as the margins allow (html `drawImage`). `text` = recognised lines of
+/// the picture as shown (turn included): written as a hidden layer over it.
+#[allow(clippy::too_many_arguments)]
+fn image_page(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, tree: Ref, img: Img, own: u16, o: &Options, text: Option<&PageText>, font: &mut Option<Ref>) {
     // the page box is made for the picture as shown; a picture that is stored sideways (EXIF turn) gets the
     // box turned back, and the page turn shows it upright
     let sideways = img.turn == 90 || img.turn == 270;
@@ -247,13 +282,28 @@ fn image_page(out: &mut Sink<'_>, alloc: &mut Alloc, id: Ref, tree: Ref, img: Im
     c.transform([w, 0.0, 0.0, h, (bw - w) / 2.0, (bh - h) / 2.0]);
     c.x_object(Name(b"Im0"));
     c.restore_state();
-    let body = c.finish();
+    let mut body: Vec<u8> = c.finish().to_vec();
+    let turn = (i32::from(img.turn) + i32::from(own)).rem_euclid(360);
+    let mut layer_font = None;
+    if let Some(pt) = text {
+        let geo = Geometry { x: (bw - w) / 2.0, y: (bh - h) / 2.0, w, h, rotate: turn as u32, px_w: pt.px_w, px_h: pt.px_h };
+        let bytes = textlayer::content(&pt.lines, &geo);
+        if !bytes.is_empty() {
+            body.extend_from_slice(&bytes);
+            layer_font = Some(*font.get_or_insert_with(|| alloc.next()));
+        }
+    }
     let content = alloc.next();
     out.stream(content, &body);
     let mut page = out.page(id);
     page.parent(tree).media_box(Rect::new(0.0, 0.0, bw, bh)).contents(content);
-    page.resources().x_objects().pair(Name(b"Im0"), img.id);
-    let turn = (i32::from(img.turn) + i32::from(own)).rem_euclid(360);
+    {
+        let mut res = page.resources();
+        res.x_objects().pair(Name(b"Im0"), img.id);
+        if let Some(f) = layer_font {
+            res.fonts().pair(Name(FONT_NAME.as_bytes()), f);
+        }
+    }
     if turn != 0 {
         page.rotate(turn);
     }

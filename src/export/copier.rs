@@ -12,6 +12,7 @@ use hayro_syntax::Pdf;
 use pdf_writer::{Name, Null, Obj, Rect, Ref, Str};
 
 use super::place::{degrees, Place};
+use super::textlayer::FONT_NAME;
 
 use super::links::{dest_of, write_dest, Dest, Names, Targets};
 use super::outline;
@@ -29,6 +30,13 @@ const MAX_QUADS: usize = 1_000;
 
 /// Keys of a link annotation that are copied as they are.
 const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
+
+/// A hidden text layer for a copied page: its content stream (written already) and the shared font object.
+#[derive(Clone, Copy)]
+pub struct Layer {
+    pub stream: Ref,
+    pub font: Ref,
+}
 
 /// What a link does, after the safety filter.
 enum Go<'b> {
@@ -177,7 +185,7 @@ impl<'a> Copier<'a> {
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>) {
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>) {
         // the two small streams around the page's own content (before the page writer holds `out`)
         let wrap = place.map(|pl| {
             let pre = alloc.next();
@@ -227,6 +235,20 @@ impl<'a> Copier<'a> {
                 }
                 list.push().primitive(post);
             }
+            // the text layer comes after the own streams (only for a page that is not placed)
+            None if layer.is_some() => {
+                let mut list = w.insert(Name(b"Contents")).array();
+                if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
+                    for item in a.raw_iter() {
+                        self.value(item, list.push(), alloc, 1);
+                    }
+                } else if let Some(v) = raw.get_raw::<Object<'_>>(b"Contents") {
+                    self.value(v, list.push(), alloc, 1);
+                }
+                if let Some(l) = layer {
+                    list.push().primitive(l.stream);
+                }
+            }
             None => {
                 if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
                     self.value(value, w.insert(Name(b"Contents")), alloc, 0);
@@ -243,10 +265,15 @@ impl<'a> Copier<'a> {
         // `Resources` can be inherited: the own entry is copied as it is (shared when it is an indirect object),
         // else the inherited groups are rebuilt from the page
         match raw.get_raw::<Object<'_>>(b"Resources") {
-            Some(value) => self.value(value, w.insert(Name(b"Resources")), alloc, 0),
+            Some(value) => match (layer, raw.get::<Dict<'_>>(b"Resources")) {
+                // the own entry is rewritten (not shared) so the text font can be added to it
+                (Some(l), Some(d)) => self.resources_with_font(&d, w.insert(Name(b"Resources")), alloc, l.font),
+                _ => self.value(value, w.insert(Name(b"Resources")), alloc, 0),
+            },
             None => {
                 let res = page.resources();
                 let mut d = w.insert(Name(b"Resources")).dict();
+                let font_key: &[u8] = b"Font";
                 for (key, dict) in [
                     (&b"ExtGState"[..], &res.ext_g_states),
                     (b"Font", &res.fonts),
@@ -256,8 +283,10 @@ impl<'a> Copier<'a> {
                     (b"Shading", &res.shadings),
                     (b"Properties", &res.properties),
                 ] {
-                    if !dict.is_empty() {
-                        self.dict(dict, d.insert(Name(key)), alloc, 0, false);
+                    match layer {
+                        Some(l) if key == font_key => self.dict_with_font(dict, d.insert(Name(key)), alloc, 0, l.font),
+                        _ if dict.is_empty() => {}
+                        _ => self.dict(dict, d.insert(Name(key)), alloc, 0, false),
                     }
                 }
             }
@@ -339,6 +368,40 @@ impl<'a> Copier<'a> {
             }
             self.value(value, w.insert(Name(&key)), alloc, depth);
         }
+    }
+
+    /// The page resources `d` with the text font added (a font group of the source is kept).
+    fn resources_with_font(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, font: Ref) {
+        let mut w = obj.dict();
+        let mut has_fonts = false;
+        for (key, value) in d.entries() {
+            if &*key == b"Parent" {
+                continue;
+            }
+            if &*key == b"Font" {
+                if let Some(fonts) = d.get::<Dict<'_>>(b"Font") {
+                    self.dict_with_font(&fonts, w.insert(Name(&key)), alloc, 1, font);
+                    has_fonts = true;
+                    continue;
+                }
+            }
+            self.value(value, w.insert(Name(&key)), alloc, 0);
+        }
+        if !has_fonts {
+            w.insert(Name(b"Font")).dict().pair(Name(FONT_NAME.as_bytes()), font);
+        }
+    }
+
+    /// A font group `d` with the text font added.
+    fn dict_with_font(&mut self, d: &Dict<'_>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize, font: Ref) {
+        let mut w = obj.dict();
+        for (key, value) in d.entries() {
+            if &*key == b"Parent" || &*key == FONT_NAME.as_bytes() {
+                continue;
+            }
+            self.value(value, w.insert(Name(&key)), alloc, depth);
+        }
+        w.pair(Name(FONT_NAME.as_bytes()), font);
     }
 
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref) {
