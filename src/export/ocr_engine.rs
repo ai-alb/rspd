@@ -57,7 +57,7 @@ impl Reader {
         if gpu {
             builder = builder.ort_session(OrtSessionConfig::auto()).gpu_memory_budget(GPU_BUDGET);
         }
-        let engine = builder.build().map_err(|e| format!("The {w} text models could not be loaded: {e}"))?;
+        let engine = builder.build().map_err(|e| format!("The {w} OCR models could not be loaded: {e}"))?;
         Ok(Self { engine })
     }
 

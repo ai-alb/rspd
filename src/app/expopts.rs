@@ -102,7 +102,7 @@ impl App {
     pub(super) fn export_options(&self) -> Result<Options, String> {
         let mut o = self.pdf_options();
         if self.prefs.pdf_ocr {
-            o.ocr = Some(ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).map_err(|e| format!("{e} Nothing was saved. Switch off the text option in Export settings to export without it."))?);
+            o.ocr = Some(ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).map_err(|e| format!("{e} Nothing was saved. Switch off the OCR option in Export settings to export without it."))?);
         }
         Ok(o)
     }

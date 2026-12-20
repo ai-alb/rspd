@@ -82,7 +82,7 @@ fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), Strin
         download(&format!("{MODELS_URL}{name}"), &dir.join(name), min_size(name))?;
     }
     if !dlls.is_empty() {
-        set(state, State::Running("Downloading the text runtime".to_owned()));
+        set(state, State::Running("Downloading the OCR runtime".to_owned()));
         let zip = dir.join("text-runtime.zip");
         let tmp = dir.join("text-runtime.tmp");
         let _ = std::fs::remove_dir_all(&tmp);

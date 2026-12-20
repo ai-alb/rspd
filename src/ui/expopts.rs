@@ -97,7 +97,7 @@ pub fn summary(p: &Prefs, name: &str) -> String {
         };
         let data = if p.pdf_mode == Mode::Jpeg { format!("JPEG q{}", p.pdf_quality.round()) } else { "Original".to_owned() };
         let fit = if p.pdf_fit && !matches!(p.pdf_size, Size::FitA4 | Size::Fit) { " \u{b7} PDF pages resized" } else { "" };
-        let text = if p.pdf_ocr { " \u{b7} text added" } else { "" };
+        let text = if p.pdf_ocr { " \u{b7} OCR text added" } else { "" };
         return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}");
     }
     let mut parts: Vec<String> = Vec::new();
@@ -248,16 +248,16 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
         muted(ui, "Quality is used only with Compressed JPEG.");
     }
 
-    heading(ui, &mut first, "Text");
+    heading(ui, &mut first, "OCR");
     ui.add_enabled_ui(matches!(text, TextState::Ready), |ui| {
-        look::check(ui, &mut prefs.pdf_ocr, "Add searchable text to pages without text", "Reads scans and pictures and adds invisible text over them, so the PDF can be searched and selected. Pages that have text are left alone");
+        look::check(ui, &mut prefs.pdf_ocr, "Add searchable text (OCR) to pages without text", "Reads scans and pictures and adds invisible text over them, so the PDF can be searched and selected. Pages that have text are left alone");
     });
     ui.add_space(4.0);
     match text {
         TextState::Missing(why) => {
             muted(ui, why);
             ui.add_space(6.0);
-            if look::dialog_button(ui, Role::Primary, "Download text files", "About 50 MB for the small model, 140 MB more for the medium model. Needs the internet, once") {
+            if look::dialog_button(ui, Role::Primary, "Download OCR files", "About 50 MB for the small model, 140 MB more for the medium model. Needs the internet, once") {
                 fetch = true;
             }
         }
@@ -269,7 +269,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
             ui.add_space(4.0);
             muted(ui, "English text. Pages that are resized or straightened get no text yet. Reading takes a few seconds a page.");
         }
-        TextState::Ready => muted(ui, "Off. Turn on to make scans searchable."),
+        TextState::Ready => muted(ui, "Off. Turn on to make scans searchable (OCR)."),
     }
 
     heading(ui, &mut first, "Cards");

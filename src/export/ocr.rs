@@ -91,8 +91,8 @@ pub fn find(model: Model, gpu: bool) -> Result<Cfg, String> {
         }
     }
     match best {
-        Some((dir, lack)) => Err(format!("The text files are not complete in {}. Missing: {}.", dir.display(), lack.join(", "))),
-        None => Err("There is no models folder for the text files.".to_owned()),
+        Some((dir, lack)) => Err(format!("The OCR files are not complete in {}. Missing: {}.", dir.display(), lack.join(", "))),
+        None => Err("There is no models folder for the OCR files.".to_owned()),
     }
 }
 
@@ -143,7 +143,7 @@ fn work(list: &[(Arc<Page>, u16)], cfg: &Cfg, stop: &AtomicBool, tx: &Sender<Msg
     let end = match run {
         Ok(Ok(())) => Msg::Done,
         Ok(Err(e)) => Msg::Failed(e),
-        Err(panic) => Msg::Failed(format!("The text reader failed ({panic}).")),
+        Err(panic) => Msg::Failed(format!("The OCR reader failed ({panic}).")),
     };
     let _ = tx.send(end);
 }
@@ -162,7 +162,7 @@ impl Drop for Free {
 }
 
 /// The sentence that ends every failure of the text step.
-const TAIL: &str = "Nothing was saved. Switch off the text option to export without it.";
+const TAIL: &str = "Nothing was saved. Switch off the OCR option to export without it.";
 
 /// Reads the text of the pages of `list` that need it. `progress(done, total)` counts the pages the reader has
 /// finished. `Ok(None)` = no page needs a layer. `Err(pdf::CANCELLED)` when `cancel` was set (the worker stops after
@@ -175,7 +175,7 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
     let total = wanted.len();
     progress(0, total);
     if BUSY.swap(true, Ordering::SeqCst) {
-        return Err(format!("The text reader is still busy with the last export. Wait a moment and try again. {TAIL}"));
+        return Err(format!("The OCR reader is still busy with the last export. Wait a moment and try again. {TAIL}"));
     }
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = channel::<Msg>();
@@ -188,7 +188,7 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
                 let _free = free;
                 work(&wanted, &cfg, &stop, &tx);
             })
-            .map_err(|e| format!("Could not start the text reader: {e}. {TAIL}"))?;
+            .map_err(|e| format!("Could not start the OCR reader: {e}. {TAIL}"))?;
     }
     let mut found: HashMap<(u64, u16), PageText> = HashMap::new();
     let mut done = 0;
@@ -205,9 +205,9 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
                 }
             }
             Ok(Msg::Done) => break,
-            Ok(Msg::Failed(e)) => return Err(format!("The text step failed: {e} {TAIL}")),
+            Ok(Msg::Failed(e)) => return Err(format!("The OCR step failed: {e} {TAIL}")),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Err(format!("The text reader stopped without an answer. {TAIL}")),
+            Err(RecvTimeoutError::Disconnected) => return Err(format!("The OCR reader stopped without an answer. {TAIL}")),
         }
         if cancel.load(Ordering::Relaxed) {
             stop.store(true, Ordering::Relaxed);
@@ -215,7 +215,7 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
         }
         if last.elapsed() > WAIT {
             stop.store(true, Ordering::Relaxed);
-            return Err(format!("The text reader gave no answer for {} seconds (a stuck graphics card?). Try the processor only in Export settings. {TAIL}", WAIT.as_secs()));
+            return Err(format!("The OCR reader gave no answer for {} seconds (a stuck graphics card?). Try the processor only in Export settings. {TAIL}", WAIT.as_secs()));
         }
     }
     if found.is_empty() {
