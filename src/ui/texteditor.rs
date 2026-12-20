@@ -19,6 +19,7 @@ use crate::thumbs::Thumbs;
 mod cursor;
 mod ghost;
 mod history;
+mod picks;
 mod redact;
 mod scan;
 mod typing;
@@ -94,7 +95,8 @@ impl TextEdit {
         // the page as stored, without its edits: the boxes are read from it and the edits are drawn over it
         let mut plain = stage::plain_page(page)?;
         Arc::get_mut(&mut plain)?.edits = None;
-        let edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
+        let mut edits = page.edits.as_ref().map(|e| e.boxes.clone()).unwrap_or_default();
+        edits.extend(picks::join(&page.edits.as_ref().map(|e| e.pics.clone()).unwrap_or_default()));
         let added = page.edits.as_ref().map(|e| e.added.clone()).unwrap_or_default();
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
@@ -215,8 +217,9 @@ fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
 
 /// The edits that change something, `None` when there are none.
 fn result(edits: &[BoxEdit], added: &[NewBox], redact: &[textedit::Redact]) -> Option<Arc<TextEdits>> {
-    let boxes: Vec<BoxEdit> = edits.iter().filter(|e| !e.keep || e.text.is_some() || !textedit::is_identity(&e.t)).cloned().collect();
-    (!boxes.is_empty() || !added.is_empty() || !redact.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec(), redact: redact.to_vec(), pics: Vec::new(), raw: None }))
+    let (text, pics) = picks::split(edits);
+    let boxes: Vec<BoxEdit> = text.into_iter().filter(|e| !e.keep || e.text.is_some() || !textedit::is_identity(&e.t)).collect();
+    (!boxes.is_empty() || !added.is_empty() || !redact.is_empty() || !pics.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec(), redact: redact.to_vec(), pics, raw: None }))
 }
 
 /// Corners of box `b` under matrix `t`, on the screen: top left, top right, bottom right, bottom left.
@@ -319,11 +322,11 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
     let (load, again) = (load.clone(), ctx.clone());
     std::thread::spawn(move || {
         let answer = crate::guard::run(|| match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf.pages().get(index).and_then(textedit::find),
+            SourceKind::Pdf { pdf, .. } => pdf.pages().get(index).and_then(|p| textedit::find(p).map(|f| (f, p.render_dimensions()))),
             SourceKind::Image { .. } => None,
         });
         *lock(&load) = match answer {
-            Ok(Some(found)) => Load::Done(Arc::new(found)),
+            Ok(Some((found, (w, h)))) => Load::Done(Arc::new(picks::with_pics(found, w, h))),
             Ok(None) => Load::Failed("Could not read the text of this page.".to_owned()),
             Err(e) => Load::Failed(format!("Could not read the text of this page: {e}")),
         };
@@ -334,8 +337,11 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
 /// One line of the caption about the picked box.
 fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. The wheel zooms.", found.boxes.len());
+        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. Purple boxes are pictures and drawings: drag, scale, turn or delete them the same way. The wheel zooms.", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
     };
+    if picks::is_pic(b) {
+        return "Picture or drawing. Drag it to move it, a corner to scale it, the round handle to turn it. Delete removes it.".to_owned();
+    }
     // the words the box has now: the changed ones when the person changed them
     let words = slot(edits, &b.calls).and_then(|k| edits[k].text.as_deref()).unwrap_or(&b.text);
     let snippet: String = words.replace('\n', " ").chars().take(60).collect();
@@ -510,7 +516,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.typing = Some(scan::typing_for(l));
             } else if bg.double_clicked() && plain_mode && edit.typing.is_none() {
                 let at = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| hit(found, &edit.edits, p, &v));
-                if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits)) {
+                if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits) && !picks::is_pic(b)) {
                     let old = slot(&edit.edits, &b.calls).map(|k| &edit.edits[k]).filter(|e| e.text.is_some());
                     let buf = old.and_then(|e| e.text.clone()).unwrap_or_else(|| b.text.clone());
                     let (size, align) = old.map_or((b.size * v.h_pt, Align::Left), |e| (e.size as f32, e.align));
@@ -575,6 +581,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     Color32::from_rgb(0xd0, 0x30, 0x30)
                 } else if b.lock.is_some() {
                     Color32::from_rgb(0xd0, 0x80, 0x20)
+                } else if picks::is_pic(b) {
+                    Color32::from_rgb(0x90, 0x50, 0xd0)
                 } else {
                     Color32::from_rgb(0x28, 0x78, 0xff)
                 };
