@@ -9,6 +9,8 @@ mod group;
 mod lex;
 #[allow(dead_code)]
 mod walk;
+#[allow(dead_code)]
+mod typeset;
 mod xform;
 
 pub use apply::{BoxEdit, Mat, TextEdits};
