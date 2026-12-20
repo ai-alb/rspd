@@ -44,7 +44,7 @@ pub fn to_unicode(unicode: &BTreeMap<u16, char>) -> String {
 /// Writes the font objects, gives the Type0 font (the one the page resources name).
 pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, font: &EditFont) -> Ref {
     let base = base_font(font);
-    let (bold, italic) = (font.style & 1 != 0, font.style & 2 != 0);
+    let (bold, italic) = (font.style % 4 & 1 != 0, font.style % 4 & 2 != 0);
     let (type0, cid, desc, file, tu) = (alloc.next(), alloc.next(), alloc.next(), alloc.next(), alloc.next());
     out.stream(file, &imgpage::flate(&font.subset)).filter(Filter::FlateDecode).pair(Name(b"Length1"), font.subset.len() as i32);
     let cmap = to_unicode(&font.unicode);

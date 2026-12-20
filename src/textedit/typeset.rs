@@ -11,9 +11,9 @@ use super::apply::Mat;
 pub const LINE_STEP: f64 = 1.2;
 /// First baseline below the top of the box, in sizes (the finder's ASCENT guess).
 pub const BASELINE: f64 = 0.8;
-/// Resource name of the embedded font of a style (0 regular, 1 bold, 2 italic, 3 bold italic) in the page's resources.
-pub fn font_name(style: u8) -> String {
-    format!("RsEdit{}", style.min(3) + 1)
+/// Resource name of the embedded font of a key (family x 4 + style; style 0 regular, 1 bold, 2 italic, 3 bold italic).
+pub fn font_name(key: u8) -> String {
+    format!("RsEdit{}", u32::from(key) + 1)
 }
 
 /// What `layout` made.
@@ -204,7 +204,7 @@ mod tests {
     fn style_picks_font_name() {
         assert_eq!(font_name(0), "RsEdit1");
         assert_eq!(font_name(3), "RsEdit4");
-        assert_eq!(font_name(9), "RsEdit4");
+        assert_eq!(font_name(9), "RsEdit10");
         let l = layout("a", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 2, fake).unwrap();
         assert!(String::from_utf8_lossy(&l.content).contains("/RsEdit3 10 Tf"));
     }

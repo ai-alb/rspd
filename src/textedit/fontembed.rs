@@ -11,12 +11,16 @@ use skrifa::prelude::{FontRef, LocationRef, MetadataProvider, Size};
 use super::apply::Job;
 use super::typeset;
 
-/// Font files per family in `%WINDIR%\Fonts`, by style (regular, bold, italic, bold italic). The first family that has
-/// the file of the style wins (design.md E4c).
-const FAMILIES: [[&str; 4]; 3] = [
+/// Family names of the popup; index 0 = auto (the first of the system families below that has the style).
+pub const FAMILY_NAMES: [&str; 6] = ["Auto", "Arial", "Segoe UI", "Calibri", "Times New Roman", "Courier New"];
+
+/// Font files in `%WINDIR%\Fonts` per family 1.., by style (regular, bold, italic, bold italic).
+const FILES: [[&str; 4]; 5] = [
     ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"],
     ["segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"],
     ["calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"],
+    ["times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"],
+    ["cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"],
 ];
 
 /// The font of a page's new texts in one style: the subset file and what the PDF font objects need (all in 1/1000 em).
@@ -24,7 +28,7 @@ const FAMILIES: [[&str; 4]; 3] = [
 pub struct EditFont {
     /// Resource name in the page's resources (`typeset::font_name`).
     pub name: String,
-    /// 0 regular, 1 bold, 2 italic, 3 bold italic.
+    /// Font key: family x 4 + style (0 regular, 1 bold, 2 italic, 3 bold italic).
     pub style: u8,
     /// The subset font file (TrueType, no cmap).
     pub subset: Vec<u8>,
@@ -39,22 +43,28 @@ pub struct EditFont {
     pub bbox: [f64; 4],
 }
 
-fn style_label(style: u8) -> &'static str {
-    match style {
+fn style_label(key: u8) -> String {
+    let style = match key % 4 {
         1 => "bold",
         2 => "italic",
         3 => "bold italic",
         _ => "regular",
+    };
+    match FAMILY_NAMES.get(usize::from(key / 4)) {
+        Some(f) if key >= 4 => format!("{style} {f}"),
+        _ => style.to_owned(),
     }
 }
 
-/// The bytes of the first system font found for `style`. A style no family has is refused (no fake slant or weight).
-pub fn system_font(style: u8) -> Result<Vec<u8>, String> {
+/// The bytes of the system font of a key. Auto (family 0) takes the first of the first three families that has the style;
+/// a chosen family without the style is refused (no fake slant or weight, no other family).
+pub fn system_font(key: u8) -> Result<Vec<u8>, String> {
     let dir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("Fonts");
-    let k = usize::from(style.min(3));
-    FAMILIES.iter().find_map(|f| std::fs::read(dir.join(f[k])).ok()).ok_or_else(|| {
-        let tried: Vec<&str> = FAMILIES.iter().map(|f| f[k]).collect();
-        format!("No {} system font found in {} (tried {}).", style_label(style), dir.display(), tried.join(", "))
+    let (family, k) = (usize::from(key / 4), usize::from(key % 4));
+    let tried: &[[&str; 4]] = if family == 0 { &FILES[..3] } else { FILES.get(family - 1..family).unwrap_or(&[]) };
+    tried.iter().find_map(|f| std::fs::read(dir.join(f[k])).ok()).ok_or_else(|| {
+        let names: Vec<&str> = tried.iter().map(|f| f[k]).collect();
+        format!("No {} system font found in {} (tried {}).", style_label(key), dir.display(), names.join(", "))
     })
 }
 
@@ -72,7 +82,7 @@ pub fn embed_all(jobs: &[Job]) -> Result<(Vec<u8>, Vec<EditFont>), String> {
     let mut used: BTreeMap<u8, Used> = BTreeMap::new();
     let mut blocks = Vec::new();
     for job in jobs {
-        let style = job.style.min(3);
+        let style = job.style;
         if !used.contains_key(&style) {
             let data = system_font(style)?;
             // 0x00010000 or `true` = TrueType outlines; `OTTO` = CFF, which this writer does not embed yet

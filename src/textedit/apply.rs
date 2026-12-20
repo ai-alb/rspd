@@ -59,6 +59,8 @@ pub struct BoxEdit {
     /// Bold and italic of the new text (E4c). Used with `text`.
     pub bold: bool,
     pub italic: bool,
+    /// Font family (E4d): 0 auto, then `fontembed::FAMILY_NAMES`. Used with `text`.
+    pub family: u8,
 }
 
 /// `r g b rg` of an sRGB colour, as the fill colour operators of a job.
@@ -82,7 +84,7 @@ pub struct Job {
     pub at: (f64, f64),
     pub width: f64,
     pub align: Align,
-    /// 0 regular, 1 bold, 2 italic, 3 bold italic.
+    /// Font key: family x 4 + style (0 regular, 1 bold, 2 italic, 3 bold italic).
     pub style: u8,
 }
 
@@ -134,7 +136,7 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
             if let Some(c) = e.rgb {
                 colour = rg(c);
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align, style: u8::from(e.bold) + 2 * u8::from(e.italic) });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic) });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
@@ -148,7 +150,7 @@ mod tests {
     const INIT: Mat = [1.0, 0.0, 0.0, -1.0, 0.0, 792.0];
 
     fn edit(t: Mat, keep: bool) -> BoxEdit {
-        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false }
+        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0 }
     }
 
     #[test]

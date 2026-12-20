@@ -16,7 +16,7 @@ mod typeset;
 mod xform;
 
 pub use apply::{BoxEdit, Mat, TextEdits};
-pub use fontembed::EditFont;
+pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use typeset::Align;
 pub use find::{find, Found};
 pub use group::TextBox;
