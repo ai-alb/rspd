@@ -80,7 +80,10 @@ jobs:
           exe=../tx/target/x86_64-pc-windows-msvc/release/rstx.exe
           { echo "== scan-test"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test.truth.txt --out out_a a1.png a2.png a3.png a4.png a5.png 2>&1
             echo "== scan-test2"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test2.truth.txt --out out_b b1.png b2.png b3.png b4.png b5.png 2>&1
-            echo "== scan-test3"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test3.truth.txt --out out_c c1.png c2.png c3.png c4.png c5.png 2>&1; } | tee ../tx/test.log
+            echo "== scan-test3"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/scan-test3.truth.txt --out out_c c1.png c2.png c3.png c4.png c5.png 2>&1
+            echo "== laws (single column renders, ordered CER valid)"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/laws.truth.txt --out out_l ../tx/testdata/laws/*.png 2>&1
+            echo "== forms (real noisy scans, words found only)"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/forms.truth.txt --out out_f ../tx/testdata/forms/*.png 2>&1
+            echo "== receipts (partial truth, words found only)"; $exe --models ../models --size small --device cpu --truth ../tx/testdata/receipts.truth.txt --out out_r ../tx/testdata/receipts/*.* 2>&1; } | tee ../tx/test.log
           for f in out_b/out_p*_boxes.txt out_c/out_p*_boxes.txt; do echo "## $f"; cat "$f"; done > ../tx/boxes_b.txt 2>/dev/null || true
           cd ..
           { echo '```'; cat tx/test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
