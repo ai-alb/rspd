@@ -570,7 +570,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading },
             Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() || (edit.reds.on && edit.reds.picked.is_some()) },
             Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
-            Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. Apply cuts the text under a box out of the page; pictures and drawings under it stay for now.", role: Role::Secondary, enabled: found.is_some() },
+            Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. Apply removes what is under a box from the file (text, hidden text, pictures, lines, links), or stops and says why. Bookmark titles are not changed.", role: Role::Secondary, enabled: found.is_some() },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         clicked = stage::button_row(ui, screen, cap_y, &row);
