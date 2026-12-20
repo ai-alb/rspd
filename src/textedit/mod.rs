@@ -14,6 +14,9 @@ mod pics;
 #[allow(dead_code)]
 mod walk;
 mod ocrbox;
+// used from E6c-2 (v9.14), the allow goes then
+#[allow(dead_code)]
+mod paper;
 #[allow(dead_code)]
 mod redapply;
 mod redart;

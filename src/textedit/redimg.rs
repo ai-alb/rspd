@@ -156,7 +156,7 @@ pub struct Alpha {
 }
 
 /// Calls `f(index)` for every pixel of a `w` x `h` grid on the unit square under `dev` whose square meets a box.
-fn for_cells_under(w: usize, h: usize, dev: &Mat, rects: &[Redact], mut f: impl FnMut(usize)) {
+pub(super) fn for_cells_under(w: usize, h: usize, dev: &Mat, rects: &[Redact], mut f: impl FnMut(usize)) {
     for j in 0..h {
         let (v0, v1) = (1.0 - (j + 1) as f64 / h as f64, 1.0 - j as f64 / h as f64);
         for i in 0..w {
