@@ -254,9 +254,9 @@ fn check(page: &Page, edits: &TextEdits) -> Result<(), String> {
     let SourceKind::Pdf { pdf, .. } = &source.kind else { return Err("This page is not a PDF page.".to_owned()) };
     let pages = pdf.pages();
     let Some(p) = pages.get(n - 1) else { return Err("The page is missing.".to_owned()) };
-    match crate::guard::run(|| textedit::edited_content(p, edits)) {
+    match crate::guard::run(|| crate::export::redpass::content(page, p, edits)) {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(why)) => Err(why.to_owned()),
+        Ok(Err(why)) => Err(why),
         Err(e) => Err(format!("Could not check the edit: {e}")),
     }
 }
@@ -570,7 +570,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading },
             Btn { label: "Delete box", icon: None, tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() || (edit.reds.on && edit.reds.picked.is_some()) },
             Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit },
-            Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. For now a box only covers; the text under it stays in the file.", role: Role::Secondary, enabled: found.is_some() },
+            Btn { label: if edit.reds.on { "Stop boxes" } else { "Black box" }, icon: None, tip: "Draw black boxes on the page: drag to draw one, click one and Delete removes it. Apply cuts the text under a box out of the page; pictures and drawings under it stay for now.", role: Role::Secondary, enabled: found.is_some() },
             Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the text tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
         ];
         clicked = stage::button_row(ui, screen, cap_y, &row);

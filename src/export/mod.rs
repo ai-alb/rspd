@@ -21,6 +21,7 @@ pub mod orig;
 pub mod outline;
 pub mod pdf;
 pub mod place;
+pub mod redpass;
 pub mod render;
 pub mod sink;
 pub mod split;

@@ -1,5 +1,5 @@
 //! Black boxes in the text tool (redaction R1, design.md "Redaction plan"): drag on the page to draw one, click one and
-//! press Delete to remove it. R1 only covers: the text under a box stays in the file until R2 removes it.
+//! press Delete to remove it. R1 draws the boxes, R2 (`export/redpass.rs`) cuts the text under them.
 
 use super::*;
 use crate::textedit::Redact;
@@ -97,7 +97,7 @@ pub(super) fn draw(painter: &egui::Painter, reds: &Reds, v: &View) {
 pub(super) fn caption(reds: &Reds) -> String {
     let n = reds.list.len();
     format!(
-        "Black box: drag on the page to draw one, click one and press Delete to remove it. {n} box{}. Until removal is built a box only covers: the text under it can still be copied from the file.",
+        "Black box: drag on the page to draw one, click one and press Delete to remove it. {n} box{}. Apply cuts the text under a box out of the page. Pictures and drawings under it stay for now.",
         if n == 1 { "" } else { "es" }
     )
 }

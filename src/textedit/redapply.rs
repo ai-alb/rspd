@@ -1,0 +1,164 @@
+//! Removes the text under black boxes from a content stream (redaction R2b, design.md "R2"). Pure: the glyph data comes
+//! from the finder (`find.rs`), the operators from the walk (`walk.rs`). An operator with no glyph under a box stays byte
+//! for byte; one with a hit is written again as `TJ` without the cut codes (`redtext.rs`). Any doubt = `Err`: a page
+//! the filter cannot handle is refused, never half redacted.
+
+use super::apply::Redact;
+use super::redtext;
+use super::walk::{ShowOp, Walk};
+
+/// One glyph as the page draws it.
+#[derive(Clone, Debug)]
+pub struct GlyphInfo {
+    /// Box in device space (points from the top left of the page as turned): left, top, right, bottom.
+    pub rect: [f64; 4],
+    /// Distance to the origin of the next glyph of the run, in `TJ` units (1000 = one font size). `None` for the last.
+    pub adv_next: Option<f64>,
+    /// The font's own advance of this glyph, in the same units.
+    pub adv_font: f64,
+}
+
+/// The glyphs of one visible glyph run (one call of the device).
+#[derive(Clone, Debug, Default)]
+pub struct CallGlyphs {
+    pub glyphs: Vec<GlyphInfo>,
+    /// Why this run cannot be cut (Type 3, vertical, turned), `None` = it can.
+    pub lock: Option<&'static str>,
+}
+
+/// A glyph box is shrunk this much on the left and right before the test, so a glyph that only touches a box stays.
+const SIDE_SHRINK: f64 = 0.08;
+
+fn hits(g: &GlyphInfo, rects: &[Redact]) -> bool {
+    let w = g.rect[2] - g.rect[0];
+    let (x0, x1) = (g.rect[0] + w * SIDE_SHRINK, g.rect[2] - w * SIDE_SHRINK);
+    rects.iter().any(|r| x0 < r.at.0 + r.w && x1 > r.at.0 && g.rect[1] < r.at.1 + r.h && g.rect[3] > r.at.1)
+}
+
+/// `d` with the glyphs under `rects` removed. `calls` = per visible glyph run of the page, in drawing order, as the
+/// finder saw them; `truncated` = the finder stopped early.
+pub fn remove_text(d: &[u8], w: &Walk, calls: &[CallGlyphs], truncated: bool, rects: &[Redact]) -> Result<Vec<u8>, String> {
+    if rects.is_empty() {
+        return Ok(d.to_vec());
+    }
+    if truncated {
+        return Err("This page has more text than the program reads, so the text under a black box cannot be removed.".to_owned());
+    }
+    let total: usize = w.shows.iter().map(|s| s.runs).sum();
+    if total != calls.len() {
+        return Err("The text operators of this page do not match the text the program sees (text in a form, or a missing font), so the text under a black box cannot be removed.".to_owned());
+    }
+    let (mut out, mut at, mut call) = (Vec::with_capacity(d.len()), 0usize, 0usize);
+    for s in &w.shows {
+        let first = call;
+        call += s.runs;
+        let Some(cg) = calls.get(first).filter(|_| s.runs > 0) else { continue };
+        if !cg.glyphs.iter().any(|g| hits(g, rects)) {
+            continue;
+        }
+        if let Some(why) = cg.lock {
+            return Err(format!("Text under a black box cannot be removed: {why}."));
+        }
+        if !matches!(s.op, ShowOp::Tj | ShowOp::TJ) {
+            return Err("Text under a black box is drawn by a quote operator, which cannot be cut yet.".to_owned());
+        }
+        let text = d.get(s.text.0..s.text.1).ok_or("Text operand out of range.")?;
+        let pieces = redtext::parse(text).ok_or("The text under a black box has an operand the program cannot read.")?;
+        let n = cg.glyphs.len();
+        let code_len = [1usize, 2].into_iter().find(|&l| redtext::codes(&pieces, l) == Some(n)).ok_or("The text under a black box uses codes of a length the program cannot split.")?;
+        let codes: Vec<&[u8]> = pieces.iter().filter_map(|p| if let redtext::Piece::Str(b) = p { Some(b.chunks(code_len)) } else { None }).flatten().collect();
+        let gone: Vec<bool> = cg.glyphs.iter().map(|g| hits(g, rects)).collect();
+        let mut adv = Vec::with_capacity(n);
+        for (k, g) in cg.glyphs.iter().enumerate() {
+            adv.push(match g.adv_next {
+                Some(a) => a,
+                None => {
+                    // the last glyph: its own advance and the spacing that follows it (horizontal scaling not known here;
+                    // the proof of the later step catches a page where it matters)
+                    let space = code_len == 1 && codes.get(k).is_some_and(|c| c.first() == Some(&32));
+                    let spacing = s.tc + if space { s.tw } else { 0.0 };
+                    g.adv_font + if s.size > 0.0 { spacing / s.size * 1000.0 } else { 0.0 }
+                }
+            });
+        }
+        let array = redtext::cut(&pieces, code_len, &gone, &adv).ok_or("The text under a black box could not be cut.")?;
+        out.extend_from_slice(d.get(at..s.start).ok_or("Operator out of range.")?);
+        out.extend_from_slice(&array);
+        out.extend_from_slice(b" TJ");
+        at = s.end;
+    }
+    out.extend_from_slice(d.get(at..).ok_or("Operator out of range.")?);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::textedit::walk;
+
+    /// Four glyphs 10 wide from x = 100, one run.
+    fn run(adv_last: f64) -> CallGlyphs {
+        let glyphs = (0..4)
+            .map(|k| GlyphInfo { rect: [100.0 + 10.0 * k as f64, 90.0, 110.0 + 10.0 * k as f64, 102.0], adv_next: (k < 3).then_some(800.0), adv_font: adv_last })
+            .collect();
+        CallGlyphs { glyphs, lock: None }
+    }
+
+    fn red(x: f64, w: f64) -> Redact {
+        Redact { at: (x, 80.0), w, h: 30.0 }
+    }
+
+    const PAGE: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) Tj ET\n";
+
+    #[test]
+    fn middle_glyphs_cut() {
+        let w = walk::walk(PAGE);
+        let out = remove_text(PAGE, &w, &[run(500.0)], false, &[red(112.0, 16.0)]).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [<61> -1600 <64>] TJ ET\n");
+    }
+
+    #[test]
+    fn nothing_under_box_keeps_bytes() {
+        let w = walk::walk(PAGE);
+        let out = remove_text(PAGE, &w, &[run(500.0)], false, &[red(300.0, 20.0)]).unwrap();
+        assert_eq!(out, PAGE);
+    }
+
+    #[test]
+    fn last_glyph_uses_font_advance_and_spacing() {
+        let src: &[u8] = b"BT /F1 10 Tf 2 Tc 100 700 Td (abcd) Tj ET";
+        let w = walk::walk(src);
+        let out = remove_text(src, &w, &[run(500.0)], false, &[red(131.0, 20.0)]).unwrap();
+        // 500 + 2 / 10 x 1000 = 700
+        assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 10 Tf 2 Tc 100 700 Td [<616263> -700] TJ ET");
+    }
+
+    #[test]
+    fn refusals() {
+        let w = walk::walk(PAGE);
+        let r = [red(108.0, 24.0)];
+        assert!(remove_text(PAGE, &w, &[run(500.0)], true, &r).is_err());
+        assert!(remove_text(PAGE, &w, &[], false, &r).is_err());
+        let mut locked = run(500.0);
+        locked.lock = Some("Type 3 font");
+        assert!(remove_text(PAGE, &w, &[locked], false, &r).unwrap_err().contains("Type 3"));
+        let mut few = run(500.0);
+        few.glyphs.pop();
+        assert!(remove_text(PAGE, &w, &[few], false, &r).is_err());
+        let q: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) ' ET";
+        assert!(remove_text(q, &walk::walk(q), &[run(500.0)], false, &r).is_err());
+    }
+
+    #[test]
+    fn two_operators_only_the_hit_one_changes() {
+        let src: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) Tj 0 -20 Td (efgh) Tj ET";
+        let w = walk::walk(src);
+        let mut second = run(500.0);
+        for g in &mut second.glyphs {
+            g.rect[1] += 20.0;
+            g.rect[3] += 20.0;
+        }
+        let out = remove_text(src, &w, &[run(500.0), second], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 20.0 }]).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [-800 <626364>] TJ 0 -20 Td (efgh) Tj ET");
+    }
+}

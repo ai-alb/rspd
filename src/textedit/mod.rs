@@ -13,6 +13,8 @@ mod lex;
 mod walk;
 mod ocrbox;
 #[allow(dead_code)]
+mod redapply;
+#[allow(dead_code)]
 mod redtext;
 #[allow(dead_code)]
 mod typeset;
@@ -55,6 +57,20 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     done.content.extend_from_slice(&blocks);
     done.content.extend_from_slice(&boxes);
     Ok(Edited { content: done.content, fonts })
+}
+
+/// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b). `page` is
+/// the page as the file will hold it (edits already in its content). `Err` = why this page cannot be cleaned: never a
+/// half cut.
+pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<Vec<u8>, String> {
+    let found = find(page).ok_or("The page has no usable size.")?;
+    let stream = page.page_stream().ok_or("The page has no content.")?;
+    let stream: &[u8] = &stream;
+    let w = walk::walk(stream);
+    let mut out = redapply::remove_text(stream, &w, &found.calls, found.truncated, rects)?;
+    out.push(b'\n');
+    out.extend_from_slice(&black_boxes(rects, &found.init)?);
+    Ok(out)
 }
 
 /// The black boxes as content, drawn last so they lie over the page and over new text (R1). A box with a bad size is an

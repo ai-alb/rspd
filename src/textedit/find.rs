@@ -13,6 +13,7 @@ use hayro::hayro_interpret::{
 use hayro_syntax::page::Page;
 
 use super::group::{self, Run, TextBox};
+use super::redapply::{CallGlyphs, GlyphInfo};
 
 /// Glyph space units per em (hayro-font `UNITS_PER_EM`).
 const EM: f64 = 1000.0;
@@ -33,6 +34,8 @@ pub struct Found {
     pub truncated: bool,
     /// Per visible glyph run the page draws, in drawing order: the frame of its first glyph (see `draw_glyph_run`).
     pub frames: Vec<[f64; 6]>,
+    /// Per visible glyph run, same order as `frames`: the glyphs with their boxes and advances (redaction R2b).
+    pub calls: Vec<CallGlyphs>,
     /// The page's initial transform (user space to device), for the matrices of moved copies.
     pub init: [f64; 6],
 }
@@ -40,6 +43,7 @@ pub struct Found {
 struct Collect {
     runs: Vec<Run>,
     frames: Vec<[f64; 6]>,
+    calls: Vec<CallGlyphs>,
     glyphs: usize,
     hidden: usize,
     truncated: bool,
@@ -76,13 +80,16 @@ impl<'a> Device<'a> for Collect {
         let frame = run.glyphs().first().map_or([0.0; 6], |g| (props.transform * g.transform() * Affine::scale(EM)).as_coeffs());
         self.frames.push(frame);
         if self.glyphs >= MAX_GLYPHS || self.runs.len() >= MAX_RUNS {
+            self.calls.push(CallGlyphs::default());
             self.truncated = true;
             return;
         }
         let vertical = matches!(run.writing_mode(), WritingMode::Vertical);
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         let (mut text, mut size, mut lock) = (String::new(), 0.0_f64, None);
-        for pg in run.glyphs() {
+        let list = run.glyphs();
+        let mut infos: Vec<GlyphInfo> = Vec::with_capacity(list.len());
+        for (idx, pg) in list.iter().enumerate() {
             self.glyphs += 1;
             let t = props.transform * pg.transform();
             let g: &Glyph<'_> = pg;
@@ -104,6 +111,23 @@ impl<'a> Device<'a> for Collect {
                     lock = Some("Turned text");
                 }
             }
+            // R2b: this glyph's box and its advance to the next glyph, in TJ units (1000 = one font size): the distance
+            // between the two origins in user space, projected on the glyph's own x axis
+            let user = pg.transform();
+            let (ou, eu) = (user * Point::new(0.0, 0.0), user * Point::new(EM, 0.0));
+            let (ux, uy) = (eu.x - ou.x, eu.y - ou.y);
+            let adv_next = list.get(idx + 1).and_then(|n| {
+                let on = n.transform() * Point::new(0.0, 0.0);
+                let uu = ux * ux + uy * uy;
+                (uu > 1e-12).then(|| ((on.x - ou.x) * ux + (on.y - ou.y) * uy) / uu * EM)
+            });
+            let adv_font = f64::from(advance(g).unwrap_or(500.0)).max(0.0);
+            let mut rect = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for (gx, gy) in [(0.0, DESCENT * EM), (adv_font, DESCENT * EM), (adv_font, ASCENT * EM), (0.0, ASCENT * EM)] {
+                let p = t * Point::new(gx, gy);
+                rect = [rect[0].min(p.x), rect[1].min(p.y), rect[2].max(p.x), rect[3].max(p.y)];
+            }
+            infos.push(GlyphInfo { rect, adv_next, adv_font });
             if blank {
                 continue;
             }
@@ -116,6 +140,7 @@ impl<'a> Device<'a> for Collect {
                 y1 = y1.max(p.y);
             }
         }
+        self.calls.push(CallGlyphs { glyphs: infos, lock });
         if x0 > x1 || y0 > y1 || !size.is_finite() || size <= 0.0 || text.trim().is_empty() {
             return;
         }
@@ -141,7 +166,7 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
     }
     let cache = InterpreterCache::new();
     let mut ctx = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), &cache, page.xref(), InterpreterSettings::default());
-    let mut dev = Collect { runs: Vec::new(), frames: Vec::new(), glyphs: 0, hidden: 0, truncated: false };
+    let mut dev = Collect { runs: Vec::new(), frames: Vec::new(), calls: Vec::new(), glyphs: 0, hidden: 0, truncated: false };
     interpret_page(page, &mut ctx, &mut dev);
     // fractions of the page, so the box does not depend on the size it is shown at
     let (fw, fh) = (w, h);
@@ -151,5 +176,5 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
         .map(|r| Run { x0: r.x0 / fw, x1: r.x1 / fw, y0: r.y0 / fh, y1: r.y1 / fh, size: r.size / fh, ..r })
         .collect();
     let boxes = group::boxes(group::lines(runs));
-    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, init: page.initial_transform(true).to_kurbo().as_coeffs() })
+    Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, init: page.initial_transform(true).to_kurbo().as_coeffs() })
 }

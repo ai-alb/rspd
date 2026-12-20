@@ -183,7 +183,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 // stops the export with the reason (never dropped silently)
                 let edited = match &page.edits {
                     Some(e) => {
-                        let done = crate::textedit::edited_content(src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
+                        let done = super::redpass::content(page, src_page, e).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
                         let stream = alloc.next();
                         out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
                         let fonts: Vec<(String, Ref)> = done.fonts.iter().map(|f| (f.name.clone(), editfont::write(&mut out, &mut alloc, f))).collect();
