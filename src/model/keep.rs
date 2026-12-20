@@ -35,6 +35,25 @@ impl Keep {
         Some(Self { x: left, y: top, w: right - left, h: bottom - top, fw, fh, remove: false })
     }
 
+    /// The whole page as a part (no crop), hide mode.
+    pub fn whole(fw: f32, fh: f32) -> Self {
+        Self { x: 0.0, y: 0.0, w: fw, h: fh, fw, fh, remove: false }
+    }
+
+    /// The two halves of this part, cut by a line `at` points from its left edge (`vertical`) or its top edge: the left (upper)
+    /// half first. Both keep the page size and the mode. `None` when a half would be under 1 pt or the numbers are no use.
+    pub fn halves(&self, vertical: bool, at: f32) -> Option<(Self, Self)> {
+        let len = if vertical { self.w } else { self.h };
+        if !at.is_finite() || !len.is_finite() || at < 1.0 || len - at < 1.0 {
+            return None;
+        }
+        Some(if vertical {
+            (Self { w: at, ..*self }, Self { x: self.x + at, w: self.w - at, ..*self })
+        } else {
+            (Self { h: at, ..*self }, Self { y: self.y + at, h: self.h - at, ..*self })
+        })
+    }
+
     /// The kept part on a picture of the whole page that is `w` x `h` px: left, top, width, height in pixels, inside the
     /// picture, at least 1 px each.
     pub fn px(&self, w: u32, h: u32) -> (u32, u32, u32, u32) {
@@ -126,6 +145,28 @@ mod tests {
         let k = Keep::new(0.0, 0.0, 150.0, 200.0, 300.0, 400.0).unwrap();
         let got = k.user_box([0.0, 0.0, 600.0, 800.0], 0).unwrap();
         assert_eq!(got, [0.0, 400.0, 300.0, 400.0]);
+    }
+
+    #[test]
+    fn halves_of_a_part() {
+        let k = Keep::new(100.0, 50.0, 300.0, 350.0, 600.0, 800.0).unwrap();
+        let (a, b) = k.halves(true, 80.0).unwrap();
+        assert_eq!((a.x, a.y, a.w, a.h), (100.0, 50.0, 80.0, 300.0));
+        assert_eq!((b.x, b.y, b.w, b.h), (180.0, 50.0, 120.0, 300.0));
+        assert_eq!((b.fw, b.fh), (600.0, 800.0));
+        let (c, d) = k.halves(false, 100.0).unwrap();
+        assert_eq!((c.x, c.y, c.w, c.h), (100.0, 50.0, 200.0, 100.0));
+        assert_eq!((d.x, d.y, d.w, d.h), (100.0, 150.0, 200.0, 200.0));
+        // a half under 1 pt, or bad numbers
+        assert_eq!(k.halves(true, 0.5), None);
+        assert_eq!(k.halves(true, 199.5), None);
+        assert_eq!(k.halves(true, f32::NAN), None);
+        // the whole page splits too, and keeps the mode
+        let mut w = Keep::whole(600.0, 800.0);
+        w.remove = true;
+        let (e, f) = w.halves(true, 300.0).unwrap();
+        assert!(e.remove && f.remove);
+        assert_eq!((e.w, f.x, f.w), (300.0, 300.0, 300.0));
     }
 
     #[test]

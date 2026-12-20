@@ -65,6 +65,7 @@ impl App {
             Answer::Crop(crop) => self.apply_crop(i, crop),
             Answer::Keep(keep) => self.apply_keep(i, keep),
             Answer::Split(first, second) => self.apply_split(i, first, second),
+            Answer::SplitKeep(first, second) => self.apply_split_keep(i, first, second),
             Answer::Straighten(skew) => self.apply_straighten(i, skew),
             Answer::Text(edits) => self.apply_text(i, edits),
         }
@@ -142,6 +143,24 @@ impl App {
         self.history.record(&self.items);
         if edit::split_in_two(&mut self.items, i, first, second, &mut self.next_page_id) {
             self.say(format!("Split page {} into two.", i + 1), false);
+        }
+    }
+
+    /// The split tool was applied on a PDF page, card `i` (I12): the card becomes two cards, each showing one part of the page,
+    /// the earlier page first. One undo step. In hide mode the message says the other half is still in the file.
+    fn apply_split_keep(&mut self, i: usize, first: Keep, second: Keep) {
+        let Some(item) = self.items.get(i) else { return };
+        if item.page.edits.is_some() {
+            return;
+        }
+        self.history.record(&self.items);
+        if edit::split_keep(&mut self.items, i, first, second, &mut self.next_page_id) {
+            let text = if first.remove {
+                format!("Split page {} into two. The other half is deleted from each page when you export.", i + 1)
+            } else {
+                format!("Split page {} into two. Cropped area is still in the file: each page only hides the other half.", i + 1)
+            };
+            self.say(text, true);
         }
     }
 

@@ -15,6 +15,7 @@ use image::{DynamicImage, RgbaImage};
 
 use crate::io::skew::{self, Skew};
 use crate::model::crop::Crop;
+use crate::model::keep::Keep;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 use crate::thumbs::DecodeSlot;
@@ -188,22 +189,34 @@ pub(crate) fn look_content(page: &Page) -> Option<[f32; 4]> {
     crate::io::trim::content_box(&img)
 }
 
-/// Where a two-page scan folds, for the split tool: a fraction (0 to 1) of the kept part of the picture (the crop, else the
-/// whole), along its width for a `vertical` line, else its height. EXIF turn and the straightening angle applied. `None` for
-/// a page that is not a picture, cannot be read, or has no clear fold.
+/// Where a two-page scan folds, for the split tool: a fraction (0 to 1) of the kept part of the page (the crop of a picture or
+/// the kept part of a PDF page, else the whole), along its width for a `vertical` line, else its height. EXIF turn and the
+/// straightening angle applied; a PDF page is drawn first. `None` for a page that cannot be read (a blank page, a PDF page
+/// with text edits) or has no clear fold.
 pub(crate) fn look_gutter(page: &Page, vertical: bool) -> Option<f32> {
-    let (fw, fh) = page.full_size()?;
-    let region = page.region()?;
-    let mut img = look_picture(page)?;
+    // the look copy, the kept part and the whole page, the last two in the unit the page size is measured in
+    let (mut img, region, fw, fh) = if let PageSrc::Pdf { source, index } = &page.src {
+        let SourceKind::Pdf { pdf, .. } = &source.kind else { return None };
+        if page.edits.is_some() {
+            return None;
+        }
+        let (fw, fh) = page.whole_size();
+        let k = page.keep.unwrap_or_else(|| Keep::whole(fw, fh));
+        (render_look(pdf, *index)?, [k.x, k.y, k.w, k.h], fw, fh)
+    } else {
+        let (fw, fh) = page.full_size()?;
+        let r = page.region()?;
+        (look_picture(page)?, [r.x as f32, r.y as f32, r.w as f32, r.h as f32], fw as f32, fh as f32)
+    };
     if page.skew != 0 {
         img = skew::rotate(img, page.skew_deg());
     }
     // the look copy is smaller: the kept part in its pixels
-    let (sx, sy) = (img.width() as f32 / fw.max(1) as f32, img.height() as f32 / fh.max(1) as f32);
-    let x = (region.x as f32 * sx).round() as u32;
-    let y = (region.y as f32 * sy).round() as u32;
-    let w = ((region.w as f32 * sx).round() as u32).min(img.width().saturating_sub(x));
-    let h = ((region.h as f32 * sy).round() as u32).min(img.height().saturating_sub(y));
+    let (sx, sy) = (img.width() as f32 / fw.max(1.0), img.height() as f32 / fh.max(1.0));
+    let x = (region[0] * sx).round() as u32;
+    let y = (region[1] * sy).round() as u32;
+    let w = ((region[2] * sx).round() as u32).min(img.width().saturating_sub(x));
+    let h = ((region[3] * sy).round() as u32).min(img.height().saturating_sub(y));
     if w == 0 || h == 0 {
         return None;
     }

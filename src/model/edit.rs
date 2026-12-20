@@ -160,6 +160,22 @@ pub fn split_in_two(items: &mut Vec<Item>, i: usize, first: Crop, second: Crop, 
     true
 }
 
+/// Card `i` becomes two cards, `first` then `second` (parts of its PDF page, I12 split for PDF pages): same turn, same
+/// selection. False when the card is not a PDF page without text edits.
+pub fn split_keep(items: &mut Vec<Item>, i: usize, first: Keep, second: Keep, next_id: &mut u64) -> bool {
+    let Some(item) = items.get(i) else {
+        return false;
+    };
+    let (rot, sel) = (item.rot, item.sel);
+    let (Some(a), Some(b)) = (item.page.kept(*next_id, Some(first)), item.page.kept(*next_id + 1, Some(second))) else {
+        return false;
+    };
+    *next_id += 2;
+    items[i] = Item { page: Arc::new(a), rot, sel };
+    items.insert(i + 1, Item { page: Arc::new(b), rot, sel });
+    true
+}
+
 pub fn remove(items: &mut Vec<Item>, i: usize) -> bool {
     if i >= items.len() {
         return false;

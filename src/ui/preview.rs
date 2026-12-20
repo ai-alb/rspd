@@ -58,6 +58,8 @@ pub enum Answer {
     Keep(Option<Keep>),
     /// Split applied: the two parts of the picture, the earlier page first.
     Split(Crop, Crop),
+    /// Split applied on a PDF page: the two parts, the earlier page first.
+    SplitKeep(Keep, Keep),
     /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
     Straighten(i16),
     /// Text edits applied: the edits of the page, `None` = none (the page as it is).
@@ -140,6 +142,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             splitter::Outcome::Apply(first, second) => {
                 view.split = None;
                 Answer::Split(first, second)
+            }
+            splitter::Outcome::ApplyKeep(first, second) => {
+                view.split = None;
+                Answer::SplitKeep(first, second)
             }
         };
     }
@@ -272,7 +278,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             (percent.as_str(), None, "Fit the page to the window (0 key)", zoomed, Act::Fit),
             ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
             ("Crop", None, "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Crop),
-            ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
+            ("Split", None, "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Split),
             ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
             ("Edit text", None, "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Text),
             ("Black box", None, "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Black),
@@ -317,7 +323,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         ctx.request_repaint();
     } else if open_split {
         *view = PvView::default();
-        view.split = SplitEdit::start(page);
+        view.split = SplitEdit::start(page).or_else(|| SplitEdit::start_pdf(page));
         ctx.request_repaint();
     } else if open_straighten {
         *view = PvView::default();
