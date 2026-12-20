@@ -113,7 +113,6 @@ impl Page {
 
     /// A new page of the same PDF page with its text boxes edited (`None` = the page as it is), same straightening, new id and
     /// own thumbnail key. `None` unless this is a PDF page.
-    #[allow(dead_code)] // the `Edit text` tool calls it (E2c)
     pub fn with_edits(&self, id: u64, edits: Option<Arc<TextEdits>>) -> Option<Self> {
         if !matches!(self.src, PageSrc::Pdf { .. }) {
             return None;

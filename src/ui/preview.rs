@@ -57,6 +57,8 @@ pub enum Answer {
     Split(Crop, Crop),
     /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
     Straighten(i16),
+    /// Text edits applied: the edits of the page, `None` = none (the page as it is).
+    Text(Option<std::sync::Arc<crate::textedit::TextEdits>>),
 }
 
 const CAPTION_H: f32 = 20.0;
@@ -154,6 +156,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             texteditor::Outcome::Close => {
                 view.text = None;
                 Answer::Waiting
+            }
+            texteditor::Outcome::Apply(edits) => {
+                view.text = None;
+                Answer::Text(edits)
             }
         };
     }
@@ -256,7 +262,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             ("Crop", None, "Keep only a part of this picture: the rest is cut away when you apply it", is_picture && !saving, Act::Crop),
             ("Split", None, "Cut this picture in two pages, for a scan of two book pages", is_picture && !saving, Act::Split),
             ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
-            ("Edit text", None, "See the text boxes of this PDF page (changing text comes in the next versions)", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Text),
+            ("Edit text", None, "Move or delete the text boxes of this PDF page (changing the text comes in the next versions)", matches!(page.src, PageSrc::Pdf { .. }) && !saving, Act::Text),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
         let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();

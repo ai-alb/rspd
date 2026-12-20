@@ -1,3 +1,6 @@
+# v3.3
+- New: in `Edit text` you can drag a text box to move it, press Delete to remove it, and Apply to keep the edit. Undo works. Deleted text stays in the file as invisible text. Resizing, turning and changing the words come next.
+
 # v3.2
 # v3.1
 # v3.0

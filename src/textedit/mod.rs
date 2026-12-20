@@ -10,8 +10,9 @@ mod lex;
 #[allow(dead_code)]
 mod walk;
 
-pub use apply::TextEdits;
+pub use apply::{BoxEdit, TextEdits};
 pub use find::{find, Found};
+pub use group::TextBox;
 
 /// The content stream of `page` with `edits` applied (E2b). `Err` = why this page cannot be edited safely: the export
 /// stops and says so, an edit is never dropped silently.
