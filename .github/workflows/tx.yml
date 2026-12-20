@@ -1,7 +1,7 @@
 name: tx-helper
 on:
   push:
-    branches: ['wip-**']
+    branches: ['main', 'wip-**']   # main: seeds the cache every wip branch can read (branch cache scope)
     paths: ['tx/**', '.github/workflows/tx.yml']
   workflow_dispatch:
 permissions:
@@ -12,11 +12,33 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # ONNX Runtime binaries (ort-sys build script download) go here so they can be cached
+      ORT_CACHE_DIR: ${{ github.workspace }}/.ortcache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Toolchain
         shell: bash
         run: rustup update stable --no-self-update
+      - name: Lock file (first run only)
+        id: lock
+        shell: bash
+        working-directory: tx
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; echo "new=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tx
+          key: v1
+      - uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: .ortcache
+          key: ort-v1-${{ hashFiles('tx/Cargo.lock') }}
+          restore-keys: ort-v1-
+      - uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: models
+          key: models-v1
       - name: Build
         shell: bash
         working-directory: tx
@@ -24,7 +46,7 @@ jobs:
           CARGO_TERM_COLOR: never
         run: |
           rustc -V | tee build.log
-          cargo build --release --target x86_64-pc-windows-msvc 2>&1 | tee -a build.log
+          cargo build --release --locked --target x86_64-pc-windows-msvc 2>&1 | tee -a build.log
           rc=${PIPESTATUS[0]}
           echo "Crates compiled: $(grep -c '^ *Compiling' build.log)" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
@@ -44,6 +66,7 @@ jobs:
           mkdir -p models pages
           base=https://github.com/GreatV/oar-ocr/releases/download/v0.7.0
           for f in pp-ocrv6_small_det.onnx pp-ocrv6_small_rec.onnx ppocrv6_dict.txt; do
+            [ -s "models/$f" ] && continue
             curl -sSfL -o "models/$f" "$base/$f"
           done
           pip install --quiet pymupdf
@@ -61,6 +84,16 @@ jobs:
           for f in out_b/out_p*_boxes.txt out_c/out_p*_boxes.txt; do echo "## $f"; cat "$f"; done > ../tx/boxes_b.txt 2>/dev/null || true
           cd ..
           { echo '```'; cat tx/test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep lock file
+        if: success() && steps.lock.outputs.new == '1'
+        shell: bash
+        run: |
+          # GITHUB_TOKEN pushes do not start another run
+          git config user.name ai-alb
+          git config user.email ai-alb@users.noreply.github.com
+          git add tx/Cargo.lock
+          git commit -qm "build v2.85"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
         with:
