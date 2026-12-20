@@ -52,6 +52,8 @@ pub struct NewBox {
     pub bold: bool,
     pub italic: bool,
     pub family: u8,
+    /// A rectangle of this colour is drawn under the text (E6a). `None` = none.
+    pub cover: Option<[u8; 3]>,
 }
 
 /// The job of an added box. `init` = the page's initial transform (from the finder).
@@ -66,6 +68,7 @@ pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
         width: n.width,
         align: n.align,
         style: n.family.min(5) * 4 + u8::from(n.bold) + 2 * u8::from(n.italic),
+        cover: n.cover,
     })
 }
 
@@ -120,6 +123,8 @@ pub struct Job {
     pub align: Align,
     /// Font key: family x 4 + style (0 regular, 1 bold, 2 italic, 3 bold italic).
     pub style: u8,
+    /// Colour of the rectangle under the text, `None` = none (E6a).
+    pub cover: Option<[u8; 3]>,
 }
 
 /// `apply` result: the rewritten content, and the new texts still to be typeset and appended.
@@ -170,7 +175,7 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
             if let Some(c) = e.rgb {
                 colour = rg(c);
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic) });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic), cover: None });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
@@ -277,7 +282,7 @@ mod tests {
 
     #[test]
     fn added_box_job() {
-        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4 };
+        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None };
         let j = new_job(&n, &INIT).unwrap();
         assert_eq!(j.style, 17);
         assert_eq!(j.colour, b"1 0 0 rg\n");

@@ -24,6 +24,10 @@ pub(super) struct Typing {
     pub(super) at: Option<(f64, f64)>,
     /// An added box being retyped: its index in `TextEdit::added`.
     pub(super) which: Option<usize>,
+    /// Width of an added box in points, and the cover under it: on or off, and the colour (E6a).
+    pub(super) wide: f32,
+    pub(super) cover: bool,
+    pub(super) cover_rgb: [u8; 3],
     /// The field still has to take the focus.
     pub(super) fresh: bool,
 }
@@ -31,7 +35,7 @@ pub(super) struct Typing {
 /// The field over the box while its words are typed (double click): Ctrl+Enter or `Set words` keeps them, Esc or `Cancel` drops
 /// them. The words are kept in the box's edit with its place and size (`BoxEdit::at`, `size`); the same text as the page's = no change.
 pub(super) pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
-    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, fresh }) = edit.typing.take() else { return };
+    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, fresh }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
     let (left, right, top, rows) = match (b, at) {
@@ -70,6 +74,16 @@ pub(super) pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, fou
                     }
                 });
             });
+            if at.is_some() {
+                ui.horizontal(|ui| {
+                    ui.label("Width");
+                    ui.add(egui::DragValue::new(&mut wide).range(10.0..=2000.0).speed(1.0).suffix(" pt"));
+                    ui.checkbox(&mut cover, "Cover what is under");
+                    if cover {
+                        ui.color_edit_button_srgb(&mut cover_rgb);
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.checkbox(&mut own, "Own colour");
                 if own {
@@ -84,14 +98,13 @@ pub(super) pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, fou
         // a new box (E5): empty words add nothing
         let text = buf.replace("\r\n", "\n");
         if let (Some(p), false) = (at, text.trim().is_empty()) {
-            let (size, rgb) = (f64::from(size), own.then_some(rgb));
+            let (size, rgb, width, cover) = (f64::from(size), own.then_some(rgb), f64::from(wide), cover.then_some(cover_rgb));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
-                // retyped: the place and the width stay
-                *old = NewBox { text, at: old.at, size, width: old.width, align, rgb, bold, italic, family };
+                // retyped: the place stays
+                *old = NewBox { text, at: old.at, size, width, align, rgb, bold, italic, family, cover };
                 edit.pick_new = which;
             } else {
-                let width = 200.0_f64.min((f64::from(v.w_pt) - p.0).max(20.0));
-                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family });
+                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family, cover });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
         }
@@ -122,7 +135,7 @@ pub(super) pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, fou
             }
         }
     } else if !(cancel || esc) {
-        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, fresh: false });
+        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, fresh: false });
     }
 }
 

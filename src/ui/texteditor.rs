@@ -400,7 +400,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.picked = None;
                 edit.error = None;
                 let (own, rgb) = n.rgb.map_or((false, [0, 0, 0]), |c| (true, c));
-                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), fresh: true });
+                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), fresh: true });
             } else if bg.double_clicked() && edit.typing.is_none() {
                 let at = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| hit(found, &edit.edits, p, &v));
                 if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits)) {
@@ -410,7 +410,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let (own, rgb) = old.and_then(|e| e.rgb).map_or((false, [0, 0, 0]), |c| (true, c));
                     edit.picked = Some(i);
                     let (bold, italic, family) = old.map_or((false, false, 0), |e| (e.bold, e.italic, e.family));
-                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, fresh: true });
+                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, wide: 0.0, cover: false, cover_rgb: [255; 3], fresh: true });
                     edit.error = None;
                 }
             }
@@ -427,7 +427,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     edit.picked = None;
                     edit.error = None;
                     let size = 12.0_f32.min(plain.h * 0.5);
-                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), which: None, fresh: true });
+                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), which: None, wide: 200.0_f32.min((plain.w - v.point(p).0 as f32).max(20.0)), cover: false, cover_rgb: [255; 3], fresh: true });
                 } else if edit.adding {
                     // a click outside the page keeps waiting
                 } else {

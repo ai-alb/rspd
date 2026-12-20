@@ -108,6 +108,9 @@ pub fn embed_all(jobs: &[Job]) -> Result<(Vec<u8>, Vec<EditFont>), String> {
             let adv = f64::from(metrics.advance_width(gid)?) * per;
             Some((remap.remap(old), adv))
         })?;
+        if let Some(c) = job.cover {
+            blocks.extend_from_slice(&typeset::cover(&job.m, c, job.at, job.width, laid.rows, job.size));
+        }
         blocks.extend_from_slice(&laid.content);
         u.widths.extend(laid.widths);
         for (code, ch) in laid.unicode {
