@@ -34,7 +34,7 @@ pub fn tree(page: &[u8], load: &mut dyn FnMut(usize, &[u8]) -> Option<Result<Vec
 fn grow(nodes: &mut Vec<Node>, n: usize, depth: usize, bytes: &mut usize, load: &mut dyn FnMut(usize, &[u8]) -> Option<Result<Vec<u8>, String>>) -> Result<(), String> {
     let names: Vec<Vec<u8>> = nodes[n].walk.dos.iter().map(|d| d.name.clone()).collect();
     let mut kids = Vec::with_capacity(names.len());
-    for name in names {
+    for (i, name) in names.into_iter().enumerate() {
         let Some(found) = load(n, &name) else {
             kids.push(None);
             continue;
@@ -48,7 +48,8 @@ fn grow(nodes: &mut Vec<Node>, n: usize, depth: usize, bytes: &mut usize, load: 
             return Err("The forms under a black box are too large to read.".to_owned());
         }
         let k = nodes.len();
-        let walk = walk::walk(&data);
+        // the form starts with the text state its `Do` had
+        let walk = walk::walk_from(&data, nodes[n].walk.dos.get(i));
         nodes.push(Node { data, walk, kids: Vec::new() });
         grow(nodes, k, depth + 1, bytes, load)?;
         kids.push(Some(k));

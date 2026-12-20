@@ -49,6 +49,8 @@ pub struct TextEdits {
 pub struct Raw {
     pub content: std::sync::Arc<Vec<u8>>,
     pub fonts: std::sync::Arc<Vec<super::fontembed::EditFont>>,
+    /// Forms the content draws as `/RdFm<k> Do`, written again with their glyphs cut (R6c-3c).
+    pub forms: std::sync::Arc<Vec<super::formwalk::FormCut>>,
 }
 
 impl PartialEq for Raw {

@@ -26,13 +26,13 @@ fn with_page<T>(one: &Page, f: impl FnOnce(&hayro_syntax::page::Page<'_>) -> Res
 /// written: the export stops and says so (nothing is dropped silently).
 pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -> Result<Edited, String> {
     if let Some(raw) = &e.raw {
-        return Ok(Edited { content: raw.content.to_vec(), fonts: raw.fonts.to_vec(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new() });
+        return Ok(Edited { content: raw.content.to_vec(), fonts: raw.fonts.to_vec(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new(), forms: raw.forms.to_vec() });
     }
     if e.redact.is_empty() {
         return textedit::edited_content(src, e);
     }
     let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new(), pics: e.pics.clone(), raw: None };
-    let ((content, before, font_cuts), fonts) = if first.boxes.is_empty() && first.added.is_empty() && first.pics.is_empty() {
+    let (removed, fonts) = if first.boxes.is_empty() && first.added.is_empty() && first.pics.is_empty() {
         (textedit::remove_under(src, &e.redact)?, Vec::new())
     } else {
         let edited = textedit::edited_content(src, &first)?;
@@ -40,12 +40,13 @@ pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -
         one.edits = Some(Arc::new(first));
         (with_page(&one, |p| textedit::remove_under(p, &e.redact))?, edited.fonts)
     };
+    let textedit::Removed { content, before, font_cuts, forms } = removed;
     // the proof: the cut page, written and read again
     let mut check = Page::new(0, page.src.clone(), page.w, page.h);
-    check.edits = Some(Arc::new(TextEdits { raw: Some(Raw { content: Arc::new(content.clone()), fonts: Arc::new(fonts.clone()) }), ..TextEdits::default() }));
+    check.edits = Some(Arc::new(TextEdits { raw: Some(Raw { content: Arc::new(content.clone()), fonts: Arc::new(fonts.clone()), forms: Arc::new(forms.clone()) }), ..TextEdits::default() }));
     let after = with_page(&check, textedit::glyphs)?;
     textedit::prove(&before, &after, &e.redact).map_err(|why| format!("The text under a black box could not be removed safely. {why}"))?;
     // pictures under the boxes (R3): painted out, drawn as new pictures; the page's pictures are read from `src`
     let px = textedit::redo(src, &content, &e.redact).map_err(|why| format!("A picture under a black box could not be painted out. {why}"))?;
-    Ok(Edited { content: px.content, fonts, pics: px.pics, replaced: px.replaced, cut_words: textedit::cut_words(&before, &e.redact), font_cuts })
+    Ok(Edited { content: px.content, fonts, pics: px.pics, replaced: px.replaced, cut_words: textedit::cut_words(&before, &e.redact), font_cuts, forms })
 }

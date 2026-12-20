@@ -85,7 +85,17 @@ fn num(i: &Inst, k: usize) -> Option<f64> {
 
 /// Walks `d`.
 pub fn walk(d: &[u8]) -> Walk {
-    let mut gs = Gs { font: None, size: 1.0, tc: 0.0, tw: 0.0, tr: 0, cs: None, val: None };
+    walk_from(d, None)
+}
+
+/// Walks the content `d` of a form that is drawn by `from` (R6c-3c): hayro runs a form with the graphics state of its caller,
+/// so the text state at the `Do` (font, size, `Tc`, `Tw`, `Tr`) is where the form starts. The colour spans point into the
+/// caller's bytes and are not carried over. `None` = a page, which starts with the defaults.
+pub fn walk_from(d: &[u8], from: Option<&DoCall>) -> Walk {
+    let mut gs = match from {
+        Some(c) => Gs { font: c.font.clone(), size: c.size, tc: c.tc, tw: c.tw, tr: c.tr, cs: None, val: None },
+        None => Gs { font: None, size: 1.0, tc: 0.0, tw: 0.0, tr: 0, cs: None, val: None },
+    };
     let mut stack: Vec<Gs> = Vec::new();
     let (mut shows, mut hidden, mut has_do, mut dos) = (Vec::new(), Vec::new(), false, Vec::new());
     for i in lex::parse(d) {

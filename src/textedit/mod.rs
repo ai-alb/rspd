@@ -39,6 +39,7 @@ pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
 pub use find::{find, Found};
+pub use formwalk::FormCut;
 pub use group::TextBox;
 pub use xform::{is_identity, map, matrix, pose, unmap, Pose, IDENTITY};
 
@@ -54,6 +55,9 @@ pub struct Edited {
     pub cut_words: Vec<String>,
     /// Codes each font lost on this page (R6b, `redfont::font_cuts`): `/Widths` and `/ToUnicode` are scrubbed from them.
     pub font_cuts: Vec<FontCut>,
+    /// Forms the page draws that were written again with glyphs cut (R6c-3c): `content` draws them as `/RdFm<k> Do`, the
+    /// copier writes each as a new stream and leaves the original out.
+    pub forms: Vec<FormCut>,
 }
 
 /// The content stream of `page` with `edits` applied (E2b, E3b). `Err` = why this page cannot be edited safely: the export
@@ -78,24 +82,71 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     if done.jobs.is_empty() {
         done.content.push(b'\n');
         done.content.extend_from_slice(&boxes);
-        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new() });
+        return Ok(Edited { content: done.content, fonts: Vec::new(), pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new(), forms: Vec::new() });
     }
     let (blocks, fonts) = fontembed::embed_all(&done.jobs)?;
     done.content.push(b'\n');
     done.content.extend_from_slice(&blocks);
     done.content.extend_from_slice(&boxes);
-    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new() })
+    Ok(Edited { content: done.content, fonts, pics: Vec::new(), replaced: Vec::new(), cut_words: Vec::new(), font_cuts: Vec::new(), forms: Vec::new() })
+}
+
+/// What `remove_under` makes of a page.
+pub struct Removed {
+    /// The content with the glyphs under the boxes cut out and the boxes drawn last.
+    pub content: Vec<u8>,
+    /// The glyphs the page drew before the cut (for `prove`): visible runs, then invisible ones.
+    pub before: Vec<CallGlyphs>,
+    pub font_cuts: Vec<FontCut>,
+    /// Forms written again (R6c-3c), as `Edited::forms`.
+    pub forms: Vec<FormCut>,
+}
+
+/// Text in forms is cut (`formwalk`) only when this is true. R6c-3c(3) (the copier writes `Removed::forms`) and 3d (pictures
+/// and line art in forms) flip it; until then a page with text in a form is refused as before.
+const FORMS_OPEN: bool = false;
+
+/// The page content `stream` and every form it draws, as a tree of walks. A form with `/OC` is refused: the viewer may hide
+/// it, so the runs the finder saw would not pair with the operators.
+fn form_nodes(page: &hayro_syntax::page::Page<'_>, stream: &[u8]) -> Result<Vec<formwalk::Node>, String> {
+    // the XObject group each node draws with, by node number: the page's, then for each form its own `/Resources` or, when it
+    // has none, its caller's (hayro `form.rs`). `tree` numbers a node when `load` returns its data, so a push per form matches.
+    let mut groups = vec![page.resources().x_objects.clone()];
+    let mut load = |parent: usize, name: &[u8]| -> Option<Result<Vec<u8>, String>> {
+        let group = groups.get(parent)?.clone();
+        let form = match redform::form_of(&group, name)? {
+            Ok(f) => f,
+            Err(why) => return Some(Err(why.to_owned())),
+        };
+        if form.has_oc {
+            return Some(Err("A form under a black box can be hidden by the viewer, so it cannot be read.".to_owned()));
+        }
+        groups.push(match &form.resources {
+            Some(r) => r.get::<hayro_syntax::object::Dict<'_>>(b"XObject").unwrap_or_default(),
+            None => group,
+        });
+        Some(Ok(form.data))
+    };
+    formwalk::tree(stream, &mut load)
 }
 
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
 /// the page drew before the cut (for `prove`). `page` is the page as the file will hold it (edits already in its content).
 /// `Err` = why this page cannot be cleaned: never a half cut.
-pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<(Vec<u8>, Vec<CallGlyphs>, Vec<FontCut>), String> {
+pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<Removed, String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     let stream = walk::closed(page.page_stream().unwrap_or(&[]));
     let stream: &[u8] = &stream;
     let w = walk::walk(stream);
-    let out = redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?;
+    let (out, forms) = if FORMS_OPEN {
+        // the page and its forms: every node cut, a form that changed (or draws one that did) written again
+        let nodes = form_nodes(page, stream)?;
+        let cut = formwalk::remove_text_tree(&nodes, &found.calls, &found.hidden_calls, found.truncated, rects)?;
+        let done = formwalk::assemble(&nodes, &cut)?;
+        (done.page, done.forms)
+    } else {
+        (redapply::remove_text(stream, &w, &found.calls, &found.hidden_calls, found.truncated, rects)?, Vec::new())
+    };
     // the codes each font lost on this page (R6b)
     let font_cuts = redfont::font_cuts(stream, &w, &found.calls, &found.hidden_calls, rects);
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
@@ -105,7 +156,7 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     // the proof reads the visible runs, then the invisible ones (`glyphs` gives the same order)
     let mut before = found.calls;
     before.extend(found.hidden_calls);
-    Ok((out, before, font_cuts))
+    Ok(Removed { content: out, before, font_cuts, forms })
 }
 
 /// The matrix from the user space of `page` to device points (from the top left, page as turned): the space the black
