@@ -2,7 +2,8 @@
 //! Pure geometry, no dependencies. Tuned on real PP-v6 boxes of test pages p4 (invoice table) and p5 (two columns).
 //! 1. Gutters: x-runs inside the text area where at most 15 % of the lines reach (title lines may cross).
 //! 2. A line that covers half of a gutter is a spanning line (title, heading): it splits the page into bands.
-//! 3. Gutters count only if every column has >= 3 lines and median line width / height >= 8 (text, not table cells).
+//! 3. Short cells beside a wide cell with the same row tops (table) are rows, not columns.
+//! 3b. Gutters count only if every column has >= 3 lines and median line width / height >= 8 (text, not table cells).
 //! 4. A blank band across the whole page taller than 1.2 median lines also splits bands (a heading the detector missed).
 //! 5. Band with columns: column by column, top to bottom. Else: rows (lines sharing a y-range) top to bottom, left to right.
 
@@ -33,6 +34,8 @@ const SPAN_SHARE: f32 = 0.9; // share of a gutter a line must cover to be spanni
 const MIN_COL_LINES: usize = 3;
 const MIN_ASPECT: f32 = 7.0; // median width / height of a text column line
 const HGAP: f32 = 1.2; // blank band across the whole page, in median line heights, splits bands
+const ALIGN_NARROW: f32 = 0.5; // short-cell column: median line width below this share of its neighbour's
+const ALIGN_TOP: f32 = 0.3; // line tops this close (share of line height) = same row
 const ROW_OVERLAP: f32 = 0.5; // share of the smaller height two lines share to be one row
 
 /// Indices of `lines` in reading order. `page_w` = page width in the same unit as the boxes.
@@ -129,6 +132,8 @@ fn text_gutters(lines: &[Line], by_y: &[usize], page_w: f32) -> Vec<(f32, f32)> 
         .filter(|&(k, _)| !(st[k].1 < MIN_ASPECT && st[k + 1].1 < MIN_ASPECT))
         .map(|(_, &x)| x)
         .collect();
+    // short cells beside a wide cell, same row tops (row numbers, amounts of a table): rows, not columns
+    let kept = drop_row_aligned(lines, by_y, kept);
     if kept.is_empty() {
         return kept;
     }
@@ -137,6 +142,43 @@ fn text_gutters(lines: &[Line], by_y: &[usize], page_w: f32) -> Vec<(f32, f32)> 
         return Vec::new();
     }
     kept
+}
+
+/// Drops a gutter when the column on one side holds much shorter lines (median width < `ALIGN_NARROW` of the other side)
+/// and every one of its lines starts at the top of a line of the other column: table cells, not text columns.
+fn drop_row_aligned(lines: &[Line], by_y: &[usize], g: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    if g.is_empty() {
+        return g;
+    }
+    let mut cols: Vec<Vec<usize>> = vec![Vec::new(); g.len() + 1];
+    for &i in by_y {
+        if !is_spanning(&lines[i], &g) {
+            cols[column_of(&lines[i], &g)].push(i);
+        }
+    }
+    let med_w = |c: &[usize]| -> f32 {
+        let mut w: Vec<f32> = c.iter().map(|&i| lines[i].x1 - lines[i].x0).collect();
+        w.sort_by(|a, b| a.total_cmp(b));
+        w.get(w.len() / 2).copied().unwrap_or(0.0)
+    };
+    let aligned = |small: &[usize], big: &[usize]| -> bool {
+        !small.is_empty()
+            && small.iter().all(|&s| big.iter().any(|&b| (lines[s].y0 - lines[b].y0).abs() <= ALIGN_TOP * lines[s].h()))
+    };
+    g.iter()
+        .enumerate()
+        .filter(|&(k, _)| {
+            let (a, b) = (&cols[k], &cols[k + 1]);
+            let (wa, wb) = (med_w(a), med_w(b));
+            let table = if wa < wb {
+                wa < ALIGN_NARROW * wb && aligned(a, b)
+            } else {
+                wb < ALIGN_NARROW * wa && aligned(b, a)
+            };
+            !table
+        })
+        .map(|(_, &x)| x)
+        .collect()
 }
 
 /// Per column: number of lines (spanning lines excluded) and median width / height.

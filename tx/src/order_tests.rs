@@ -186,3 +186,20 @@ fn row_cells_sorted_by_x_not_by_centre_height() {
 fn empty() {
     assert!(reading_order(&[], 100.).is_empty());
 }
+
+#[test]
+fn short_table_with_row_numbers_and_amounts_is_rows() {
+    // laws page 8: 3 x 3 table (number | goods | amount), boxes measured on the page image (1025 px wide)
+    let v = vec![
+        l(153., 104., 162., 120.), l(153., 186., 162., 202.), l(153., 219., 162., 235.),
+        l(247., 104., 643., 120.), l(247., 120., 576., 137.), l(247., 137., 617., 153.), l(247., 153., 624., 169.), l(247., 169., 368., 185.),
+        l(247., 186., 625., 202.), l(247., 202., 523., 218.),
+        l(247., 219., 625., 235.), l(247., 235., 495., 251.),
+        l(666., 104., 776., 120.), l(666., 186., 764., 202.), l(666., 219., 764., 235.),
+        l(502., 949., 523., 965.),
+    ];
+    assert_eq!(
+        reading_order(&v, 1025.),
+        vec![0, 3, 12, 4, 5, 6, 7, 1, 8, 13, 9, 2, 10, 14, 11, 15]
+    );
+}
