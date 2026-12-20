@@ -54,6 +54,8 @@ pub struct Edit {
     pub dropped: Vec<Vec<u8>>,
     /// Scrub mode (R6a): names the new content draws with `Do`; XObjects of the page with other names are left out.
     pub used: Option<Vec<Vec<u8>>>,
+    /// Codes each font lost under black boxes (R6b): the font is written again with `/Widths` and `/ToUnicode` scrubbed.
+    pub font_cuts: Vec<crate::textedit::FontCut>,
 }
 
 /// What a link does, after the safety filter.
@@ -241,6 +243,17 @@ impl<'a> Copier<'a> {
                 fonts.push((name.as_bytes(), *f));
             }
         }
+        // R6b: scrubbed copies of the fonts whose text was cut (same resource name, so the page draws with the copy)
+        if let Some(e) = &edited {
+            let res = page.resources();
+            for cut in &e.font_cuts {
+                if let Some(fd) = res.fonts.get::<Dict<'_>>(cut.font.as_slice()) {
+                    if let Some(copy) = super::fontscrub::write(out, alloc, self, &fd, cut) {
+                        fonts.push((cut.font.as_slice(), copy));
+                    }
+                }
+            }
+        }
         let images: Vec<(&[u8], Ref)> = edited.as_ref().map(|e| e.images.iter().map(|(n, r)| (n.as_bytes(), *r)).collect()).unwrap_or_default();
         let dropped: &[Vec<u8>] = edited.as_ref().map_or(&[][..], |e| e.dropped.as_slice());
         let used: Option<&[Vec<u8>]> = edited.as_ref().and_then(|e| e.used.as_deref());
@@ -380,7 +393,7 @@ impl<'a> Copier<'a> {
         to
     }
 
-    fn value(&mut self, value: MaybeRef<Object<'_>>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize) {
+    pub(super) fn value(&mut self, value: MaybeRef<Object<'_>>, obj: Obj<'_>, alloc: &mut Alloc, depth: usize) {
         match value {
             MaybeRef::Ref(r) => {
                 let to = self.map_ref(r, alloc);

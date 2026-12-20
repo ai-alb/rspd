@@ -1,6 +1,7 @@
 pub mod copier;
 pub mod editfont;
 pub mod estimate;
+pub mod fontscrub;
 pub mod imgest;
 pub mod imgfacts;
 pub mod imgjob;
