@@ -5,6 +5,7 @@
 
 use super::apply::{inv, mul, Mat, Redact};
 use super::lex::{self, Inst};
+use super::redcrop::{self, Seg, Sub};
 
 /// Saved states kept (the PDF limit is 28).
 const MAX_STACK: usize = 256;
@@ -13,6 +14,8 @@ const MAX_PIECES: usize = 512;
 
 type R = [f64; 4];
 
+const LINE_ART: &str = "Line art crosses the edge of a black box. Make the box cover all of it, or leave it out.";
+const DASH: &str = "A dashed line crosses the edge of the cropped part. Cutting it would shift its dashes.";
 const SOFT: &str = "A soft mask (a transparency effect) is active where the page paints under a black box. The program cannot cut it out yet.";
 
 struct Path {
@@ -27,12 +30,58 @@ struct Path {
     segs: Vec<Seg>,
     cur: (f64, f64),
     sub: (f64, f64),
+    /// The subpaths with their segments (for the exact cut at the edge of a cropped page, `redcrop`).
+    subs: Vec<Sub>,
 }
 
-#[derive(Clone, Copy)]
-enum Seg {
-    Line((f64, f64), (f64, f64)),
-    Curve([(f64, f64); 4]),
+impl Path {
+    fn move_to(&mut self, to: (f64, f64)) {
+        self.sub = to;
+        self.cur = to;
+        self.subs.push(Sub { start: to, segs: Vec::new(), closed: false });
+    }
+
+    fn push(&mut self, g: Seg, to: (f64, f64)) {
+        if self.subs.last().is_none_or(|s| s.closed) {
+            let start = self.cur;
+            self.subs.push(Sub { start, segs: Vec::new(), closed: false });
+        }
+        if let Some(s) = self.subs.last_mut() {
+            s.segs.push(g);
+        }
+        self.segs.push(g);
+        self.cur = to;
+    }
+
+    fn line_to(&mut self, to: (f64, f64)) {
+        let from = self.cur;
+        self.push(Seg::Line(from, to), to);
+    }
+
+    fn curve_to(&mut self, c1: (f64, f64), c2: (f64, f64), to: (f64, f64)) {
+        let from = self.cur;
+        self.push(Seg::Curve([from, c1, c2, to]), to);
+    }
+
+    fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        let g = [Seg::Line((x, y), (x + w, y)), Seg::Line((x + w, y), (x + w, y + h)), Seg::Line((x + w, y + h), (x, y + h)), Seg::Line((x, y + h), (x, y))];
+        self.segs.extend(g);
+        self.subs.push(Sub { start: (x, y), segs: g.to_vec(), closed: true });
+        self.cur = (x, y);
+        self.sub = (x, y);
+    }
+
+    fn close(&mut self) {
+        let g = Seg::Line(self.cur, self.sub);
+        self.segs.push(g);
+        if let Some(s) = self.subs.last_mut() {
+            if !s.closed {
+                s.segs.push(g);
+                s.closed = true;
+            }
+        }
+        self.cur = self.sub;
+    }
 }
 
 fn mpt(m: &Mat, p: (f64, f64)) -> (f64, f64) {
@@ -179,21 +228,25 @@ pub fn ctm_at_dos(d: &[u8]) -> Vec<Mat> {
 /// `d` with the line art under `rects` (device space) removed. `init` = user space to device.
 #[cfg(test)]
 pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
-    cut_gs(d, init, rects, &|_| None)
+    cut_gs(d, init, rects, None, &|_| None)
 }
 
+/// `keep` = the rectangle a cropped page keeps (device space, the complement of `rects`): line art that crosses its edge is then
+/// cut exactly (`redcrop`) instead of refused; a dashed line, a clip or a filled curve crossing it is still refused.
 /// `cut` that also knows the ExtGState names (R6e-2): `smask(name)` = `Some(true)` when the state sets a soft mask,
 /// `Some(false)` when it clears it, `None` when it leaves it. The mask group holds content the program does not cut, so a
 /// soft mask active where something is painted under a box is refused.
-pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> Option<bool>) -> Result<Vec<u8>, String> {
+pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], keep: Option<R>, smask: &dyn Fn(&[u8]) -> Option<bool>) -> Result<Vec<u8>, String> {
     let cut_boxes = boxes(rects);
     if cut_boxes.is_empty() {
         return Ok(d.to_vec());
     }
     let id: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let (mut ctm, mut lw) = (id, 1.0_f64);
-    let mut stack: Vec<(Mat, f64, Option<R>, bool)> = Vec::new();
+    let mut stack: Vec<(Mat, f64, Option<R>, bool, bool)> = Vec::new();
     let mut masked = false;
+    // a dash pattern is set: cutting a line would shift its dashes
+    let mut dashed = false;
     // device box that the clip limits painting to (R6e): None = no clip seen, painting is unbounded
     let mut clipbox: Option<R> = None;
     let mut path: Option<Path> = None;
@@ -203,7 +256,7 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
     for i in lex::parse(d) {
         let op = i.op.as_slice();
         let add = |p: &mut Option<Path>, pts: &[(f64, f64)], is_rect: Option<R>| {
-            let pa = p.get_or_insert(Path { start: i.start, pts: Vec::new(), rect: None, ops: 0, segs: Vec::new(), cur: (0.0, 0.0), sub: (0.0, 0.0) });
+            let pa = p.get_or_insert(Path { start: i.start, pts: Vec::new(), rect: None, ops: 0, segs: Vec::new(), cur: (0.0, 0.0), sub: (0.0, 0.0), subs: Vec::new() });
             pa.pts.extend_from_slice(pts);
             pa.rect = if pa.ops == 0 { is_rect } else { None };
             pa.ops += 1;
@@ -213,14 +266,15 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
                 if stack.len() >= MAX_STACK {
                     return Err("The page nests more saved states than the program reads.".to_owned());
                 }
-                stack.push((ctm, lw, clipbox, masked));
+                stack.push((ctm, lw, clipbox, masked, dashed));
             }
             b"Q" => {
-                if let Some((m, w, c, k)) = stack.pop() {
+                if let Some((m, w, c, k, dash)) = stack.pop() {
                     ctm = m;
                     lw = w;
                     clipbox = c;
                     masked = k;
+                    dashed = dash;
                 }
             }
             b"cm" => {
@@ -233,17 +287,21 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
                     lw = n[0].abs();
                 }
             }
+            b"d" => {
+                if let Some(lex::Arg::Array { nums, .. }) = i.args.first() {
+                    dashed = !nums.is_empty();
+                }
+            }
             b"m" | b"l" => {
                 if let Some(n) = nums(&i, 2) {
                     add(&mut path, &[(n[0], n[1])], None);
                     if let Some(p) = path.as_mut() {
                         let to = (n[0], n[1]);
                         if op == b"l" {
-                            p.segs.push(Seg::Line(p.cur, to));
+                            p.line_to(to);
                         } else {
-                            p.sub = to;
+                            p.move_to(to);
                         }
-                        p.cur = to;
                     }
                 }
             }
@@ -251,8 +309,7 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
                 if let Some(n) = nums(&i, 6) {
                     add(&mut path, &[(n[0], n[1]), (n[2], n[3]), (n[4], n[5])], None);
                     if let Some(p) = path.as_mut() {
-                        p.segs.push(Seg::Curve([p.cur, (n[0], n[1]), (n[2], n[3]), (n[4], n[5])]));
-                        p.cur = (n[4], n[5]);
+                        p.curve_to((n[0], n[1]), (n[2], n[3]), (n[4], n[5]));
                     }
                 }
             }
@@ -261,8 +318,7 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
                     add(&mut path, &[(n[0], n[1]), (n[2], n[3])], None);
                     if let Some(p) = path.as_mut() {
                         let (c1, c2) = if op == b"v" { (p.cur, (n[0], n[1])) } else { ((n[0], n[1]), (n[2], n[3])) };
-                        p.segs.push(Seg::Curve([p.cur, c1, c2, (n[2], n[3])]));
-                        p.cur = (n[2], n[3]);
+                        p.curve_to(c1, c2, (n[2], n[3]));
                     }
                 }
             }
@@ -271,16 +327,13 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
                     let (x, y, w, h) = (n[0], n[1], n[2], n[3]);
                     add(&mut path, &[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], Some([x, y, w, h]));
                     if let Some(p) = path.as_mut() {
-                        p.segs.extend([Seg::Line((x, y), (x + w, y)), Seg::Line((x + w, y), (x + w, y + h)), Seg::Line((x + w, y + h), (x, y + h)), Seg::Line((x, y + h), (x, y))]);
-                        p.cur = (x, y);
-                        p.sub = (x, y);
+                        p.rect(x, y, w, h);
                     }
                 }
             }
             b"h" => {
                 if let Some(p) = path.as_mut() {
-                    p.segs.push(Seg::Line(p.cur, p.sub));
-                    p.cur = p.sub;
+                    p.close();
                     // a close after a lone `re` keeps it a rectangle
                     if p.ops != 1 || p.rect.is_none() {
                         p.rect = None;
@@ -355,7 +408,33 @@ pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> O
                         }
                         at = end;
                     }
-                    _ => return Err("Line art crosses the edge of a black box. Make the box cover all of it, or leave it out.".to_owned()),
+                    _ => {
+                        let Some(k) = keep else { return Err(LINE_ART.to_owned()) };
+                        let back = inv(&dev).ok_or("Line art has no usable place on the page.")?;
+                        let subs = redcrop::moved(&p.subs, &dev);
+                        // all of it inside the kept rectangle already: left as it is
+                        if redcrop::all_inside(&subs, k) {
+                            continue;
+                        }
+                        let map = |q: (f64, f64)| mpt(&back, q);
+                        let text = if op == b"S" && !was_clip {
+                            if dashed {
+                                return Err(DASH.to_owned());
+                            }
+                            redcrop::crop_stroke(&subs, k, &map)
+                        } else if fill_only && !was_clip {
+                            redcrop::crop_fill(&subs, k, &map)?
+                        } else {
+                            return Err(LINE_ART.to_owned());
+                        };
+                        out.extend_from_slice(&d[at..p.start]);
+                        if !text.is_empty() {
+                            out.extend_from_slice(text.as_bytes());
+                            out.extend_from_slice(&d[i.op_start..end]);
+                            out.push(b'\n');
+                        }
+                        at = end;
+                    }
                 }
             }
             _ => {}
@@ -383,6 +462,31 @@ mod tests {
         let o = s(cut(d, &ID, &[red(48.0, 48.0, 20.0, 20.0)]).unwrap());
         assert_eq!(o, "0 0 10 10 re f ");
         assert_eq!(s(cut(d, &ID, &[red(500.0, 500.0, 2.0, 2.0)]).unwrap()), "0 0 10 10 re f 50 50 5 5 re f");
+    }
+
+    /// The four bands round the part 10..90 of a 100 x 100 page.
+    fn bands() -> Vec<Redact> {
+        vec![red(0.0, 0.0, 100.0, 10.0), red(0.0, 90.0, 100.0, 10.0), red(0.0, 10.0, 10.0, 80.0), red(90.0, 10.0, 10.0, 80.0)]
+    }
+
+    #[test]
+    fn crop_cuts_a_line_at_the_edge_and_refuses_a_dashed_one() {
+        let keep = Some([10.0, 10.0, 90.0, 90.0]);
+        let o = s(cut_gs(b"0 50 m 100 50 l S", &ID, &bands(), keep, &|_| None).unwrap());
+        assert!(o.contains("10 50 m 90 50 l S"), "{o}");
+        // without the kept rectangle (black boxes) the same line is refused
+        assert!(cut_gs(b"0 50 m 100 50 l S", &ID, &bands(), None, &|_| None).is_err());
+        assert!(cut_gs(b"[3 2] 0 d 0 50 m 100 50 l S", &ID, &bands(), keep, &|_| None).is_err());
+        // a line inside stays byte for byte
+        assert_eq!(s(cut_gs(b"20 50 m 80 50 l S", &ID, &bands(), keep, &|_| None).unwrap()), "20 50 m 80 50 l S");
+    }
+
+    #[test]
+    fn crop_clips_a_filled_triangle() {
+        let keep = Some([10.0, 10.0, 90.0, 90.0]);
+        let o = s(cut_gs(b"0 0 m 100 0 l 100 100 l f", &ID, &bands(), keep, &|_| None).unwrap());
+        assert!(o.contains(" h f"), "{o}");
+        assert!(!o.contains("100 0 l"), "{o}");
     }
 
     #[test]
@@ -413,13 +517,13 @@ mod tests {
             _ => None,
         };
         // fill that misses the box, Do / text without a place, and a fill over the box, all under the mask
-        assert!(cut_gs(b"q /M1 gs 0 0 10 10 re f Q", &ID, &b, &gs).is_ok());
-        assert!(cut_gs(b"q /M1 gs /Im1 Do Q", &ID, &b, &gs).is_err());
-        assert!(cut_gs(b"q /M1 gs 30 30 40 40 re f Q", &ID, &b, &gs).is_err());
+        assert!(cut_gs(b"q /M1 gs 0 0 10 10 re f Q", &ID, &b, None, &gs).is_ok());
+        assert!(cut_gs(b"q /M1 gs /Im1 Do Q", &ID, &b, None, &gs).is_err());
+        assert!(cut_gs(b"q /M1 gs 30 30 40 40 re f Q", &ID, &b, None, &gs).is_err());
         // cleared by a state that says None, ended by Q, or not set at all
-        assert!(cut_gs(b"/M1 gs /N1 gs /Im1 Do", &ID, &b, &gs).is_ok());
-        assert!(cut_gs(b"q /M1 gs Q /Im1 Do", &ID, &b, &gs).is_ok());
-        assert!(cut_gs(b"/G1 gs /Im1 Do", &ID, &b, &gs).is_ok());
+        assert!(cut_gs(b"/M1 gs /N1 gs /Im1 Do", &ID, &b, None, &gs).is_ok());
+        assert!(cut_gs(b"q /M1 gs Q /Im1 Do", &ID, &b, None, &gs).is_ok());
+        assert!(cut_gs(b"/G1 gs /Im1 Do", &ID, &b, None, &gs).is_ok());
     }
 
     #[test]

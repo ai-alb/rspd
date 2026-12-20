@@ -18,6 +18,7 @@ mod paper;
 #[allow(dead_code)]
 mod redapply;
 mod redart;
+mod redcrop;
 mod redfont;
 mod redform;
 mod redimg;
@@ -204,7 +205,7 @@ fn smask_in(g: &hayro_syntax::object::Dict<'_>, name: &[u8]) -> Option<bool> {
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
 /// the page drew before the cut (for `prove`). `page` is the page as the file will hold it (edits already in its content).
 /// `Err` = why this page cannot be cleaned: never a half cut.
-pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<Removed, String> {
+pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact], keep: Option<[f64; 4]>) -> Result<Removed, String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     let stream = walk::closed(page.page_stream().unwrap_or(&[]));
     let stream: &[u8] = &stream;
@@ -217,14 +218,14 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     // line art under the boxes inside the forms (R4, R6c-3d); the page's own is cut below
     let inits = node_inits(&tree, &found.init);
     for n in 1..nodes.len() {
-        cut[n] = redart::cut_gs(&cut[n], &inits[n], rects, &|k| smask_in(&tree.gstates[n], k))?;
+        cut[n] = redart::cut_gs(&cut[n], &inits[n], rects, keep, &|k| smask_in(&tree.gstates[n], k))?;
     }
     let done = formwalk::assemble(nodes, &cut)?;
     // the codes each font lost on the page and its forms (R6b)
     let font_cuts = formwalk::font_cuts_tree(nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(fonts, n, name));
     let (out, forms) = (done.page, done.forms);
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
-    let mut out = redart::cut_gs(&out, &found.init, rects, &|k| smask_in(&tree.gstates[0], k))?;
+    let mut out = redart::cut_gs(&out, &found.init, rects, keep, &|k| smask_in(&tree.gstates[0], k))?;
     out.push(b'\n');
     out.extend_from_slice(&black_boxes(rects, &found.init)?);
     // the proof reads the visible runs, then the invisible ones (`glyphs` gives the same order)

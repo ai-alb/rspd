@@ -1,2 +1,2 @@
-# v9.17
-- Crop on a PDF page, new Mode button: Hide (as before, the rest stays in the file) or Remove. Remove keeps only the rectangle and deletes the text, pictures and lines outside it from the exported file, like black boxes do. A frame or curve that crosses the edge of the rectangle stops the export with a message; use Hide for such a page. What lies beyond the page edge itself is not covered yet.
+# v9.18
+- Crop on a PDF page, Remove mode: lines and frames that cross the edge of the rectangle are now cut exactly at the edge instead of stopping the export. A straight or curved line is cut where it crosses, a filled shape made of straight sides is clipped. Still refused with a message (use Hide for such a page): a dashed line, a filled curve, or a clip that crosses the edge. A thick line cut at the edge can leave up to half its width just beyond the page edge, in the file only.

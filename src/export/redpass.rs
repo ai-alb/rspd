@@ -40,12 +40,14 @@ pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -
     }
     let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new(), pics: e.pics.clone(), raw: None };
     let (removed, fonts) = if first.boxes.is_empty() && first.added.is_empty() && first.pics.is_empty() {
-        (textedit::remove_under(src, &e.redact)?, Vec::new())
+        // a cropped page in remove mode: the rectangle it keeps (the bands round it are `e.redact`), so line art crossing its edge is cut
+        let keep = page.keep.filter(|k| k.remove).map(|k| [f64::from(k.x), f64::from(k.y), f64::from(k.x + k.w), f64::from(k.y + k.h)]);
+        (textedit::remove_under(src, &e.redact, keep)?, Vec::new())
     } else {
         let edited = textedit::edited_content(src, &first)?;
         let mut one = Page::new(0, page.src.clone(), page.w, page.h);
         one.edits = Some(Arc::new(first));
-        (with_page(&one, |p| textedit::remove_under(p, &e.redact))?, edited.fonts)
+        (with_page(&one, |p| textedit::remove_under(p, &e.redact, None))?, edited.fonts)
     };
     let textedit::Removed { content, before, font_cuts, forms } = removed;
     // the proof: the cut page, written and read again
