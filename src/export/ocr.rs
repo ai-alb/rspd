@@ -114,7 +114,7 @@ fn wants(page: &Page, o: &Options) -> bool {
 
 /// What the worker tells the export thread.
 enum Msg {
-    /// One page is done: its key (page id, own turn) and its lines (`None` = no text found).
+    /// One page is done: its key (page key, own turn) and its lines (`None` = no text found).
     Page((u64, u16), Option<PageText>),
     /// Every page is done.
     Done,
@@ -134,7 +134,7 @@ fn work(list: &[(Arc<Page>, u16)], cfg: &Cfg, stop: &AtomicBool, tx: &Sender<Msg
             let (px_w, px_h) = (img.width() as f32, img.height() as f32);
             let lines = reader.read(&img)?;
             let text = (!lines.is_empty()).then_some(PageText { lines, px_w, px_h });
-            if tx.send(Msg::Page((page.id, *own), text)).is_err() {
+            if tx.send(Msg::Page((page.key, *own), text)).is_err() {
                 return Ok(());
             }
         }
@@ -168,7 +168,9 @@ const TAIL: &str = "Nothing was saved. Switch off the OCR option to export witho
 /// finished. `Ok(None)` = no page needs a layer. `Err(pdf::CANCELLED)` when `cancel` was set (the worker stops after
 /// the page it is on).
 pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBool, progress: &mut dyn FnMut(usize, usize)) -> Result<Option<TextSource>, String> {
-    let wanted: Vec<(Arc<Page>, u16)> = list.iter().filter(|(p, _)| wants(p, o)).cloned().collect();
+    // a duplicated page has the key of its original and the same picture, crop and straightening: read once (R62)
+    let mut once: std::collections::HashSet<(u64, u16)> = std::collections::HashSet::new();
+    let wanted: Vec<(Arc<Page>, u16)> = list.iter().filter(|(p, own)| wants(p, o) && once.insert((p.key, *own))).cloned().collect();
     if wanted.is_empty() {
         return Ok(None);
     }
@@ -221,7 +223,7 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
     if found.is_empty() {
         return Ok(None);
     }
-    Ok(Some(TextSource::new(move |page, own| found.get(&(page.id, own)).cloned())))
+    Ok(Some(TextSource::new(move |page, own| found.get(&(page.key, own)).cloned())))
 }
 
 #[cfg(test)]
