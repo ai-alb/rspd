@@ -6,9 +6,6 @@ use crate::textedit::{self, BoxEdit, Found, PicEdit, TextBox};
 
 /// Calls of a picture box start here (no page has so many glyph runs).
 pub(super) const BASE: usize = 1 << 40;
-/// A picture covering more of the page than this is the page's own scan or background: not offered (a click or drag
-/// on the page would move it).
-const MAX_SHARE: f64 = 0.85;
 
 pub(super) fn is_pic(b: &TextBox) -> bool {
     b.calls.first().is_some_and(|c| *c >= BASE)
@@ -23,7 +20,7 @@ pub(super) fn with_pics(mut found: Found, w: f32, h: f32) -> Found {
         let (x0, x1) = c.iter().fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)));
         let (y0, y1) = c.iter().fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.1), a.1.max(q.1)));
         let (x0, x1, y0, y1) = (x0.max(0.0), x1.min(w), y0.max(0.0), y1.min(h));
-        if !(x1 - x0 > 1.0 && y1 - y0 > 1.0) || (x1 - x0) * (y1 - y0) > MAX_SHARE * w * h {
+        if !(x1 - x0 > 1.0 && y1 - y0 > 1.0) {
             continue;
         }
         add.push(TextBox { x0: (x0 / w) as f32, y0: (y0 / h) as f32, x1: (x1 / w) as f32, y1: (y1 / h) as f32, size: 0.0, lines: 1, text: String::new(), lock: None, calls: vec![BASE + p.n] });
