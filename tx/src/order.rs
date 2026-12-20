@@ -3,7 +3,8 @@
 //! 1. Gutters: x-runs inside the text area where at most 15 % of the lines reach (title lines may cross).
 //! 2. A line that covers half of a gutter is a spanning line (title, heading): it splits the page into bands.
 //! 3. Gutters count only if every column has >= 3 lines and median line width / height >= 8 (text, not table cells).
-//! 4. Band with columns: column by column, top to bottom. Else: rows (lines sharing a y-range) top to bottom, left to right.
+//! 4. A blank band across the whole page taller than 1.2 median lines also splits bands (a heading the detector missed).
+//! 5. Band with columns: column by column, top to bottom. Else: rows (lines sharing a y-range) top to bottom, left to right.
 
 #[derive(Clone, Copy, Debug)]
 pub struct Line {
@@ -25,11 +26,13 @@ impl Line {
     }
 }
 
-const GUTTER_MIN: f32 = 0.025; // gutter width, share of page width
-const TOLERANCE_PCT: usize = 15; // lines allowed to cross a gutter, share of all lines
-const SPAN_SHARE: f32 = 0.5; // share of a gutter a line must cover to be spanning
+const GUTTER_MIN: f32 = 0.01; // gutter width, share of page width
+const TOLERANCE_MAX: usize = 3; // lines allowed to cross a gutter (also at most 15 % of all lines)
+const TOLERANCE_PCT: usize = 15;
+const SPAN_SHARE: f32 = 0.9; // share of a gutter a line must cover to be spanning
 const MIN_COL_LINES: usize = 3;
-const MIN_ASPECT: f32 = 8.0; // median width / height of a text column line
+const MIN_ASPECT: f32 = 7.0; // median width / height of a text column line
+const HGAP: f32 = 1.2; // blank band across the whole page, in median line heights, splits bands
 const ROW_OVERLAP: f32 = 0.5; // share of the smaller height two lines share to be one row
 
 /// Indices of `lines` in reading order. `page_w` = page width in the same unit as the boxes.
@@ -39,7 +42,15 @@ pub fn reading_order(lines: &[Line], page_w: f32) -> Vec<usize> {
     let gutters = text_gutters(lines, &idx, page_w);
     let mut out = Vec::with_capacity(lines.len());
     let mut band: Vec<usize> = Vec::new();
+    let mut hs: Vec<f32> = lines.iter().map(|l| l.h()).collect();
+    hs.sort_by(|a, b| a.total_cmp(b));
+    let gap = HGAP * hs.get(hs.len() / 2).copied().unwrap_or(0.0);
+    let mut bottom = f32::MIN; // lowest edge so far
     for &i in &idx {
+        if !band.is_empty() && lines[i].y0 - bottom > gap {
+            flush_band(lines, &mut band, &gutters, &mut out);
+        }
+        bottom = bottom.max(lines[i].y1);
         if is_spanning(&lines[i], &gutters) {
             flush_band(lines, &mut band, &gutters, &mut out);
             out.push(i);
@@ -110,23 +121,38 @@ fn text_gutters(lines: &[Line], by_y: &[usize], page_w: f32) -> Vec<(f32, f32)> 
     if g.is_empty() {
         return g;
     }
-    let mut cols: Vec<Vec<usize>> = vec![Vec::new(); g.len() + 1];
+    // narrow columns side by side are one block (table, sidebar cells): drop the gutters between them
+    let st = column_stats(lines, by_y, &g);
+    let kept: Vec<(f32, f32)> = g
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| !(st[k].1 < MIN_ASPECT && st[k + 1].1 < MIN_ASPECT))
+        .map(|(_, &x)| x)
+        .collect();
+    if kept.is_empty() {
+        return kept;
+    }
+    let st = column_stats(lines, by_y, &kept);
+    if st.iter().any(|&(n, _)| n < MIN_COL_LINES) || st.iter().all(|&(_, a)| a < MIN_ASPECT) {
+        return Vec::new();
+    }
+    kept
+}
+
+/// Per column: number of lines (spanning lines excluded) and median width / height.
+fn column_stats(lines: &[Line], by_y: &[usize], g: &[(f32, f32)]) -> Vec<(usize, f32)> {
+    let mut cols: Vec<Vec<f32>> = vec![Vec::new(); g.len() + 1];
     for &i in by_y {
-        if !is_spanning(&lines[i], &g) {
-            cols[column_of(&lines[i], &g)].push(i);
+        if !is_spanning(&lines[i], g) {
+            cols[column_of(&lines[i], g)].push((lines[i].x1 - lines[i].x0) / lines[i].h());
         }
     }
-    for c in &cols {
-        if c.len() < MIN_COL_LINES {
-            return Vec::new();
-        }
-        let mut asp: Vec<f32> = c.iter().map(|&i| (lines[i].x1 - lines[i].x0) / lines[i].h()).collect();
-        asp.sort_by(|a, b| a.total_cmp(b));
-        if asp[asp.len() / 2] < MIN_ASPECT {
-            return Vec::new();
-        }
-    }
-    g
+    cols.into_iter()
+        .map(|mut a| {
+            a.sort_by(|x, y| x.total_cmp(y));
+            (a.len(), a.get(a.len() / 2).copied().unwrap_or(0.0))
+        })
+        .collect()
 }
 
 /// x-runs inside the text area where few lines reach and that have lines on both sides.
@@ -134,7 +160,7 @@ fn find_gutters(lines: &[Line], page_w: f32) -> Vec<(f32, f32)> {
     let mut xs: Vec<f32> = lines.iter().flat_map(|l| [l.x0, l.x1]).collect();
     xs.sort_by(|a, b| a.total_cmp(b));
     xs.dedup();
-    let allowed = (lines.len() * TOLERANCE_PCT / 100).max(1);
+    let allowed = (lines.len() * TOLERANCE_PCT / 100).clamp(1, TOLERANCE_MAX);
     let mut out = Vec::new();
     let mut run: Option<(f32, f32)> = None;
     let mut seen_text = false; // a busy segment lies left of the run

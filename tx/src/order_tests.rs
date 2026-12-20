@@ -136,18 +136,33 @@ fn ragged_single_column_has_no_gutter() {
 
 #[test]
 fn two_columns_with_wide_title_and_heading() {
-    // wide lines: aspect 40 / 8 = 5 is too low, so use short heights
-    let mut v = vec![l(5., 0., 95., 4.)]; // 0 title
+    // line height 9, pitch 10; text lines are 40 wide: aspect 4.4 is too low, so make the page 1000 wide below
+    let mut v = vec![l(50., 0., 950., 9.)]; // 0 title
     for k in 0..3 {
-        v.push(l(5., 10. + 10. * k as f32, 45., 14. + 10. * k as f32)); // 1,3,5 left
-        v.push(l(55., 11. + 10. * k as f32, 95., 15. + 10. * k as f32)); // 2,4,6 right
+        v.push(l(50., 20. + 10. * k as f32, 450., 29. + 10. * k as f32)); // 1,3,5 left
+        v.push(l(550., 21. + 10. * k as f32, 950., 30. + 10. * k as f32)); // 2,4,6 right
     }
-    v.push(l(5., 50., 95., 54.)); // 7 heading across
+    v.push(l(50., 60., 950., 69.)); // 7 heading across
     for k in 0..3 {
-        v.push(l(5., 60. + 10. * k as f32, 45., 64. + 10. * k as f32)); // 8,10,12 left
-        v.push(l(55., 61. + 10. * k as f32, 95., 65. + 10. * k as f32)); // 9,11,13 right
+        v.push(l(50., 80. + 10. * k as f32, 450., 89. + 10. * k as f32)); // 8,10,12 left
+        v.push(l(550., 81. + 10. * k as f32, 950., 90. + 10. * k as f32)); // 9,11,13 right
     }
-    assert_eq!(reading_order(&v, 100.), vec![0, 1, 3, 5, 2, 4, 6, 7, 8, 10, 12, 9, 11, 13]);
+    assert_eq!(reading_order(&v, 1000.), vec![0, 1, 3, 5, 2, 4, 6, 7, 8, 10, 12, 9, 11, 13]);
+}
+
+#[test]
+fn blank_band_across_columns_splits_bands() {
+    // two columns, a blank band of 3 lines in both, no heading: top block first, then bottom block
+    let mut v = Vec::new();
+    for k in 0..3 {
+        v.push(l(50., 10. * k as f32, 450., 9. + 10. * k as f32)); // 0,2,4 left top
+        v.push(l(550., 10. * k as f32, 950., 9. + 10. * k as f32)); // 1,3,5 right top
+    }
+    for k in 0..3 {
+        v.push(l(50., 60. + 10. * k as f32, 450., 69. + 10. * k as f32)); // 6,8,10 left bottom
+        v.push(l(550., 60. + 10. * k as f32, 950., 69. + 10. * k as f32)); // 7,9,11 right bottom
+    }
+    assert_eq!(reading_order(&v, 1000.), vec![0, 2, 4, 1, 3, 5, 6, 8, 10, 7, 9, 11]);
 }
 
 #[test]
