@@ -87,6 +87,19 @@ impl Hist {
         Self { undo: Vec::new(), redo: Vec::new(), base }
     }
 
+    /// The oldest step back is the page as it was before any edit (v9.0): a history that lost its start (a page made by
+    /// another route, steps cut off at `DEPTH`) gets that state as its first step.
+    pub fn with_floor(mut self) -> Self {
+        let none = Snap::default();
+        if (self.base != none || !self.undo.is_empty()) && self.undo.first() != Some(&none) {
+            self.undo.insert(0, none);
+            if self.undo.len() > DEPTH {
+                self.undo.remove(1);
+            }
+        }
+        self
+    }
+
     /// The same steps with `base` as the present state (the tool was opened again on the page the steps led to).
     fn rebased(mut self, base: Snap) -> Self {
         self.base = base;
@@ -100,7 +113,8 @@ impl Hist {
         }
         self.undo.push(std::mem::replace(&mut self.base, now.clone()));
         if self.undo.len() > DEPTH {
-            self.undo.remove(0);
+            // the first step (the unedited page) stays
+            self.undo.remove(1.min(self.undo.len() - 1));
         }
         self.redo.clear();
     }

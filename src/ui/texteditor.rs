@@ -104,7 +104,8 @@ impl TextEdit {
         reds.on = black;
         let live = Live::new(&plain);
         let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), ghost_new: Vec::new(), black };
-        me.hist = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) }.unwrap_or_else(|| Hist::new(me.snap()));
+        let kept = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) };
+        me.hist = kept.unwrap_or_else(|| Hist::new(me.snap())).with_floor();
         Some(me)
     }
 }
