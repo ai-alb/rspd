@@ -21,6 +21,72 @@ struct Path {
     /// The only operator so far is `re` (an `h` may follow): x y w h.
     rect: Option<R>,
     ops: usize,
+    /// The segments in user space (for a stroke: does it really touch a box, not only its bounding box).
+    segs: Vec<Seg>,
+    cur: (f64, f64),
+    sub: (f64, f64),
+}
+
+#[derive(Clone, Copy)]
+enum Seg {
+    Line((f64, f64), (f64, f64)),
+    Curve([(f64, f64); 4]),
+}
+
+fn mpt(m: &Mat, p: (f64, f64)) -> (f64, f64) {
+    (m[0] * p.0 + m[2] * p.1 + m[4], m[1] * p.0 + m[3] * p.1 + m[5])
+}
+
+/// Does the segment a-b touch rectangle `r`? (Liang-Barsky clip.)
+fn line_hits(a: (f64, f64), b: (f64, f64), r: R) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    for (p, q) in [(-dx, a.0 - r[0]), (dx, r[2] - a.0), (-dy, a.1 - r[1]), (dy, r[3] - a.1)] {
+        if p.abs() < 1e-12 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Can the curve (device points) touch `r`? Split 4 times (16 pieces), each piece tested by the box of its control
+/// points: a curve lies inside that hull, so no touch is ever missed.
+fn curve_hits(c: [(f64, f64); 4], r: R, depth: u8) -> bool {
+    let bb = [c.iter().map(|p| p.0).fold(f64::MAX, f64::min), c.iter().map(|p| p.1).fold(f64::MAX, f64::min), c.iter().map(|p| p.0).fold(f64::MIN, f64::max), c.iter().map(|p| p.1).fold(f64::MIN, f64::max)];
+    if !(bb[0] <= r[2] && bb[2] >= r[0] && bb[1] <= r[3] && bb[3] >= r[1]) {
+        return false;
+    }
+    if depth == 0 {
+        return true;
+    }
+    let mid = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    let (ab, bc, cd) = (mid(c[0], c[1]), mid(c[1], c[2]), mid(c[2], c[3]));
+    let (abc, bcd) = (mid(ab, bc), mid(bc, cd));
+    let m = mid(abc, bcd);
+    curve_hits([c[0], ab, abc, m], r, depth - 1) || curve_hits([m, bcd, cd, c[3]], r, depth - 1)
+}
+
+/// A stroked path (`S`, `s`) really touches one of `cut` (device space), the line width `margin` taken in.
+fn stroke_touches(segs: &[Seg], dev: &Mat, margin: f64, cut: &[R]) -> bool {
+    cut.iter().any(|c| {
+        let r = [c[0] - margin, c[1] - margin, c[2] + margin, c[3] + margin];
+        segs.iter().any(|s| match s {
+            Seg::Line(a, b) => line_hits(mpt(dev, *a), mpt(dev, *b), r),
+            Seg::Curve(p) => curve_hits([mpt(dev, p[0]), mpt(dev, p[1]), mpt(dev, p[2]), mpt(dev, p[3])], r, 4),
+        })
+    })
 }
 
 fn nums(i: &Inst, n: usize) -> Option<Vec<f64>> {
@@ -90,7 +156,7 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
     for i in lex::parse(d) {
         let op = i.op.as_slice();
         let add = |p: &mut Option<Path>, pts: &[(f64, f64)], is_rect: Option<R>| {
-            let pa = p.get_or_insert(Path { start: i.start, pts: Vec::new(), rect: None, ops: 0 });
+            let pa = p.get_or_insert(Path { start: i.start, pts: Vec::new(), rect: None, ops: 0, segs: Vec::new(), cur: (0.0, 0.0), sub: (0.0, 0.0) });
             pa.pts.extend_from_slice(pts);
             pa.rect = if pa.ops == 0 { is_rect } else { None };
             pa.ops += 1;
@@ -121,26 +187,51 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
             b"m" | b"l" => {
                 if let Some(n) = nums(&i, 2) {
                     add(&mut path, &[(n[0], n[1])], None);
+                    if let Some(p) = path.as_mut() {
+                        let to = (n[0], n[1]);
+                        if op == b"l" {
+                            p.segs.push(Seg::Line(p.cur, to));
+                        } else {
+                            p.sub = to;
+                        }
+                        p.cur = to;
+                    }
                 }
             }
             b"c" => {
                 if let Some(n) = nums(&i, 6) {
                     add(&mut path, &[(n[0], n[1]), (n[2], n[3]), (n[4], n[5])], None);
+                    if let Some(p) = path.as_mut() {
+                        p.segs.push(Seg::Curve([p.cur, (n[0], n[1]), (n[2], n[3]), (n[4], n[5])]));
+                        p.cur = (n[4], n[5]);
+                    }
                 }
             }
             b"v" | b"y" => {
                 if let Some(n) = nums(&i, 4) {
                     add(&mut path, &[(n[0], n[1]), (n[2], n[3])], None);
+                    if let Some(p) = path.as_mut() {
+                        let (c1, c2) = if op == b"v" { (p.cur, (n[0], n[1])) } else { ((n[0], n[1]), (n[2], n[3])) };
+                        p.segs.push(Seg::Curve([p.cur, c1, c2, (n[2], n[3])]));
+                        p.cur = (n[2], n[3]);
+                    }
                 }
             }
             b"re" => {
                 if let Some(n) = nums(&i, 4) {
                     let (x, y, w, h) = (n[0], n[1], n[2], n[3]);
                     add(&mut path, &[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], Some([x, y, w, h]));
+                    if let Some(p) = path.as_mut() {
+                        p.segs.extend([Seg::Line((x, y), (x + w, y)), Seg::Line((x + w, y), (x + w, y + h)), Seg::Line((x + w, y + h), (x, y + h)), Seg::Line((x, y + h), (x, y))]);
+                        p.cur = (x, y);
+                        p.sub = (x, y);
+                    }
                 }
             }
             b"h" => {
                 if let Some(p) = path.as_mut() {
+                    p.segs.push(Seg::Line(p.cur, p.sub));
+                    p.cur = p.sub;
                     // a close after a lone `re` keeps it a rectangle
                     if p.ops != 1 || p.rect.is_none() {
                         p.rect = None;
@@ -166,6 +257,11 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
                 if cut_boxes.iter().any(|c| inside(b, *c)) && !was_clip {
                     out.extend_from_slice(&d[at..p.start]);
                     at = end;
+                    continue;
+                }
+                // a stroke whose bounding box covers a box but whose lines do not touch it (a page frame, a table, a
+                // diagonal) stays as it is
+                if matches!(op, b"S" | b"s") && !was_clip && !stroke_touches(&p.segs, &dev, lw * scale * 0.75, &cut_boxes) {
                     continue;
                 }
                 let flat = dev[1].abs() < 1e-9 && dev[2].abs() < 1e-9 || dev[0].abs() < 1e-9 && dev[3].abs() < 1e-9;
@@ -236,11 +332,26 @@ mod tests {
     fn curve_stroke_clip_and_shading_crossing_refused() {
         let b = [red(40.0, 40.0, 20.0, 20.0)];
         assert!(cut(b"0 0 m 100 100 l S", &ID, &b).is_err());
-        assert!(cut(b"0 0 100 100 re S", &ID, &b).is_err());
+        assert!(cut(b"0 0 100 100 re S", &ID, &[red(90.0, 40.0, 20.0, 20.0)]).is_err());
         assert!(cut(b"0 0 100 100 re W f", &ID, &b).is_err());
         assert!(cut(b"/Sh1 sh", &ID, &b).is_err());
         // a clip that is not painted, and a path that ends with n, stay
         assert_eq!(s(cut(b"0 0 100 100 re W n", &ID, &b).unwrap()), "0 0 100 100 re W n");
+    }
+
+    #[test]
+    fn stroke_that_misses_the_box_stays() {
+        let b = [red(40.0, 40.0, 20.0, 20.0)];
+        // a frame around the box, a diagonal far from it, a curve that bends away
+        assert_eq!(s(cut(b"0 0 100 100 re S", &ID, &[red(40.0, 40.0, 20.0, 20.0)]).unwrap_or_default()), "0 0 100 100 re S");
+        assert!(cut(b"0 0 m 100 0 l 100 100 l 0 100 l h S", &ID, &b).is_ok());
+        assert_eq!(s(cut(b"0 100 m 30 100 l S", &ID, &b).unwrap()), "0 100 m 30 100 l S");
+        assert!(cut(b"0 100 m 100 0 l S", &ID, &[red(0.0, 0.0, 20.0, 20.0)]).is_ok());
+        assert!(cut(b"0 0 m 0 100 100 100 100 0 c S", &ID, &b).is_ok());
+        // touching ones are still refused
+        assert!(cut(b"0 100 m 100 0 l S", &ID, &b).is_err());
+        assert!(cut(b"0 50 m 100 50 l S", &ID, &b).is_err());
+        assert!(cut(b"0 0 m 50 100 100 0 100 100 c S", &ID, &b).is_err());
     }
 
     #[test]
