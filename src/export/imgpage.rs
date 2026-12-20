@@ -6,9 +6,8 @@
 //! - everything else is decoded and stored lossless (Flate), alpha as a soft mask.
 
 
-use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
+use image::{DynamicImage, ImageDecoder};
 use pdf_writer::types::Predictor;
 use pdf_writer::{Filter, Finish, Name, Ref};
 
@@ -143,8 +142,7 @@ fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality:
     } else {
         img.into_rgb8().into_raw()
     };
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, quality.clamp(1, 100)).write_image(&rgb, w, h, ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+    let jpeg = super::jpegenc::encode_rgb(&rgb, w, h, quality)?;
     let id = alloc.next();
     let mut x = out.image_xobject(id, &jpeg);
     x.width(w as i32).height(h as i32).bits_per_component(8);

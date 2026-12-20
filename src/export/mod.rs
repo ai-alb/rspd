@@ -6,6 +6,7 @@ pub mod imgjob;
 pub mod imgpage;
 mod pngcheck;
 pub mod imgs;
+pub mod jpegenc;
 pub mod job;
 pub mod links;
 pub mod lossless;

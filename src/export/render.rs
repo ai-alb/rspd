@@ -6,7 +6,6 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use hayro_syntax::Pdf;
-use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage};
@@ -253,7 +252,7 @@ fn encode(img: &RgbImage, format: Format, quality: u8) -> Result<Vec<u8>, String
     let done = match format {
         Format::Webp => return webp::encode(img, quality),
         Format::Png => PngEncoder::new(&mut out).write_image(img.as_raw(), w, h, ExtendedColorType::Rgb8),
-        Format::Jpeg | Format::Originals => JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(img.as_raw(), w, h, ExtendedColorType::Rgb8),
+        Format::Jpeg | Format::Originals => return super::jpegenc::encode_rgb(img.as_raw(), w, h, quality).map_err(|e| format!("Could not encode the page ({w} x {h} pixels): {e}")),
     };
     done.map_err(|e| format!("Could not encode the page ({w} x {h} pixels): {e}"))?;
     Ok(out)
