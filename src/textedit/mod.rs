@@ -20,7 +20,8 @@ mod redtext;
 mod typeset;
 mod xform;
 
-pub use apply::{BoxEdit, Mat, NewBox, Redact, TextEdits};
+pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
+pub use redapply::{prove, CallGlyphs};
 pub use fontembed::{EditFont, FAMILY_NAMES};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
@@ -59,10 +60,10 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     Ok(Edited { content: done.content, fonts })
 }
 
-/// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b). `page` is
-/// the page as the file will hold it (edits already in its content). `Err` = why this page cannot be cleaned: never a
-/// half cut.
-pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<Vec<u8>, String> {
+/// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
+/// the page drew before the cut (for `prove`). `page` is the page as the file will hold it (edits already in its content).
+/// `Err` = why this page cannot be cleaned: never a half cut.
+pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Result<(Vec<u8>, Vec<CallGlyphs>), String> {
     let found = find(page).ok_or("The page has no usable size.")?;
     let stream = page.page_stream().ok_or("The page has no content.")?;
     let stream: &[u8] = &stream;
@@ -70,7 +71,16 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     let mut out = redapply::remove_text(stream, &w, &found.calls, found.truncated, rects)?;
     out.push(b'\n');
     out.extend_from_slice(&black_boxes(rects, &found.init)?);
-    Ok(out)
+    Ok((out, found.calls))
+}
+
+/// The glyphs `page` draws, in drawing order. `Err` when the page has more text than is read.
+pub fn glyphs(page: &hayro_syntax::page::Page<'_>) -> Result<Vec<CallGlyphs>, String> {
+    let found = find(page).ok_or("The page has no usable size.")?;
+    if found.truncated {
+        return Err("This page has more text than the program reads.".to_owned());
+    }
+    Ok(found.calls)
 }
 
 /// The black boxes as content, drawn last so they lie over the page and over new text (R1). A box with a bad size is an

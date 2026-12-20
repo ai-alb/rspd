@@ -1,32 +1,49 @@
-//! The content stream of a page with text edits and black boxes (redaction R2b, design.md "R2"). The edits go in first
-//! (`textedit::edited_content`); the page that results is written as a one-page file in memory and read again, so the
-//! glyphs are found where the page really draws them, moved and new text included; then the text under the boxes is cut.
+//! The content stream of a page with text edits and black boxes (redaction R2b + R2c, design.md "R2"). The edits go in
+//! first (`textedit::edited_content`); the page that results is written as a one-page file in memory and read again, so
+//! the glyphs are found where the page really draws them, moved and new text included; then the text under the boxes is
+//! cut, and the cut page is written and read once more: the proof (`textedit::prove`) must find every other glyph where
+//! it was. A page that fails the proof is refused.
 
 use std::sync::Arc;
 
 use hayro_syntax::Pdf;
 
 use crate::model::page::Page;
-use crate::textedit::{self, Edited, TextEdits};
+use crate::textedit::{self, Edited, Raw, TextEdits};
+
+const AGAIN: &str = "The page with its edits could not be read again.";
+
+/// `one` as a file in memory, read again: runs `f` on its page.
+fn with_page<T>(one: &Page, f: impl FnOnce(&hayro_syntax::page::Page<'_>) -> Result<T, String>) -> Result<T, String> {
+    let bytes = super::onepage::bytes(one)?;
+    let pdf = Pdf::new_with_password(Arc::new(bytes), "").map_err(|_| AGAIN.to_owned())?;
+    let pages = pdf.pages();
+    let page = pages.get(0).ok_or(AGAIN)?;
+    f(page)
+}
 
 /// `page` is the page of the model, `src` the same page in its file, `e` its edits. `Err` = why the page cannot be
 /// written: the export stops and says so (nothing is dropped silently).
 pub fn content(page: &Page, src: &hayro_syntax::page::Page<'_>, e: &TextEdits) -> Result<Edited, String> {
+    if let Some(raw) = &e.raw {
+        return Ok(Edited { content: raw.content.to_vec(), fonts: raw.fonts.to_vec() });
+    }
     if e.redact.is_empty() {
         return textedit::edited_content(src, e);
     }
-    let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new() };
-    if first.boxes.is_empty() && first.added.is_empty() {
-        let content = textedit::remove_under(src, &e.redact)?;
-        return Ok(Edited { content, fonts: Vec::new() });
-    }
-    let edited = textedit::edited_content(src, &first)?;
-    let mut one = Page::new(0, page.src.clone(), page.w, page.h);
-    one.edits = Some(Arc::new(first));
-    let bytes = super::onepage::bytes(&one)?;
-    let pdf = Pdf::new_with_password(Arc::new(bytes), "").map_err(|_| "The page with its edits could not be read again.".to_owned())?;
-    let pages = pdf.pages();
-    let again = pages.get(0).ok_or("The page with its edits could not be read again.")?;
-    let content = textedit::remove_under(again, &e.redact)?;
-    Ok(Edited { content, fonts: edited.fonts })
+    let first = TextEdits { boxes: e.boxes.clone(), added: e.added.clone(), redact: Vec::new(), raw: None };
+    let ((content, before), fonts) = if first.boxes.is_empty() && first.added.is_empty() {
+        (textedit::remove_under(src, &e.redact)?, Vec::new())
+    } else {
+        let edited = textedit::edited_content(src, &first)?;
+        let mut one = Page::new(0, page.src.clone(), page.w, page.h);
+        one.edits = Some(Arc::new(first));
+        (with_page(&one, |p| textedit::remove_under(p, &e.redact))?, edited.fonts)
+    };
+    // the proof: the cut page, written and read again
+    let mut check = Page::new(0, page.src.clone(), page.w, page.h);
+    check.edits = Some(Arc::new(TextEdits { raw: Some(Raw { content: Arc::new(content.clone()), fonts: Arc::new(fonts.clone()) }), ..TextEdits::default() }));
+    let after = with_page(&check, textedit::glyphs)?;
+    textedit::prove(&before, &after, &e.redact).map_err(|why| format!("The text under a black box could not be removed safely. {why}"))?;
+    Ok(Edited { content, fonts })
 }

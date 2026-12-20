@@ -37,6 +37,22 @@ pub struct TextEdits {
     pub added: Vec<NewBox>,
     /// Black boxes (redaction R1): drawn over everything else. Cover only, nothing under them is removed yet.
     pub redact: Vec<Redact>,
+    /// A content stream to write as it is (the proof of a redaction re-reads its own result, `export/redpass.rs`). Never
+    /// set on a page of the model.
+    pub raw: Option<Raw>,
+}
+
+/// A finished content stream and the fonts it uses.
+#[derive(Clone, Debug)]
+pub struct Raw {
+    pub content: std::sync::Arc<Vec<u8>>,
+    pub fonts: std::sync::Arc<Vec<super::fontembed::EditFont>>,
+}
+
+impl PartialEq for Raw {
+    fn eq(&self, o: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.content, &o.content)
+    }
 }
 
 /// A black box on the page (R1): top left and size in device space (points from the top left of the page as turned).

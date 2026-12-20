@@ -91,6 +91,29 @@ pub fn remove_text(d: &[u8], w: &Walk, calls: &[CallGlyphs], truncated: bool, re
     Ok(out)
 }
 
+/// How far a kept glyph may have moved, in points (device space).
+const MOVE_MAX: f64 = 0.5;
+
+/// The proof of a cut (R2c): the page drawn again from the cut content has exactly the glyphs of the old page that were
+/// not under a box, each where it was, and none under a box. `Err` = why the cut cannot be trusted.
+pub fn prove(before: &[CallGlyphs], after: &[CallGlyphs], rects: &[Redact]) -> Result<(), String> {
+    let kept: Vec<&GlyphInfo> = before.iter().flat_map(|c| c.glyphs.iter()).filter(|g| !hits(g, rects)).collect();
+    let now: Vec<&GlyphInfo> = after.iter().flat_map(|c| c.glyphs.iter()).collect();
+    if now.iter().any(|g| hits(g, rects)) {
+        return Err("Text is still under a black box after the cut.".to_owned());
+    }
+    if kept.len() != now.len() {
+        return Err(format!("The page has {} glyphs after the cut, {} were expected.", now.len(), kept.len()));
+    }
+    for (a, b) in kept.iter().zip(&now) {
+        let d = (0..4).map(|i| (a.rect[i] - b.rect[i]).abs()).fold(0.0_f64, f64::max);
+        if !(d <= MOVE_MAX) {
+            return Err(format!("Text after a cut moved by {d:.1} pt."));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +170,22 @@ mod tests {
         assert!(remove_text(PAGE, &w, &[few], false, &r).is_err());
         let q: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) ' ET";
         assert!(remove_text(q, &walk::walk(q), &[run(500.0)], false, &r).is_err());
+    }
+
+    #[test]
+    fn proof_accepts_exact_cut_and_refuses_shift() {
+        let before = [run(500.0)];
+        let r = [red(112.0, 16.0)];
+        let mut after = run(500.0);
+        after.glyphs.remove(2);
+        after.glyphs.remove(1);
+        assert!(prove(&before, &[after.clone()], &r).is_ok());
+        after.glyphs[1].rect[0] += 3.0;
+        assert!(prove(&before, &[after.clone()], &r).unwrap_err().contains("moved"));
+        after.glyphs.pop();
+        assert!(prove(&before, &[after], &r).is_err());
+        // a glyph still under the box
+        assert!(prove(&before, &[run(500.0)], &r).is_err());
     }
 
     #[test]
