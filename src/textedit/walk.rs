@@ -38,6 +38,22 @@ pub struct Show {
     pub runs: usize,
 }
 
+/// One `Do` of the page (R6c): the name and the text state a form drawn there inherits (hayro runs a form with the
+/// caller's graphics state), so a copy of the form's cut stream can start with the same state.
+#[derive(Clone, Debug)]
+pub struct DoCall {
+    pub name: Vec<u8>,
+    pub start: usize,
+    pub end: usize,
+    pub font: Option<Vec<u8>>,
+    pub size: f64,
+    pub tc: f64,
+    pub tw: f64,
+    pub tr: i64,
+    pub cs: Option<(usize, usize)>,
+    pub val: Option<(usize, usize)>,
+}
+
 /// What the walk found.
 pub struct Walk {
     pub shows: Vec<Show>,
@@ -45,6 +61,8 @@ pub struct Walk {
     pub hidden: Vec<Show>,
     /// The page calls `Do`: a form may hold text the walk does not see.
     pub has_do: bool,
+    /// Every `Do` with a name operand, in stream order.
+    pub dos: Vec<DoCall>,
 }
 
 #[derive(Clone)]
@@ -69,7 +87,7 @@ fn num(i: &Inst, k: usize) -> Option<f64> {
 pub fn walk(d: &[u8]) -> Walk {
     let mut gs = Gs { font: None, size: 1.0, tc: 0.0, tw: 0.0, tr: 0, cs: None, val: None };
     let mut stack: Vec<Gs> = Vec::new();
-    let (mut shows, mut hidden, mut has_do) = (Vec::new(), Vec::new(), false);
+    let (mut shows, mut hidden, mut has_do, mut dos) = (Vec::new(), Vec::new(), false, Vec::new());
     for i in lex::parse(d) {
         let span = (i.start, i.end);
         let mut show: Option<(ShowOp, usize)> = None;
@@ -102,7 +120,12 @@ pub fn walk(d: &[u8]) -> Walk {
                 gs.val = None;
             }
             b"sc" | b"scn" => gs.val = Some(span),
-            b"Do" => has_do = true,
+            b"Do" => {
+                has_do = true;
+                if let Some(Arg::Name(n)) = i.args.first() {
+                    dos.push(DoCall { name: n.clone(), start: i.start, end: i.end, font: gs.font.clone(), size: gs.size, tc: gs.tc, tw: gs.tw, tr: gs.tr, cs: gs.cs, val: gs.val });
+                }
+            }
             b"Tj" => show = Some((ShowOp::Tj, 0)),
             b"TJ" => show = Some((ShowOp::TJ, 0)),
             b"'" => show = Some((ShowOp::Quote, 0)),
@@ -145,7 +168,7 @@ pub fn walk(d: &[u8]) -> Walk {
             shows.push(entry);
         }
     }
-    Walk { shows, hidden, has_do }
+    Walk { shows, hidden, has_do, dos }
 }
 
 /// A copy of text to draw at the end of the page: the operator `show` of the walk, with the matrix that puts it where
@@ -223,6 +246,22 @@ mod tests {
         assert_eq!(&PAGE[w.shows[0].start..w.shows[0].end], b"(Hi) Tj");
         let v = w.shows[0].val.unwrap();
         assert_eq!(&PAGE[v.0..v.1], b"1 0 0 rg");
+    }
+
+    #[test]
+    fn do_calls_carry_state() {
+        let d = b"BT /F1 9 Tf 2 Tr ET q 0 g /Fm0 Do Q /Im1 Do 5 Do";
+        let w = walk(d);
+        assert!(w.has_do);
+        assert_eq!(w.dos.len(), 2);
+        assert_eq!(w.dos[0].name, b"Fm0".to_vec());
+        assert_eq!(w.dos[0].font.as_deref(), Some(&b"F1"[..]));
+        assert_eq!((w.dos[0].size, w.dos[0].tr), (9.0, 2));
+        assert_eq!(&d[w.dos[0].start..w.dos[0].end], b"/Fm0 Do");
+        let v = w.dos[0].val.unwrap();
+        assert_eq!(&d[v.0..v.1], b"0 g");
+        assert_eq!(w.dos[1].name, b"Im1".to_vec());
+        assert!(w.dos[1].val.is_none());
     }
 
     #[test]
