@@ -109,6 +109,8 @@ struct Tree<'a> {
     fonts: Vec<hayro_syntax::object::Dict<'a>>,
     /// Per node: its `/Matrix` (identity for the page).
     mats: Vec<Mat>,
+    /// Per node: the ExtGState group its `gs` names resolve in (R6e-2).
+    gstates: Vec<hayro_syntax::object::Dict<'a>>,
 }
 
 /// The page content `stream` and every form it draws, as a tree of walks. A form with `/OC` is refused: the viewer may hide
@@ -118,11 +120,13 @@ fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<
     // when it has none, its caller's (hayro `form.rs`). `tree` numbers a node when `load` returns its data, so a push per form matches.
     let mut groups = vec![page.resources().x_objects.clone()];
     let mut fonts = vec![page.resources().fonts.clone()];
+    let mut gstates = vec![page.resources().ext_g_states.clone()];
     let mut mats: Vec<Mat> = vec![IDENTITY];
     let nodes = {
         let mut load = |parent: usize, name: &[u8]| -> Option<Result<Vec<u8>, String>> {
             let group = groups.get(parent)?.clone();
             let font_group = fonts.get(parent)?.clone();
+            let gs_group = gstates.get(parent)?.clone();
             let form = match redform::form_of(&group, name)? {
                 Ok(f) => f,
                 Err(why) => return Some(Err(why.to_owned())),
@@ -134,10 +138,12 @@ fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<
                 Some(r) => {
                     groups.push(r.get::<hayro_syntax::object::Dict<'_>>(b"XObject").unwrap_or_default());
                     fonts.push(r.get::<hayro_syntax::object::Dict<'_>>(b"Font").unwrap_or_default());
+                    gstates.push(r.get::<hayro_syntax::object::Dict<'_>>(b"ExtGState").unwrap_or_default());
                 }
                 None => {
                     groups.push(group);
                     fonts.push(font_group);
+                    gstates.push(gs_group);
                 }
             }
             mats.push(form.matrix.map(f64::from));
@@ -145,14 +151,14 @@ fn form_nodes<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Result<
         };
         formwalk::tree(stream, &mut load)?
     };
-    Ok(Tree { nodes, fonts, mats })
+    Ok(Tree { nodes, fonts, mats, gstates })
 }
 
 /// The page alone as a tree (no form is followed).
 fn page_only<'a>(page: &hayro_syntax::page::Page<'a>, stream: &[u8]) -> Tree<'a> {
     let w = walk::walk(stream);
     let kids = vec![None; w.dos.len()];
-    Tree { nodes: vec![formwalk::Node { data: stream.to_vec(), walk: w, kids }], fonts: vec![page.resources().fonts.clone()], mats: vec![IDENTITY] }
+    Tree { nodes: vec![formwalk::Node { data: stream.to_vec(), walk: w, kids }], fonts: vec![page.resources().fonts.clone()], mats: vec![IDENTITY], gstates: vec![page.resources().ext_g_states.clone()] }
 }
 
 /// Per node, the matrix from its space to device (R6c-3d): the page's `init`; a form: its `/Matrix`, then the CTM of the `Do`
@@ -182,6 +188,18 @@ fn font_key(fonts: &[hayro_syntax::object::Dict<'_>], node: usize, name: &[u8]) 
     page.keys().filter(|k| page.get_ref(&**k) == Some(r)).map(|k| k.to_vec()).min()
 }
 
+/// What an ExtGState name does to the soft mask (R6e-2): `Some(true)` sets one, `Some(false)` clears it, `None` leaves it.
+fn smask_in(g: &hayro_syntax::object::Dict<'_>, name: &[u8]) -> Option<bool> {
+    let e = g.get::<hayro_syntax::object::Dict<'_>>(name)?;
+    if e.get::<hayro_syntax::object::Dict<'_>>(b"SMask").is_some() {
+        Some(true)
+    } else if e.contains_key(b"SMask") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// `page` with the glyphs under `rects` cut out of its content stream and the black boxes drawn last (R2b), and the glyphs
 /// the page drew before the cut (for `prove`). `page` is the page as the file will hold it (edits already in its content).
 /// `Err` = why this page cannot be cleaned: never a half cut.
@@ -198,14 +216,14 @@ pub fn remove_under(page: &hayro_syntax::page::Page<'_>, rects: &[Redact]) -> Re
     // line art under the boxes inside the forms (R4, R6c-3d); the page's own is cut below
     let inits = node_inits(&tree, &found.init);
     for n in 1..nodes.len() {
-        cut[n] = redart::cut(&cut[n], &inits[n], rects)?;
+        cut[n] = redart::cut_gs(&cut[n], &inits[n], rects, &|k| smask_in(&tree.gstates[n], k))?;
     }
     let done = formwalk::assemble(nodes, &cut)?;
     // the codes each font lost on the page and its forms (R6b)
     let font_cuts = formwalk::font_cuts_tree(nodes, &found.calls, &found.hidden_calls, rects, &|n, name| font_key(fonts, n, name));
     let (out, forms) = (done.page, done.forms);
     // line art under the boxes (R4): cut before the boxes are drawn, else the boxes would cut themselves
-    let mut out = redart::cut(&out, &found.init, rects)?;
+    let mut out = redart::cut_gs(&out, &found.init, rects, &|k| smask_in(&tree.gstates[0], k))?;
     out.push(b'\n');
     out.extend_from_slice(&black_boxes(rects, &found.init)?);
     // the proof reads the visible runs, then the invisible ones (`glyphs` gives the same order)

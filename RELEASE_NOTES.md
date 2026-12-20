@@ -1,2 +1,2 @@
-# v9.11
-- Black box: fonts with a character map other than the plain one (many Asian-language PDFs) now lose the widths of the cut letters too, so the cut text cannot be read back from them. Fonts with mixed one- and two-byte codes are left as they were.
+# v9.12
+- Black box: a page where a soft mask (a transparency effect, like a soft shadow) is switched on while something is painted under a box is now refused, with the reason. The mask holds content the program does not cut yet. Pages with no soft mask are not affected.

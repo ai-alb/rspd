@@ -13,6 +13,8 @@ const MAX_PIECES: usize = 512;
 
 type R = [f64; 4];
 
+const SOFT: &str = "A soft mask (a transparency effect) is active where the page paints under a black box. The program cannot cut it out yet.";
+
 struct Path {
     /// First byte of the first path operator.
     start: usize,
@@ -176,13 +178,21 @@ pub fn ctm_at_dos(d: &[u8]) -> Vec<Mat> {
 
 /// `d` with the line art under `rects` (device space) removed. `init` = user space to device.
 pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
+    cut_gs(d, init, rects, &|_| None)
+}
+
+/// `cut` that also knows the ExtGState names (R6e-2): `smask(name)` = `Some(true)` when the state sets a soft mask,
+/// `Some(false)` when it clears it, `None` when it leaves it. The mask group holds content the program does not cut, so a
+/// soft mask active where something is painted under a box is refused.
+pub fn cut_gs(d: &[u8], init: &Mat, rects: &[Redact], smask: &dyn Fn(&[u8]) -> Option<bool>) -> Result<Vec<u8>, String> {
     let cut_boxes = boxes(rects);
     if cut_boxes.is_empty() {
         return Ok(d.to_vec());
     }
     let id: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let (mut ctm, mut lw) = (id, 1.0_f64);
-    let mut stack: Vec<(Mat, f64, Option<R>)> = Vec::new();
+    let mut stack: Vec<(Mat, f64, Option<R>, bool)> = Vec::new();
+    let mut masked = false;
     // device box that the clip limits painting to (R6e): None = no clip seen, painting is unbounded
     let mut clipbox: Option<R> = None;
     let mut path: Option<Path> = None;
@@ -202,13 +212,14 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
                 if stack.len() >= MAX_STACK {
                     return Err("The page nests more saved states than the program reads.".to_owned());
                 }
-                stack.push((ctm, lw, clipbox));
+                stack.push((ctm, lw, clipbox, masked));
             }
             b"Q" => {
-                if let Some((m, w, c)) = stack.pop() {
+                if let Some((m, w, c, k)) = stack.pop() {
                     ctm = m;
                     lw = w;
                     clipbox = c;
+                    masked = k;
                 }
             }
             b"cm" => {
@@ -275,9 +286,23 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
                     }
                 }
             }
+            b"gs" => {
+                if let Some(lex::Arg::Name(n)) = i.args.first() {
+                    if let Some(v) = smask(n) {
+                        masked = v;
+                    }
+                }
+            }
+            // no box position is known for these: under a soft mask they are refused (R6e-2)
+            b"Do" | b"Tj" | b"TJ" | b"'" | b"\"" | b"BI" if masked => {
+                return Err(SOFT.to_owned());
+            }
             b"W" | b"W*" => clip = true,
             // a shading paints its whole clip (R6e): fine when the clip box stays clear of every black box, else refused
             b"sh" => {
+                if masked {
+                    return Err(SOFT.to_owned());
+                }
                 if clipbox.is_none_or(|c| cut_boxes.iter().any(|x| over(c, *x))) {
                     return Err("A colour gradient (shading) may paint under a black box. The program cannot cut it out yet.".to_owned());
                 }
@@ -299,6 +324,9 @@ pub fn cut(d: &[u8], init: &Mat, rects: &[Redact]) -> Result<Vec<u8>, String> {
                 let b = bbox(&p.pts, &dev, if stroke { lw * scale * 0.5 } else { 0.0 });
                 if !cut_boxes.iter().any(|c| over(b, *c)) {
                     continue;
+                }
+                if masked {
+                    return Err(SOFT.to_owned());
                 }
                 let end = i.end;
                 if cut_boxes.iter().any(|c| inside(b, *c)) && !was_clip {
@@ -373,6 +401,24 @@ mod tests {
         let d = b"q 1 0 0 1 100 100 cm 0 0 10 10 re f Q 0 0 5 5 re f";
         let o = s(cut(d, &ID, &[red(98.0, 98.0, 20.0, 20.0)]).unwrap());
         assert_eq!(o, "q 1 0 0 1 100 100 cm  Q 0 0 5 5 re f");
+    }
+
+    #[test]
+    fn soft_mask_active_under_box_refused() {
+        let b = [red(40.0, 40.0, 20.0, 20.0)];
+        let gs = |n: &[u8]| match n {
+            b"M1" => Some(true),
+            b"N1" => Some(false),
+            _ => None,
+        };
+        // fill that misses the box, Do / text without a place, and a fill over the box, all under the mask
+        assert!(cut_gs(b"q /M1 gs 0 0 10 10 re f Q", &ID, &b, &gs).is_ok());
+        assert!(cut_gs(b"q /M1 gs /Im1 Do Q", &ID, &b, &gs).is_err());
+        assert!(cut_gs(b"q /M1 gs 30 30 40 40 re f Q", &ID, &b, &gs).is_err());
+        // cleared by a state that says None, ended by Q, or not set at all
+        assert!(cut_gs(b"/M1 gs /N1 gs /Im1 Do", &ID, &b, &gs).is_ok());
+        assert!(cut_gs(b"q /M1 gs Q /Im1 Do", &ID, &b, &gs).is_ok());
+        assert!(cut_gs(b"/G1 gs /Im1 Do", &ID, &b, &gs).is_ok());
     }
 
     #[test]
