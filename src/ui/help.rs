@@ -66,7 +66,7 @@ fn rows(km: &KeyMap) -> Vec<(Vec<String>, String)> {
         (vec![own("Ctrl"), own("+"), own("V")], own("paste copied files or a picture")),
         (ctrl(Act::Export), own("create the PDF")),
         (vec![own("Ctrl"), own("+"), own("Wheel")], own("thumbnails bigger or smaller")),
-        (vec![own("Eye")], own("preview a page (arrows, Esc)")),
+        (vec![own("Preview")], own("preview a page (arrows, Esc)")),
         (vec![own("Wheel")], own("zoom the open preview (+ - 0)")),
         (vec![own("Crop")], own("in the preview: keep part of a picture; Auto trim puts the rectangle on the content (Enter: apply, Esc: cancel). Select menu: Trim pages does it for many")),
         (vec![own("Split")], own("in the preview: cut a picture in two pages; Auto fold puts the line on the fold (Enter, Esc)")),

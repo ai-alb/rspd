@@ -143,11 +143,13 @@ impl App {
         });
     }
 
-    /// The size pills of the dock: all pages, selected pages. Empty while there is no figure yet, and in a picture mode
-    /// (the Export settings popover has the picture estimate).
+    /// The size pills of the dock: all pages, selected pages. Empty while there is no figure yet. A picture format has
+    /// its figures from `imgest.rs`, the PDF from the run above.
     pub(super) fn estimate_parts(&self) -> (String, String) {
         if self.prefs.bar_images {
-            return (String::new(), String::new());
+            let Some((all, sel)) = self.image_totals() else { return (String::new(), String::new()) };
+            let sel = sel.map_or_else(String::new, |size| format!("Selected \u{2248} {}", fmt_size(size)));
+            return (format!("All \u{2248} {}", fmt_size(all)), sel);
         }
         let Some(all) = self.est.all else { return (String::new(), String::new()) };
         let sel = match (self.est.sel, edit::selected(&self.items) > 0) {

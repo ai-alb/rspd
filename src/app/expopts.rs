@@ -20,7 +20,6 @@ impl App {
 
     fn close_xopts(&mut self) {
         self.xopts = false;
-        self.stop_img_est();
     }
 
     /// Once a frame: the popover, if open. It closes itself when an export starts or the pages are gone.
@@ -32,13 +31,7 @@ impl App {
             self.close_xopts();
             return;
         }
-        let pictures = self.prefs.bar_images;
-        if pictures && (self.img_est.is_none() || self.img_est_stale()) {
-            self.start_img_est(ctx);
-        } else if !pictures && self.img_est.is_some() {
-            self.stop_img_est();
-        }
-        let info = if pictures { self.image_info(ctx) } else { Info::default() };
+        let info = if self.prefs.bar_images { self.image_info() } else { Info::default() };
         let out = crate::ui::expopts::show(ctx, &mut self.prefs, &self.fname, self.settings_at, self.dock_at, &info);
         if out.measure {
             self.start_measure(ctx);

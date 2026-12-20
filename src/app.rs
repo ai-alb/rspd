@@ -569,6 +569,7 @@ impl eframe::App for App {
         self.poll_pv_save();
         theme::sync_fonts(&ctx, &self.fname);
         self.update_estimate(&ctx);
+        self.pump_img_est(&ctx);
         self.update_badges(&ctx);
         for event in self.adder.poll() {
             self.handle(event);

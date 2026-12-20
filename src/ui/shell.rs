@@ -104,7 +104,11 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
                 pressed = Dock::Split;
             }
             // size pills sit in the same row, left of the buttons
-            let tip = "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size";
+            let tip = if *images {
+                "Rough, upper-end estimate of the saved pictures from page size, sharpness, format and quality. Pictures saved as they are count their exact size. Export settings can measure sample pages for a better figure"
+            } else {
+                "Rough estimate of the PDF size. Pages of PDFs are counted by what the file holds for them, pictures by their file size"
+            };
             if !sel.is_empty() {
                 look::pill(ui, &sel, true, tip);
             }

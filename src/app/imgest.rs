@@ -1,7 +1,10 @@
-//! The size line of the Export settings popover (html `estimateImgs` + `measure`, 1140-1266). The facts of the pages are
-//! read once on a thread when the popover opens; the sums are cheap and run every frame. `Measure` makes a few sample
-//! pages with the real export code and uses their bytes per pixel. Child of `app.rs`.
+//! The picture size figures: the dock pills and the size line of the Export settings popover (html `estimateImgs` +
+//! `measure`, 1140-1266). The facts of the pages are read on a thread while a picture format is chosen and again when
+//! the pages change (order, own turn, files added or removed); the sums are cheap and run every frame. `Measure` makes
+//! a few sample pages with the real export code and uses their bytes per pixel. Child of `app.rs`.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -27,11 +30,13 @@ struct Run {
     total: usize,
 }
 
-/// State that lives while the popover shows picture settings.
+/// State that lives while a picture format is chosen and the pages can be exported.
 pub struct ImgEst {
     facts: Option<Vec<Facts>>,
     rx: Option<Receiver<Vec<Facts>>>,
-    /// Stops both threads when the popover closes.
+    /// The pages (order, own turn) the facts were read for.
+    sig: u64,
+    /// Stops both threads when the state is dropped.
     stop: Arc<AtomicBool>,
     calib: Option<Calib>,
     run: Option<Run>,
@@ -52,8 +57,22 @@ fn plural(n: usize) -> &'static str {
 }
 
 impl App {
-    /// The popover shows picture settings: reads the facts of every page on a thread.
-    pub(super) fn start_img_est(&mut self, ctx: &egui::Context) {
+    /// What the facts depend on: which page objects stand in which order, and their own turns. A page that is edited
+    /// (straightened, cropped) is a new object.
+    fn img_sig(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        self.items.len().hash(&mut h);
+        for item in &self.items {
+            (Arc::as_ptr(&item.page) as usize).hash(&mut h);
+            item.rot.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Reads the facts of every page on a thread. Measured sample sizes (`calib`) of the old state are kept.
+    fn start_img_est(&mut self, ctx: &egui::Context) {
+        let calib = self.img_est.take().and_then(|mut old| old.calib.take());
+        let sig = self.img_sig();
         let items: Vec<(Arc<Page>, u16)> = self.items.iter().map(|item| (item.page.clone(), item.rot)).collect();
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = channel();
@@ -65,32 +84,37 @@ impl App {
                 again.request_repaint();
             }
         });
-        self.img_est = Some(ImgEst { facts: None, rx: Some(rx), stop, calib: None, run: None });
+        self.img_est = Some(ImgEst { facts: None, rx: Some(rx), sig, stop, calib, run: None });
     }
 
-    /// The popover closed or went back to PDF: both threads stop.
-    pub(super) fn stop_img_est(&mut self) {
+    /// PDF mode chosen, or no export possible (an export runs, pages are being added): both threads stop.
+    fn stop_img_est(&mut self) {
         self.img_est = None;
     }
 
-    /// The settings as the export would use them: format, sharpness, quality 1 to 100, selected only. None while the
-    /// popover is closed or shows the PDF settings.
+    /// The settings as the export would use them: format, sharpness, quality 1 to 100, selected only. None in PDF mode.
     fn img_options(&self) -> Option<(Format, Dpi, u8, bool)> {
-        if !self.xopts || !self.prefs.bar_images {
+        if !self.prefs.bar_images {
             return None;
         }
         let p = &self.prefs;
         Some((p.format, p.dpi, p.quality.round().clamp(1.0, 100.0) as u8, edit::selected(&self.items) > 0))
     }
 
-    /// The facts were read for another number of pages (files were added meanwhile): they must be read again.
-    pub(super) fn img_est_stale(&self) -> bool {
-        self.img_est.as_ref().and_then(|est| est.facts.as_ref()).is_some_and(|facts| facts.len() != self.items.len())
+    /// The facts were read for other pages (files added, removed, moved or turned meanwhile): they must be read again.
+    fn img_est_stale(&self) -> bool {
+        self.img_est.as_ref().is_some_and(|est| est.sig != self.img_sig())
     }
 
-    /// Once a frame while the popover shows picture settings: takes finished work, gives it what it shows.
-    pub(super) fn image_info(&mut self, ctx: &egui::Context) -> Info {
-        let Some((format, dpi, quality, only)) = self.img_options() else { return Info::default() };
+    /// Once a frame: starts, restarts or stops the facts thread, takes finished work.
+    pub(super) fn pump_img_est(&mut self, ctx: &egui::Context) {
+        if !self.prefs.bar_images || !self.can_export() {
+            self.stop_img_est();
+            return;
+        }
+        if self.img_est.is_none() || self.img_est_stale() {
+            self.start_img_est(ctx);
+        }
         let mut finished = None;
         if let Some(est) = &mut self.img_est {
             let got = est.rx.as_ref().and_then(|rx| rx.try_recv().ok());
@@ -115,11 +139,33 @@ impl App {
             Some(Err(e)) => self.say(format!("Measuring failed: {e}"), true),
             None => {}
         }
+        if self.img_est.as_ref().is_some_and(|est| est.run.is_some()) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    /// The dock pills in a picture format: bytes of all pages, bytes of the selected pages (None when none is selected).
+    /// None while the facts are being read.
+    pub(super) fn image_totals(&self) -> Option<(u64, Option<u64>)> {
+        let (format, dpi, quality, _) = self.img_options()?;
+        let est = self.img_est.as_ref()?;
+        let facts = est.facts.as_ref().filter(|f| f.len() == self.items.len())?;
+        let cal = est.calib.as_ref().filter(|c| c.fits(format, dpi, quality));
+        let sum = |only: bool| {
+            let list = facts.iter().zip(self.items.iter()).filter(|(_, item)| !only || item.sel).map(|(f, _)| f);
+            imgest::estimate(list, format, dpi, quality, cal).bytes.round() as u64
+        };
+        let sel = if edit::selected(&self.items) > 0 { Some(sum(true)) } else { None };
+        Some((sum(false), sel))
+    }
+
+    /// What the Export settings popover shows about the size (picture formats).
+    pub(super) fn image_info(&self) -> Info {
+        let Some((format, dpi, quality, only)) = self.img_options() else { return Info::default() };
         let mut info = Info::default();
         let Some(est) = &self.img_est else { return info };
         if let Some(run) = &est.run {
             info.measuring = Some((run.done.load(Ordering::Relaxed), run.total));
-            ctx.request_repaint_after(Duration::from_millis(100));
         }
         let Some(facts) = est.facts.as_ref().filter(|f| f.len() == self.items.len()) else { return info };
         let cal = est.calib.as_ref().filter(|c| c.fits(format, dpi, quality));

@@ -24,7 +24,7 @@ pub struct PvSave {
 }
 
 impl App {
-    /// The eye button of card `i`.
+    /// The preview button of card `i`.
     pub(super) fn open_preview(&mut self, i: usize) {
         if self.adder.busy() {
             // pages land in the list when the adder is done and shift the index the preview holds (R45)

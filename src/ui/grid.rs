@@ -39,7 +39,7 @@ const ROW_GAP: f32 = 6.0;
 const MOVE_W: f32 = 26.0;
 const MOVE_H: f32 = 44.0;
 const DISC_DEL: f32 = 22.0;
-const DISC_EYE: f32 = 32.0;
+const DISC_PREVIEW: f32 = 32.0;
 const DISC_EDGE: f32 = 4.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
@@ -53,7 +53,7 @@ pub enum Action {
     /// Quarter turns clockwise (1 = right, 3 = left).
     Rotate(usize, u16),
     Duplicate(usize),
-    /// The eye button: open the preview on this card.
+    /// The preview button: open the preview on this card.
     Preview(usize),
     Remove(usize),
     /// A dragged card (or the selected block) was dropped on card `to`.
@@ -503,8 +503,8 @@ fn buttons(ui: &mut egui::Ui, thumb: Rect, name_box: Rect, id: Id, cell: &Cell, 
     if button(ui, next, id.with("next"), Glyph::ChevR, "Move later", index < cell.last, false, true) {
         *action = Some(Action::Later(index));
     }
-    let eye = Rect::from_center_size(pos2(thumb.center().x, mid), vec2(DISC_EYE, DISC_EYE));
-    if button(ui, eye, id.with("eye"), Glyph::Eye, "Preview", true, false, true) {
+    let expand = Rect::from_center_size(pos2(thumb.center().x, mid), vec2(DISC_PREVIEW, DISC_PREVIEW));
+    if button(ui, expand, id.with("expand"), Glyph::Expand, "Preview", true, false, true) {
         *action = Some(Action::Preview(index));
     }
     let del = Rect::from_min_size(pos2(thumb.right() - DISC_EDGE - DISC_DEL, thumb.top() + DISC_EDGE), vec2(DISC_DEL, DISC_DEL));

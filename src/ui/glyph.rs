@@ -20,7 +20,7 @@ pub enum Glyph {
     FileP,
     Cols,
     Help,
-    Eye,
+    Expand,
     ChevL,
     ChevR,
     Download,
@@ -38,15 +38,6 @@ pub fn draw_with(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32, wi
     let unit = rect.width() / 24.0;
     let stroke = Stroke::new(width, color);
     let at = |(x, y): (f32, f32)| -> Pos2 { pos2(rect.left() + x * unit, rect.top() + y * unit) };
-    if matches!(glyph, Glyph::Eye) {
-        // smooth almond (two quadratic curves, 2..22 wide) and a round pupil, 24 segments
-        let curve = |cy: f32| -> Vec<Pos2> { (0..=24).map(|i| { let t = i as f32 / 24.0; let u = 1.0 - t; at((u * u * 2.0 + 2.0 * u * t * 12.0 + t * t * 22.0, u * u * 12.0 + 2.0 * u * t * cy + t * t * 12.0)) }).collect() };
-        painter.add(Shape::line(curve(-0.5), stroke));
-        painter.add(Shape::line(curve(24.5), stroke));
-        let ring: Vec<Pos2> = (0..=24).map(|i| { let a = i as f32 / 24.0 * std::f32::consts::TAU; at((12.0 + 3.4 * a.cos(), 12.0 + 3.4 * a.sin())) }).collect();
-        painter.add(Shape::line(ring, stroke));
-        return;
-    }
     let lines: &[&[(f32, f32)]] = match glyph {
         Glyph::Upload => &[
             &[(21.0, 15.0), (21.0, 19.0), (19.0, 21.0), (5.0, 21.0), (3.0, 19.0), (3.0, 15.0)],
@@ -118,7 +109,12 @@ pub fn draw_with(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32, wi
         Glyph::ChevR => &[
             &[(9.0, 4.0), (16.0, 12.0), (9.0, 20.0)],
         ],
-        Glyph::Eye => &[], // drawn above as curves
+        Glyph::Expand => &[
+            &[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)],
+            &[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)],
+            &[(21.0, 3.0), (14.0, 10.0)],
+            &[(3.0, 21.0), (10.0, 14.0)],
+        ],
         Glyph::Download => &[
             &[(21.0, 15.0), (21.0, 19.0), (19.0, 21.0), (5.0, 21.0), (3.0, 19.0), (3.0, 15.0)],
             &[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)],
