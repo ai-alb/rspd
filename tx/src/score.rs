@@ -64,6 +64,26 @@ pub fn words_found(text: &str, reference: &str) -> f64 {
     hit as f64 / total.max(1) as f64
 }
 
+/// Reference words missing from `text` (multiset), in reference order, at most `max`.
+pub fn missed_words(text: &str, reference: &str, max: usize) -> Vec<String> {
+    let mut have: HashMap<&str, usize> = HashMap::new();
+    for w in text.split_whitespace() {
+        *have.entry(w).or_insert(0) += 1;
+    }
+    let mut out = Vec::new();
+    for w in reference.split_whitespace() {
+        match have.get_mut(w) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => {
+                if out.len() < max {
+                    out.push(w.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Parse `=== PAGE n ...` sections: page number -> lines joined with a space.
 pub fn parse_truth(src: &str) -> HashMap<usize, String> {
     let mut out: HashMap<usize, String> = HashMap::new();
@@ -101,6 +121,12 @@ mod tests {
         assert_eq!(words_found("b a", "a b"), 1.0);
         assert_eq!(words_found("a c b x", "a b c d"), 0.75);
         assert_eq!(words_found("", ""), 0.0);
+    }
+
+    #[test]
+    fn missed_list() {
+        assert_eq!(missed_words("a c", "a b c d b", 9), vec!["b", "d", "b"]);
+        assert_eq!(missed_words("a c", "a b c d b", 2), vec!["b", "d"]);
     }
 
     #[test]

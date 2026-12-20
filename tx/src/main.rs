@@ -139,6 +139,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ));
         }
         println!("{line}");
+        if let Some(t) = truth.as_ref().and_then(|t| t.get(&page)) {
+            let miss = score::missed_words(&score::norm(&ord_text), &score::norm(t), 40);
+            if !miss.is_empty() {
+                println!("  missed: {}", miss.join(" "));
+            }
+        }
     }
     println!("total {:.2} s, avg {:.2} s/page", total, total / images.len() as f64);
     Ok(())
