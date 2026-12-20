@@ -398,26 +398,31 @@ pub fn sole_picture(page: &Page<'_>) -> Option<((u32, i32), f64, f64)> {
     (complete && images == 1 && !other && drawn == want && size.0 > 0.0 && size.1 > 0.0).then_some((key, size.0, size.1))
 }
 
-/// Every picture object a page can draw: the pictures of its resources and, through forms, of theirs (to `MAX_FORM_DEPTH`).
-/// I14 uses it to keep a picture that a page other than a scan page draws at its full size.
-pub fn picture_keys(page: &Page<'_>) -> Vec<(u32, i32)> {
-    let mut out = Vec::new();
-    let mut seen = Vec::new();
-    keys_of(&page.resources().x_objects, 0, &mut out, &mut seen);
-    out
+/// Every picture object a page can draw: the pictures of its resources and, through forms, of theirs (to `MAX_FORM_DEPTH`),
+/// and the picture objects those pictures use as `SMask` / `Mask`. I14 keeps both kinds at full size on a page other than a
+/// scan page (`copier.rs`). Returns `(pictures, masks)`.
+pub fn picture_keys(page: &Page<'_>) -> (Vec<(u32, i32)>, Vec<(u32, i32)>) {
+    let (mut out, mut masks) = (Vec::new(), Vec::new());
+    let mut seen = std::collections::HashSet::new();
+    keys_of(&page.resources().x_objects, 0, &mut out, &mut masks, &mut seen);
+    (out, masks)
 }
 
-fn keys_of(xo: &Dict<'_>, depth: usize, out: &mut Vec<(u32, i32)>, seen: &mut Vec<(u32, i32)>) {
+fn keys_of(xo: &Dict<'_>, depth: usize, out: &mut Vec<(u32, i32)>, masks: &mut Vec<(u32, i32)>, seen: &mut std::collections::HashSet<(u32, i32)>) {
     for (name, _) in xo.entries() {
         let Some(MaybeRef::Ref(r)) = xo.get_raw::<Object<'_>>(&name) else { continue };
         let key = (r.obj_number, r.gen_number);
         let Some(s) = xo.get::<Stream<'_>>(&name) else { continue };
         if is_name(s.dict(), b"Subtype", b"Image") {
             out.push(key);
-        } else if depth < MAX_FORM_DEPTH && !seen.contains(&key) && seen.len() < 10_000 {
-            seen.push(key);
+            for k in [&b"SMask"[..], &b"Mask"[..]] {
+                if let Some(MaybeRef::Ref(m)) = s.dict().get_raw::<Object<'_>>(k) {
+                    masks.push((m.obj_number, m.gen_number));
+                }
+            }
+        } else if depth < MAX_FORM_DEPTH && seen.len() < 10_000 && seen.insert(key) {
             if let Some(inner) = s.dict().get::<Dict<'_>>(b"Resources").and_then(|r| r.get::<Dict<'_>>(b"XObject")) {
-                keys_of(&inner, depth + 1, out, seen);
+                keys_of(&inner, depth + 1, out, masks, seen);
             }
         }
     }

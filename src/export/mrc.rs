@@ -87,6 +87,25 @@ pub fn ink_colour(rgb: &[u8], mask: &[bool]) -> [u8; 3] {
     out
 }
 
+/// The text colour of a grey picture: the median grey value over the ink pixels. Black when there is no ink.
+pub fn ink_grey(gray: &[u8], mask: &[bool]) -> [u8; 3] {
+    let (mut hist, mut n) = ([0_u32; 256], 0_u32);
+    for (&v, &ink) in gray.iter().zip(mask) {
+        if ink {
+            hist[usize::from(v)] += 1;
+            n += 1;
+        }
+    }
+    let (mut acc, half) = (0_u32, n.div_ceil(2));
+    for (v, &cnt) in hist.iter().enumerate() {
+        acc += cnt;
+        if n > 0 && acc >= half {
+            return [v as u8; 3];
+        }
+    }
+    [0; 3]
+}
+
 /// The picture without its text at `nw` x `nh` pixels (`comps` 1 or 3, `w` x `h`): every new pixel is the average of the
 /// non-ink pixels of the area it covers; an area that is all ink takes the pixel to its left (or above, or the page average),
 /// so the JPEG has no dark spots where text was.
@@ -162,10 +181,10 @@ pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_d
     let (w, h) = (w as usize, h as usize);
     let (mw, mh) = shrink::target(w as u32, h as u32, w_pt, h_pt, 300).map_or((w, h), |(a, b)| (a as usize, b as usize));
     let work: std::borrow::Cow<'_, [u8]> = if (mw, mh) == (w, h) { px.into() } else { shrink::area_down(px, comps, w, h, mw, mh)?.into() };
-    let gray: Vec<u8> = if comps == 1 {
-        work.to_vec()
+    let gray: std::borrow::Cow<'_, [u8]> = if comps == 1 {
+        std::borrow::Cow::Borrowed(&work[..])
     } else {
-        work.chunks_exact(3).map(|p| ((u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000) as u8).collect()
+        work.chunks_exact(3).map(|p| ((u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000) as u8).collect::<Vec<u8>>().into()
     };
     let dpi = mw as f64 / (w_pt / 72.0);
     let win = ((dpi / 12.0) as usize).clamp(15, 51);
@@ -177,8 +196,7 @@ pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_d
     let ink = if comps == 3 {
         ink_colour(&work, &mask)
     } else {
-        let g: Vec<u8> = gray.iter().zip(&mask).filter(|(_, &m)| m).flat_map(|(&v, _)| [v, v, v]).collect();
-        ink_colour(&g, &vec![true; ink_px])
+        ink_grey(&gray, &mask)
     };
     let bw = ((w_pt / 72.0 * f64::from(bg_dpi)).ceil() as usize).clamp(1, mw);
     let bh = ((h_pt / 72.0 * f64::from(bg_dpi)).ceil() as usize).clamp(1, mh);
@@ -189,7 +207,7 @@ pub fn split(px: &[u8], comps: usize, w: u32, h: u32, w_pt: f64, h_pt: f64, bg_d
 
 #[cfg(test)]
 mod tests {
-    use super::{background, g4, ink_colour, sauvola, split};
+    use super::{background, g4, ink_colour, ink_grey, sauvola, split};
 
     /// 40 x 40 white page, a dark 6 x 6 square.
     fn page() -> Vec<u8> {
@@ -248,6 +266,13 @@ mod tests {
         let bg = background(&rgb, 3, 40, 40, &m, 10, 10).unwrap();
         assert!(bg.iter().all(|&v| v == 230));
         assert_eq!(ink_colour(&rgb, &vec![false; 1600]), [0, 0, 0]);
+    }
+
+    #[test]
+    fn grey_ink_is_the_median() {
+        let g = [10_u8, 20, 30, 200, 250];
+        assert_eq!(ink_grey(&g, &[true, true, true, false, false]), [20, 20, 20]);
+        assert_eq!(ink_grey(&g, &[false; 5]), [0, 0, 0]);
     }
 
     #[test]

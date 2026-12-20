@@ -1,2 +1,2 @@
-# v9.27
-- Select duplicate pages: pages that are clearly different are rejected sooner, so a long document with many look-alike pages is found faster. If the search ends by itself, the message now says duplicate pages, not blank pages.
+# v9.28
+- Shrink scans: a picture in a PDF whose real size differs from the size written in the file is now left alone, so a damaged or hostile file cannot use all the memory. Text scan needs less memory for grey pages. The hint under Shrink scans now says that only PDF pages are shrunk, not picture files.

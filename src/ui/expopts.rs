@@ -260,12 +260,11 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     let shrink = prefs.pdf_shrink > 0;
     ui.add_enabled_ui(shrink, |ui| quality_row(ui, "Scan quality", &mut prefs.shrink_quality, "JPEG quality of the shrunk pictures"));
     ui.add_space(4.0);
-    ui.add_space(4.0);
     ui.add_enabled_ui(shrink, |ui| {
         look::check(ui, &mut prefs.shrink_text, "Text scan: sharp text, small file", "The text is saved as a sharp black-and-white mask over a low resolution background. Much smaller for pages of text; a page that is a photo keeps the plain shrink. Check the result by eye");
     });
     ui.add_space(4.0);
-    muted(ui, "Pages that are one scanned picture are saved at no more than this many pixels per inch, never bigger than before. Other pages are copied as they are.");
+    muted(ui, "Only PDF pages that are one scanned picture are shrunk, to no more than this many pixels per inch and never bigger than before. Other pages and picture files are not changed by this setting.");
 
     heading(ui, &mut first, "OCR");
     ui.add_enabled_ui(matches!(text, TextState::Ready), |ui| {

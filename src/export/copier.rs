@@ -239,13 +239,16 @@ impl<'a> Copier<'a> {
         });
         // I14: a scan page's picture may be shrunk when the objects are written (`finish`); a page put on another size draws it scaled
         if self.shrink.is_some() {
+            let (pics, masks) = super::orig::picture_keys(page);
+            // a picture used as the mask of another picture must stay a picture (R75)
+            self.blocked.extend(masks);
             if let Some((key, w, h)) = super::orig::sole_picture(page) {
                 let k = place.map_or(1.0, |pl| pl.m[0].hypot(pl.m[1]));
                 let (w, h) = (w * k, h * k);
                 let e = self.sized.entry(key).or_insert((w, h));
                 *e = (e.0.max(w), e.1.max(h));
             } else {
-                self.blocked.extend(super::orig::picture_keys(page));
+                self.blocked.extend(pics);
             }
         }
         let media = page.media_box();
@@ -658,10 +661,13 @@ fn pixels_of(s: &Stream<'_>) -> Option<(Vec<u8>, usize, u32, u32)> {
     let filters = s.filters();
     let pixels: Vec<u8> = match &filters[..] {
         [hayro_syntax::Filter::DctDecode] => {
-            let img = image::load_from_memory_with_format(&s.raw_data(), image::ImageFormat::Jpeg).ok()?;
-            if (img.width(), img.height()) != (w, h) {
+            // the JPEG's own size, from its header, must be the size in the dict before anything is allocated (R73)
+            let raw = s.raw_data();
+            let dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&*raw)).ok()?;
+            if image::ImageDecoder::dimensions(&dec) != (w, h) {
                 return None;
             }
+            let img = image::DynamicImage::from_decoder(dec).ok()?;
             if comps == 3 { img.to_rgb8().into_raw() } else { img.to_luma8().into_raw() }
         }
         [hayro_syntax::Filter::FlateDecode] => s.decoded().ok()?.to_vec(),
