@@ -43,7 +43,7 @@ pub(super) struct Typing {
 /// click outside keeps the words, Esc or `Cancel` drops them. The words are kept in the box's edit with its place and size
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
-pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
+pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect, area: Rect) {
     let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, mut erase, fresh, mut auto }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
@@ -93,7 +93,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
     let mut field_id = None;
     let mut shown_rows = 1;
-    let editor = egui::Area::new(Id::unique("text edit inline")).order(Order::Foreground).fixed_pos(pos2(left - 3.0, top - 3.0)).show(ctx, |ui| {
+    // not pushed back into the window by egui: the field stays on its words, and what is past the page area is cut off,
+    // so it never lies over the panel or the bar (v9.62)
+    let editor = egui::Area::new(Id::unique("text edit inline")).order(Order::Foreground).constrain(false).fixed_pos(pos2(left - 3.0, top - 3.0)).show(ctx, |ui| {
+        ui.set_clip_rect(area);
         let frame = egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.5, theme::ACCENT)).inner_margin(egui::Margin::same(2));
         let shown = frame.show(ui, |ui| {
             ui.set_width(width_px);

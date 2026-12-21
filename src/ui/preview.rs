@@ -8,7 +8,7 @@ use super::chrome::{self, StripAct, TopAct};
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
 use super::straightener::{self, StraightenEdit};
-use super::texteditor::{self, TextEdit};
+use super::texteditor::{self, Start, TextEdit};
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
 use super::theme;
@@ -300,7 +300,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             chrome::Tab { icon: Glyph::Crop, label: "Crop", tip: if cut_ok { "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file" } else { cut_off }, enabled: cut_ok, on: false },
             chrome::Tab { icon: Glyph::Cols, label: "Split", tip: if cut_ok { "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode" } else { cut_off }, enabled: cut_ok, on: false },
             chrome::Tab { icon: Glyph::Level, label: "Straighten", tip: if !matches!(page.src, PageSrc::Blank { .. }) && !saving { "Turn a tilted scan straight: set the angle by hand or let the program find it" } else if saving { busy } else { "Not for a blank page." }, enabled: !matches!(page.src, PageSrc::Blank { .. }) && !saving, on: false },
-            chrome::Tab { icon: Glyph::Text, label: "Edit text", tip: if text_ok { "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text" } else { text_off }, enabled: text_ok, on: false },
+            chrome::Tab { icon: Glyph::Text, label: "Edit text", tip: if text_ok { "E: move, turn, scale, delete or change the text boxes of this PDF page, or add new text" } else { text_off }, enabled: text_ok, on: false },
             chrome::Tab { icon: Glyph::Redact, label: "Black box", tip: if text_ok { "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file" } else { text_off }, enabled: text_ok, on: false },
         ];
         let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs, tool: false };
@@ -316,7 +316,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             Some(TopAct::Tab(5)) => open_black = true,
             Some(TopAct::Tab(_)) | None => {}
         }
-        let hint = if zoomed { "Drag the page to move it. Wheel or + / - zooms, 0 fits the page." } else { "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes." };
+        let hint = if zoomed { "Drag the page to move it. Wheel or + / - zooms, 0 fits the page. E edits text." } else { "Wheel or + / - zooms. Left / Right arrows: other page. E edits text. Esc closes." };
         let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, zoom: true };
         match chrome::strip(ui, &zones, &strip) {
             Some(StripAct::Out) => button_zoom = 1.0 / STEP,
@@ -326,6 +326,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         }
         if let Some(panel) = zones.panel {
             page_panel(&painter, panel, item, pw, ph);
+        }
+        // E: the text tool (v9.62)
+        if text_ok && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::E)) {
+            open_text = true;
         }
         // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
         if bg.clicked() && matches!(answer, Answer::Waiting) {
@@ -349,13 +353,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         *view = PvView::default();
         view.straighten = StraightenEdit::start(page);
         ctx.request_repaint();
-    } else if open_text {
-        *view = PvView::default();
-        view.text = TextEdit::start(page, false);
-        ctx.request_repaint();
-    } else if open_black {
-        *view = PvView::default();
-        view.text = TextEdit::start(page, true);
+    } else if open_text || open_black {
+        // the zoom stays, in the tool and back in the preview (v9.62)
+        let start = (zoom_now > 1.0 + 1e-4).then(|| if item.rot % 360 == 0 { Start::At(image) } else { Start::Factor(zoom_now) });
+        view.text = TextEdit::start(page, open_black).map(|t| match start {
+            Some(s) => t.starting_at(s),
+            None => t,
+        });
         ctx.request_repaint();
     } else if fit_again {
         *view = PvView::default();

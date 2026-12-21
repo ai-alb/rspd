@@ -90,6 +90,8 @@ pub struct TextEdit {
     zoom_by: f32,
     /// Zoom and pan of the page (v7.0).
     zoom: Zoom,
+    /// Where the preview showed the zoomed page: the tool starts there (v9.62).
+    start: Option<Start>,
     /// The Black box tool (v7.2): only black boxes can be drawn, picked and deleted; the text boxes are not shown.
     black: bool,
 }
@@ -113,11 +115,26 @@ impl TextEdit {
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, moved: Default::default(), spin: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, black };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, moved: Default::default(), spin: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, start: None, black };
         let kept = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) };
         me.hist = kept.unwrap_or_else(|| Hist::new(me.snap())).with_floor();
         Some(me)
     }
+
+    /// Opens the tool at the zoom of the preview.
+    pub fn starting_at(mut self, start: Start) -> Self {
+        self.start = Some(start);
+        self
+    }
+}
+
+/// The zoom the preview had.
+#[derive(Clone, Copy)]
+pub enum Start {
+    /// The page lay here on the screen.
+    At(Rect),
+    /// The preview showed the page turned: only the factor carries over.
+    Factor(f32),
 }
 
 /// Pick-up radius of a handle, in screen points.
@@ -476,6 +493,14 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let fit0 = if side { panel::clear_of(fit0, screen) } else { fit0 };
     // where the zoomed page shows: everything above the caption
     let area = Rect::from_min_max(screen.min, pos2(if side { panel::edge(screen) } else { screen.right() }, cap_y - 8.0));
+    match edit.start.take() {
+        Some(Start::At(r)) => {
+            edit.zoom.k = (r.width() / fit0.width().max(1.0)).clamp(ZOOM_MIN, ZOOM_MAX);
+            edit.zoom.pan = r.center() - fit0.center();
+        }
+        Some(Start::Factor(k)) => edit.zoom.k = k.clamp(ZOOM_MIN, ZOOM_MAX),
+        None => {}
+    }
     let keys_free = edit.typing.is_none();
     let by = std::mem::replace(&mut edit.zoom_by, 1.0);
     edit.zoom.input(ctx, fit0, area, keys_free, by);
@@ -876,7 +901,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     // while the words are typed (also in the frame that ends it), Enter, Delete and Esc belong to the field
     let typing = edit.typing.is_some();
     if let Some(found) = &found {
-        typing_ui(ctx, edit, found, &plain, fit);
+        typing_ui(ctx, edit, found, &plain, fit, area);
     }
     if let (Some(found), false) = (&found, typing) {
         edit.nudge(ctx, found, &View { fit, w_pt: plain.w, h_pt: plain.h });
