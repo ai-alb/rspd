@@ -14,6 +14,8 @@ pub(super) struct Reds {
     pub on: bool,
     pub list: Vec<Redact>,
     pub picked: Option<usize>,
+    /// New boxes are whiteout boxes.
+    pub white: bool,
     /// Page point where the drag started, and where the pointer is now.
     from: Option<(f64, f64)>,
     now: (f64, f64),
@@ -49,14 +51,27 @@ impl Reds {
         self.picked = None;
     }
 
+    /// The colour chosen in the panel: of new boxes and of the picked one.
+    pub fn fill(&mut self, white: bool) {
+        self.white = white;
+        if let Some(r) = self.picked.and_then(|k| self.list.get_mut(k)) {
+            r.white = white;
+        }
+    }
+
+    /// The colour the panel shows as chosen: the picked box's, else that of new boxes.
+    pub fn shows_white(&self) -> bool {
+        self.picked.and_then(|k| self.list.get(k)).map_or(self.white, |r| r.white)
+    }
+
     /// The box being dragged now, as two page points.
     fn live(&self) -> Option<Redact> {
-        self.from.map(|a| shape(a, self.now))
+        self.from.map(|a| shape(a, self.now, self.white))
     }
 }
 
-fn shape(a: (f64, f64), b: (f64, f64)) -> Redact {
-    Redact { at: (a.0.min(b.0), a.1.min(b.1)), w: (a.0 - b.0).abs(), h: (a.1 - b.1).abs() }
+fn shape(a: (f64, f64), b: (f64, f64), white: bool) -> Redact {
+    Redact { at: (a.0.min(b.0), a.1.min(b.1)), w: (a.0 - b.0).abs(), h: (a.1 - b.1).abs(), white }
 }
 
 /// The eight handles of a box on the screen (corners, then edge middles) and the edges each one moves: left, right, top, bottom.
@@ -136,7 +151,7 @@ pub(super) fn pointer(reds: &mut Reds, bg: &egui::Response, ctx: &egui::Context,
             let (x0, x1) = (a.from.at.0 + if a.edges[0] { dx } else { 0.0 }, a.from.at.0 + a.from.w + if a.edges[1] { dx } else { 0.0 });
             let (y0, y1) = (a.from.at.1 + if a.edges[2] { dy } else { 0.0 }, a.from.at.1 + a.from.h + if a.edges[3] { dy } else { 0.0 });
             if let Some(r) = reds.list.get_mut(a.k) {
-                *r = shape(clamp((x0, y0)), clamp((x1, y1)));
+                *r = shape(clamp((x0, y0)), clamp((x1, y1)), r.white);
             }
         } else if let Some(p) = bg.interact_pointer_pos() {
             reds.now = clamp(v.point(p));
@@ -149,7 +164,7 @@ pub(super) fn pointer(reds: &mut Reds, bg: &egui::Response, ctx: &egui::Context,
                 *r = a.from;
             }
         } else if let Some(a) = reds.from.take() {
-            let r = shape(a, reds.now);
+            let r = shape(a, reds.now, reds.white);
             if r.w >= MIN_SIDE && r.h >= MIN_SIDE {
                 reds.list.push(r);
                 reds.picked = Some(reds.list.len() - 1);
@@ -164,12 +179,17 @@ pub(super) fn pointer(reds: &mut Reds, bg: &egui::Response, ctx: &egui::Context,
     }
 }
 
-/// Draws the boxes (dark, the picked one with a red edge) and the one being dragged.
+/// The see-through fill of a box on the screen.
+fn shade(white: bool, alpha: u8) -> Color32 {
+    if white { Color32::from_white_alpha(alpha) } else { Color32::from_black_alpha(alpha) }
+}
+
+/// Draws the boxes (black or white, the picked one with a red edge) and the one being dragged.
 pub(super) fn draw(painter: &egui::Painter, reds: &Reds, v: &View) {
     let rect = |r: &Redact| Rect::from_two_pos(v.screen(r.at), v.screen((r.at.0 + r.w, r.at.1 + r.h)));
     for (k, r) in reds.list.iter().enumerate() {
         let on = reds.picked == Some(k);
-        painter.rect_filled(rect(r), 0.0, Color32::from_black_alpha(if on { 200 } else { 170 }));
+        painter.rect_filled(rect(r), 0.0, shade(r.white, if on { 200 } else { 170 }));
         painter.rect_stroke(rect(r), 0.0, Stroke::new(if on { 2.0 } else { 1.0 }, Color32::from_rgb(0xd0, 0x30, 0x30)), StrokeKind::Outside);
     }
     if let Some(r) = reds.picked.and_then(|k| reds.list.get(k)) {
@@ -178,7 +198,7 @@ pub(super) fn draw(painter: &egui::Painter, reds: &Reds, v: &View) {
         }
     }
     if let Some(r) = reds.live() {
-        painter.rect_filled(rect(&r), 0.0, Color32::from_black_alpha(120));
+        painter.rect_filled(rect(&r), 0.0, shade(r.white, 120));
         painter.rect_stroke(rect(&r), 0.0, Stroke::new(1.0, Color32::from_rgb(0xd0, 0x30, 0x30)), StrokeKind::Outside);
     }
 }
@@ -187,7 +207,7 @@ pub(super) fn draw(painter: &egui::Painter, reds: &Reds, v: &View) {
 pub(super) fn caption(reds: &Reds) -> String {
     let n = reds.list.len();
     format!(
-        "Drag on the page to draw a black box. Click one to pick it, drag it to move it or a handle to resize it. {n} box{}.",
+        "Drag on the page to draw a box. Click one to pick it, drag it to move it or a handle to resize it. {n} box{}.",
         if n == 1 { "" } else { "es" }
     )
 }

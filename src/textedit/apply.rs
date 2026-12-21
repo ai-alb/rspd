@@ -59,12 +59,20 @@ impl PartialEq for Raw {
     }
 }
 
-/// A black box on the page (R1): top left and size in device space (points from the top left of the page as turned).
+/// A redaction box on the page (R1), black or white (v9.71): top left and size in device space (points from the top left of the page as turned).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Redact {
     pub at: (f64, f64),
     pub w: f64,
     pub h: f64,
+    /// Whiteout: the box and the picture pixels under it are white, not black.
+    pub white: bool,
+}
+
+impl Redact {
+    pub fn level(&self) -> u8 {
+        if self.white { 255 } else { 0 }
+    }
 }
 
 /// A text box the person added to the page (E5).

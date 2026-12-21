@@ -270,7 +270,7 @@ fn black_boxes(list: &[Redact], init: &Mat) -> Result<Vec<u8>, &'static str> {
         if ![r.at.0, r.at.1, r.w, r.h].iter().all(|v| v.is_finite()) || r.w <= 0.0 || r.h <= 0.0 {
             return Err("A black box has no usable size.");
         }
-        out.extend_from_slice(&typeset::fill(&init_inv, [0, 0, 0], r.at, r.w, r.h));
+        out.extend_from_slice(&typeset::fill(&init_inv, [r.level(); 3], r.at, r.w, r.h));
     }
     Ok(out)
 }
@@ -282,10 +282,10 @@ mod tests {
     #[test]
     fn black_boxes_drawn_and_bad_sizes_refused() {
         let id = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let ok = black_boxes(&[Redact { at: (1.0, 2.0), w: 3.0, h: 4.0 }], &id).unwrap();
+        let ok = black_boxes(&[Redact { at: (1.0, 2.0), w: 3.0, h: 4.0, white: false }], &id).unwrap();
         assert_eq!(String::from_utf8(ok).unwrap(), "q 1 0 0 1 0 0 cm 0 0 0 rg 1 2 3 4 re f Q\n");
-        assert!(black_boxes(&[Redact { at: (1.0, 2.0), w: 0.0, h: 4.0 }], &id).is_err());
-        assert!(black_boxes(&[Redact { at: (f64::NAN, 2.0), w: 3.0, h: 4.0 }], &id).is_err());
+        assert!(black_boxes(&[Redact { at: (1.0, 2.0), w: 0.0, h: 4.0, white: false }], &id).is_err());
+        assert!(black_boxes(&[Redact { at: (f64::NAN, 2.0), w: 3.0, h: 4.0, white: false }], &id).is_err());
         assert!(black_boxes(&[], &id).unwrap().is_empty());
     }
 }

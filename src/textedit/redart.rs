@@ -450,7 +450,7 @@ mod tests {
 
     const ID: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     fn red(x: f64, y: f64, w: f64, h: f64) -> Redact {
-        Redact { at: (x, y), w, h }
+        Redact { at: (x, y), w, h, white: false }
     }
     fn s(v: Vec<u8>) -> String {
         String::from_utf8(v).unwrap()

@@ -101,7 +101,7 @@ mod tests {
     }
 
     fn red(x: f64, w: f64) -> Redact {
-        Redact { at: (x, 80.0), w, h: 30.0 }
+        Redact { at: (x, 80.0), w, h: 30.0, white: false }
     }
 
     #[test]

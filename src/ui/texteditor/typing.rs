@@ -58,7 +58,12 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let mut comparing = false;
     if family == 0 && named == 0 && which.is_none() {
         let asked = match (b, erase) {
-            (Some(b), _) if !b.text.is_empty() => Some(matchfont::guess(ctx, plain, [b.x0, b.y0, b.x1, b.y1], &b.text, b.lines, Some(style_of(&b.font)))),
+            (Some(b), _) if !b.text.is_empty() => {
+                // one answer for one PDF font (v9.71): compare its largest words, whichever of its boxes is open
+                let weight = |x: &TextBox| x.size * x.text.chars().count() as f32;
+                let b = found.boxes.iter().filter(|x| !b.font.is_empty() && x.font == b.font).max_by(|x, y| weight(x).total_cmp(&weight(y))).unwrap_or(b);
+                Some(matchfont::guess(ctx, plain, [b.x0, b.y0, b.x1, b.y1], &b.text, b.lines, Some(style_of(&b.font))))
+            }
             (None, Some((r, _))) => {
                 let pad = scan::ERASE_PAD;
                 let (w, h) = (f64::from(plain.w.max(1.0)), f64::from(plain.h.max(1.0)));

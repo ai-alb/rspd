@@ -32,7 +32,7 @@ mod tests {
     const INIT: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 842.0];
 
     fn red(x: f64, y: f64, w: f64, h: f64) -> Redact {
-        Redact { at: (x, y), w, h }
+        Redact { at: (x, y), w, h, white: false }
     }
 
     #[test]

@@ -178,7 +178,7 @@ mod tests {
     }
 
     fn red(x: f64, w: f64) -> Redact {
-        Redact { at: (x, 80.0), w, h: 30.0 }
+        Redact { at: (x, 80.0), w, h: 30.0, white: false }
     }
 
     const PAGE: &[u8] = b"BT /F1 12 Tf 100 700 Td (abcd) Tj ET\n";
@@ -258,7 +258,7 @@ mod tests {
             g.rect[1] += 20.0;
             g.rect[3] += 20.0;
         }
-        let out = remove_text(src, &w, &[run(500.0), second], &[], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 20.0 }]).unwrap();
+        let out = remove_text(src, &w, &[run(500.0), second], &[], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 20.0, white: false }]).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [-800 <626364>] TJ 0 -20 Td (efgh) Tj ET");
     }
 
@@ -282,7 +282,7 @@ mod tests {
             g.rect[1] += 20.0;
             g.rect[3] += 20.0;
         }
-        let out = remove_text(src, &w, &[run(500.0)], &[second], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 50.0 }]).unwrap();
+        let out = remove_text(src, &w, &[run(500.0)], &[second], false, &[Redact { at: (100.0, 85.0), w: 9.0, h: 50.0, white: false }]).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "BT /F1 12 Tf 100 700 Td [-800 <626364>] TJ 0 -20 Td 3 Tr [-800 <666768>] TJ ET");
     }
 }

@@ -18,10 +18,10 @@ pub fn bands(k: &Keep) -> Vec<Redact> {
     let (x0, y0) = (f64::from(k.x), f64::from(k.y));
     let (x1, y1) = (f64::from(k.x + k.w), f64::from(k.y + k.h));
     let all = [
-        Redact { at: (0.0, 0.0), w: fw, h: y0 },
-        Redact { at: (0.0, y1), w: fw, h: fh - y1 },
-        Redact { at: (0.0, y0), w: x0, h: y1 - y0 },
-        Redact { at: (x1, y0), w: fw - x1, h: y1 - y0 },
+        Redact { at: (0.0, 0.0), w: fw, h: y0, white: false },
+        Redact { at: (0.0, y1), w: fw, h: fh - y1, white: false },
+        Redact { at: (0.0, y0), w: x0, h: y1 - y0, white: false },
+        Redact { at: (x1, y0), w: fw - x1, h: y1 - y0, white: false },
     ];
     all.into_iter().filter(|r| r.w > MIN && r.h > MIN).collect()
 }

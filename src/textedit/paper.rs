@@ -146,7 +146,7 @@ mod tests {
     }
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Redact {
-        Redact { at: (x, y), w, h }
+        Redact { at: (x, y), w, h, white: false }
     }
 
     #[test]

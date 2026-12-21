@@ -444,6 +444,8 @@ impl TextEdit {
 const HELP: usize = usize::MAX;
 const FIND: usize = usize::MAX - 1;
 const MATCH: usize = usize::MAX - 2;
+const FILL_BLACK: usize = usize::MAX - 3;
+const FILL_WHITE: usize = usize::MAX - 4;
 const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
     ("Mouse", &[("Drag", "Move a box (Shift: straight)"), ("Corner", "Scale"), ("Round handle", "Turn (Shift: 15\u{b0} steps)"), ("Double click", "Change words, or new text on bare page"), ("Wheel", "Zoom"), ("Ctrl while dragging", "No snapping"), ("Space + drag, middle button", "Move the page")]),
     ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Keep words, or leave the tool")]),
@@ -900,10 +902,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let can_edit = pick.is_some_and(|b| editable(b, &edit.edits));
         let has_edit = pick.is_some_and(|b| slot(&edit.edits, &b.calls).is_some());
         let black = edit.black;
-        let apply_tip = if black { "Make the page with these black boxes (Enter). What is under a box is removed from the file, or Apply stops and says why." } else { "Make the page with these edits (Enter). The original text stays in the file as hidden text." };
+        let apply_tip = if black { "Make the page with these boxes (Enter). What is under a box is removed from the file, or Apply stops and says why." } else { "Make the page with these edits (Enter). The original text stays in the file as hidden text." };
         // the frame: tabs, hint, zoom, the panel head (drawn over the page, after it)
         let zoom = ToolZoom { percent: format!("{:.0}%", edit.zoom.k * 100.0), can_out: edit.zoom.k > ZOOM_MIN + 1e-4, can_in: edit.zoom.k < ZOOM_MAX - 1e-4, can_fit: edit.zoom.changed() };
-        let about = if black { "Draw black boxes over what must not be seen." } else { "Change, move, scale or turn the text of the page, or add new text." };
+        let about = if black { "Draw boxes over what must not be seen." } else { "Change, move, scale or turn the text of the page, or add new text." };
         let (frame, strip_click) = chrome::tool_frame_zoom(ui, &zones, plain.name(), if black { 5 } else { 4 }, &caption, about, Some(zoom));
         if frame.leave {
             clicked = Some(CANCEL);
@@ -920,7 +922,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         if edit.typing.is_none() {
             let mut y = frame.y;
             if black {
-                y = chrome::note(&painter, panel, y, "Apply removes what is under a box from the file: text, hidden text, pictures (painted black), lines and shapes, links. If it cannot do that for a page it stops and says why.");
+                y = chrome::note(&painter, panel, y, "Apply removes what is under a box from the file: text, hidden text, pictures (painted in the box colour), lines and shapes, links. If it cannot do that for a page it stops and says why.");
             }
             if let Some(why) = &edit.error {
                 y = chrome::note(&painter, panel, y, why);
@@ -939,9 +941,24 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
                 y = ny;
             }
+            if black {
+                // one button per colour, the chosen one highlighted
+                y = sec("Fill", y);
+                let role = |on: bool| if on { Role::Primary } else { Role::Secondary };
+                let white = edit.reds.shows_white();
+                let dark = btn(None, "Blackout", "Black boxes: new ones and the picked one", role(!white), true);
+                let light = btn(None, "Whiteout", "White boxes: new ones and the picked one", role(white), true);
+                let (c, ny) = chrome::row_of(ui, panel, y, &[dark, light]);
+                match c {
+                    Some(0) => clicked = Some(FILL_BLACK),
+                    Some(1) => clicked = Some(FILL_WHITE),
+                    _ => {}
+                }
+                y = ny;
+            }
             y = sec("Selected box", y);
             if black {
-                let del = btn(Some(Glyph::Trash), "Delete box", "Remove the picked black box (Delete)", Role::Danger, edit.reds.picked.is_some());
+                let del = btn(Some(Glyph::Trash), "Delete box", "Remove the picked box (Delete)", Role::Danger, edit.reds.picked.is_some());
                 let (c, ny) = chrome::row_of(ui, panel, y, &[del]);
                 if c.is_some() {
                     clicked = Some(3);
@@ -1044,6 +1061,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         } else if let Some(b) = pick.filter(|b| editable(b, &edit.edits)) {
             remove_box(&mut edit.edits, &b.calls);
         }
+    }
+    if let Some(id @ (FILL_BLACK | FILL_WHITE)) = clicked {
+        edit.reds.fill(id == FILL_WHITE);
+        ctx.request_repaint();
     }
     let keys = ctx.input(|i| (ctrl_key(i, Key::Z) && !i.modifiers.shift, (ctrl_key(i, Key::Z) && i.modifiers.shift) || ctrl_key(i, Key::Y)));
     // the words field has its own undo; a drag in progress is not a step yet

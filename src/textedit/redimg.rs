@@ -115,7 +115,7 @@ pub fn do_names(d: &[u8]) -> Vec<Vec<u8>> {
     v
 }
 
-/// Paints black every pixel of `rgb` (`w` x `h`, 3 bytes a pixel, first row = top of the picture) whose square meets a
+/// Paints in each box's colour, later boxes on top, every pixel of `rgb` (`w` x `h`, 3 bytes a pixel, first row = top of the picture) whose square meets a
 /// box. `dev` = unit square of the picture to device space. Returns the number of pixels painted.
 pub fn paint(rgb: &mut [u8], w: usize, h: usize, dev: &Mat, rects: &[Redact]) -> Result<usize, String> {
     if w == 0 || h == 0 || rgb.len() != w.checked_mul(h).and_then(|n| n.checked_mul(3)).ok_or("The picture is too big.")? {
@@ -125,10 +125,12 @@ pub fn paint(rgb: &mut [u8], w: usize, h: usize, dev: &Mat, rects: &[Redact]) ->
         return Err("The picture has no usable place on the page.".to_owned());
     }
     let mut n = 0;
-    for_cells_under(w, h, dev, rects, |k| {
-        rgb[k * 3..k * 3 + 3].fill(0);
-        n += 1;
-    });
+    for r in rects {
+        for_cells_under(w, h, dev, std::slice::from_ref(r), |k| {
+            rgb[k * 3..k * 3 + 3].fill(r.level());
+            n += 1;
+        });
+    }
     Ok(n)
 }
 
@@ -259,9 +261,12 @@ pub fn verify(p: &Pic, rects: &[Redact]) -> Result<(), String> {
         return Err("A painted picture has data that does not match its size.".to_owned());
     }
     let mut bad = false;
-    for_cells_under(p.w, p.h, &p.dev, rects, |k| bad |= p.rgb[k * 3..k * 3 + 3] != [0, 0, 0]);
+    // painted right = painting once more changes nothing
+    let mut again = p.rgb.clone();
+    paint(&mut again, p.w, p.h, &p.dev, rects)?;
+    bad |= again != p.rgb;
     if bad {
-        return Err("A pixel under a black box is not black after painting.".to_owned());
+        return Err("A pixel under a box does not have the colour of the box after painting.".to_owned());
     }
     if let Some(a) = &p.alpha {
         if a.w == 0 || a.h == 0 || a.data.len() != a.w * a.h {
@@ -303,7 +308,7 @@ mod tests {
 
     const ID: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     fn red(x: f64, y: f64, w: f64, h: f64) -> Redact {
-        Redact { at: (x, y), w, h }
+        Redact { at: (x, y), w, h, white: false }
     }
 
     #[test]

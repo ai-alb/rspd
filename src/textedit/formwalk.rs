@@ -265,7 +265,7 @@ mod tests {
         let nodes = tree(page.as_bytes(), &mut load).unwrap();
         // runs in drawing order: page text at x 100, form text at x 300; a box over the form text only
         let calls = [run(100.0), run(300.0)];
-        let boxes = [Redact { at: (295.0, 80.0), w: 30.0, h: 30.0 }];
+        let boxes = [Redact { at: (295.0, 80.0), w: 30.0, h: 30.0, white: false }];
         let out = remove_text_tree(&nodes, &calls, &[], false, &boxes).unwrap();
         assert_eq!(out[0], nodes[0].data);
         assert!(String::from_utf8(out[1].clone()).unwrap().contains("TJ"));
@@ -276,7 +276,7 @@ mod tests {
     fn run_count_mismatch_is_refused() {
         let mut load = forms(&[("F2", "BT /F1 10 Tf (cd) Tj ET")]);
         let nodes = tree(b"BT /F1 10 Tf (ab) Tj ET /F2 Do", &mut load).unwrap();
-        let boxes = [Redact { at: (0.0, 0.0), w: 1.0, h: 1.0 }];
+        let boxes = [Redact { at: (0.0, 0.0), w: 1.0, h: 1.0, white: false }];
         assert!(remove_text_tree(&nodes, &[run(100.0)], &[], false, &boxes).is_err());
         assert!(remove_text_tree(&nodes, &[run(100.0), run(300.0), run(500.0)], &[], false, &boxes).is_err());
     }
