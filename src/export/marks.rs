@@ -38,7 +38,7 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: 
         if place.is_some_and(|pl| rect[2] <= 0.0 || rect[3] <= 0.0 || rect[0] >= pl.w || rect[1] >= pl.h) {
             continue;
         }
-        let looks = content(m.kind, &quads);
+        let looks = content(m.kind, m.rgb(), &quads);
         let (ap, id) = (alloc.next(), alloc.next());
         {
             let mut s = out.stream(ap, looks.as_bytes());
@@ -57,7 +57,7 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: 
         a.pair(Name(b"Subtype"), Name(m.kind.subtype()));
         a.insert(Name(b"Rect")).array().items(rect);
         a.insert(Name(b"QuadPoints")).array().items(points);
-        a.insert(Name(b"C")).array().items(m.kind.rgb());
+        a.insert(Name(b"C")).array().items(m.rgb());
         // 4 = Print
         a.pair(Name(b"F"), 4);
         a.pair(Name(b"P"), page_id);
@@ -86,8 +86,8 @@ fn n(v: f64) -> String {
 }
 
 /// The content stream of the appearance: the look of the mark on every box.
-fn content(kind: MarkKind, quads: &[Quad]) -> String {
-    let [r, g, b] = kind.rgb();
+fn content(kind: MarkKind, rgb: [f32; 3], quads: &[Quad]) -> String {
+    let [r, g, b] = rgb;
     let mut s = String::new();
     match kind {
         MarkKind::Highlight => s.push_str(&format!("/G gs {} {} {} rg\n", n(f64::from(r)), n(f64::from(g)), n(f64::from(b)))),
@@ -97,6 +97,19 @@ fn content(kind: MarkKind, quads: &[Quad]) -> String {
         let [tl, tr, bl, br] = *q;
         match kind {
             MarkKind::Highlight => s.push_str(&format!("{} {} m {} {} l {} {} l {} {} l h f\n", n(tl.0), n(tl.1), n(tr.0), n(tr.1), n(br.0), n(br.1), n(bl.0), n(bl.1))),
+            MarkKind::Squiggly => {
+                // zigzag from bottom left to bottom right, rising towards the top left
+                let amp = 0.14 * f64::from(u8::from(height > 0.0));
+                let up = ((tl.0 - bl.0) * amp, (tl.1 - bl.1) * amp);
+                let long = (br.0 - bl.0).hypot(br.1 - bl.1);
+                let steps = (long / (height * 0.2).max(0.5)).ceil().clamp(1.0, 2000.0) as u32;
+                s.push_str(&format!("{} w {} {} m", n((height * 0.05).clamp(0.4, 1.5)), n(bl.0), n(bl.1)));
+                for i in 1..=steps {
+                    let (t, high) = (f64::from(i) / f64::from(steps), f64::from(i % 2));
+                    s.push_str(&format!(" {} {} l", n(bl.0 + (br.0 - bl.0) * t + up.0 * high), n(bl.1 + (br.1 - bl.1) * t + up.1 * high)));
+                }
+                s.push_str(" S\n");
+            }
             MarkKind::Underline | MarkKind::StrikeOut => {
                 let height = (tl.0 - bl.0).hypot(tl.1 - bl.1);
                 let (from, to) = if kind == MarkKind::Underline { (bl, br) } else { (((tl.0 + bl.0) / 2.0, (tl.1 + bl.1) / 2.0), ((tr.0 + br.0) / 2.0, (tr.1 + br.1) / 2.0)) };
@@ -122,14 +135,14 @@ mod tests {
 
     #[test]
     fn highlight_fills_the_box_with_multiply() {
-        let s = content(MarkKind::Highlight, &[QUAD]);
+        let s = content(MarkKind::Highlight, [1.0, 0.92, 0.0], &[QUAD]);
         assert!(s.starts_with("/G gs 1 0.92 0 rg\n"), "{s}");
         assert!(s.contains("10 20 m 50 20 l 50 10 l 10 10 l h f"), "{s}");
     }
 
     #[test]
     fn underline_runs_along_the_bottom_and_strikeout_through_the_middle() {
-        assert!(content(MarkKind::Underline, &[QUAD]).contains("0.7 w 10 10 m 50 10 l S"));
-        assert!(content(MarkKind::StrikeOut, &[QUAD]).contains("0.7 w 10 15 m 50 15 l S"));
+        assert!(content(MarkKind::Underline, [0.0, 0.65, 0.15], &[QUAD]).contains("0.7 w 10 10 m 50 10 l S"));
+        assert!(content(MarkKind::StrikeOut, [0.0, 0.65, 0.15], &[QUAD]).contains("0.7 w 10 15 m 50 15 l S"));
     }
 }

@@ -2,6 +2,7 @@
 //! the selected text, as fractions of the page as stored (left, top, right, bottom; 0 to 1, from the top left, before the
 //! own turn of the card), so it does not depend on the zoom or on a crop. The export writes each mark as a PDF annotation.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Marks of one page at most (a page is not a canvas).
@@ -14,24 +15,33 @@ pub enum MarkKind {
     Highlight,
     Underline,
     StrikeOut,
+    Squiggly,
+}
+
+impl Mark {
+    pub fn rgb(&self) -> [f32; 3] {
+        COLOURS.get(usize::from(self.colour)).unwrap_or(&COLOURS[0]).1
+    }
 }
 
 impl MarkKind {
-    pub const ALL: [MarkKind; 3] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut];
+    pub const ALL: [MarkKind; 4] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly];
 
     pub fn label(self) -> &'static str {
         match self {
             MarkKind::Highlight => "Highlight",
             MarkKind::Underline => "Underline",
             MarkKind::StrikeOut => "Strikeout",
+            MarkKind::Squiggly => "Squiggly",
         }
     }
 
     pub fn tip(self) -> &'static str {
         match self {
-            MarkKind::Highlight => "Highlight the selected text in yellow",
-            MarkKind::Underline => "Underline the selected text in green",
-            MarkKind::StrikeOut => "Strike out the selected text in red",
+            MarkKind::Highlight => "Highlight the selected text",
+            MarkKind::Underline => "Underline the selected text",
+            MarkKind::StrikeOut => "Strike out the selected text",
+            MarkKind::Squiggly => "Put a wavy line under the selected text",
         }
     }
 
@@ -41,22 +51,46 @@ impl MarkKind {
             MarkKind::Highlight => b"Highlight",
             MarkKind::Underline => b"Underline",
             MarkKind::StrikeOut => b"StrikeOut",
+            MarkKind::Squiggly => b"Squiggly",
         }
     }
 
-    /// The fixed colour (red, green, blue) of the kind.
-    pub fn rgb(self) -> [f32; 3] {
-        match self {
-            MarkKind::Highlight => [1.0, 0.92, 0.0],
-            MarkKind::Underline => [0.0, 0.65, 0.15],
-            MarkKind::StrikeOut => [0.9, 0.1, 0.1],
-        }
-    }
+}
+
+/// The colours a mark can have (names for the tips, then red, green, blue).
+pub const COLOURS: [(&str, [f32; 3]); 6] = [
+    ("Yellow", [1.0, 0.92, 0.0]),
+    ("Green", [0.0, 0.65, 0.15]),
+    ("Blue", [0.15, 0.45, 0.95]),
+    ("Pink", [1.0, 0.35, 0.7]),
+    ("Red", [0.9, 0.1, 0.1]),
+    ("Orange", [1.0, 0.55, 0.0]),
+];
+
+/// The colour chosen for each kind, in the order of `MarkKind::ALL`. Kept until the program closes.
+static CHOSEN: [AtomicU8; 4] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1)];
+
+pub fn chosen(kind: MarkKind) -> u8 {
+    CHOSEN[kind as usize].load(Ordering::Relaxed)
+}
+
+pub fn choose(kind: MarkKind, colour: u8) {
+    CHOSEN[kind as usize].store(colour, Ordering::Relaxed);
+}
+
+/// The list with mark `k` in another colour; `None` when there is no such mark or it has that colour already.
+pub fn recoloured(old: &Option<Marks>, k: usize, colour: u8) -> Option<Option<Marks>> {
+    let mut list: Vec<Mark> = (**old.as_ref()?).clone();
+    let mark = list.get_mut(k).filter(|m| m.colour != colour)?;
+    mark.colour = colour;
+    Some(Some(Arc::new(list)))
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Mark {
     pub kind: MarkKind,
+    /// Place in `COLOURS`.
+    pub colour: u8,
     /// One box per line: left, top, right, bottom, fractions of the page as stored.
     pub boxes: Vec<[f32; 4]>,
 }
@@ -78,7 +112,7 @@ pub fn added(old: &Option<Marks>, mark: Mark) -> Option<Option<Marks>> {
     if boxes.is_empty() || list.len() >= MAX_MARKS {
         return None;
     }
-    list.push(Mark { kind: mark.kind, boxes });
+    list.push(Mark { kind: mark.kind, colour: mark.colour, boxes });
     Some(Some(Arc::new(list)))
 }
 
@@ -98,7 +132,7 @@ mod tests {
     use super::*;
 
     fn one(kind: MarkKind) -> Mark {
-        Mark { kind, boxes: vec![[0.5, 0.2, 0.1, 0.1]] }
+        Mark { kind, colour: 0, boxes: vec![[0.5, 0.2, 0.1, 0.1]] }
     }
 
     #[test]
@@ -109,7 +143,7 @@ mod tests {
 
     #[test]
     fn add_refuses_an_empty_box() {
-        let flat = Mark { kind: MarkKind::Underline, boxes: vec![[0.2, 0.2, 0.2, 0.4], [f32::NAN, 0.0, 1.0, 1.0]] };
+        let flat = Mark { kind: MarkKind::Underline, colour: 0, boxes: vec![[0.2, 0.2, 0.2, 0.4], [f32::NAN, 0.0, 1.0, 1.0]] };
         assert!(added(&None, flat).is_none());
     }
 

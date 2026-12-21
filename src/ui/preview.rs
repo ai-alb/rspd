@@ -383,7 +383,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             let under = select.panel(ui, ctx, panel, below + 8.0, page);
             if marks_on {
                 let boxes = select.line_boxes();
-                let act = match pvmarks::panel(ui, panel, under, !boxes.is_empty(), marks_len, picked) {
+                let act = match pvmarks::panel(ui, panel, under, !boxes.is_empty(), pvmarks::list(page), picked) {
                     Some(Act::Add(kind)) => Some(kind),
                     Some(Act::Remove(k)) => {
                         if let (Some(left), true) = (mark::removed(&page.marks, k), matches!(answer, Answer::Waiting)) {
@@ -392,11 +392,17 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
                         }
                         None
                     }
+                    Some(Act::Colour(k, c)) => {
+                        if let (Some(all), true) = (mark::recoloured(&page.marks, k, c), matches!(answer, Answer::Waiting)) {
+                            answer = Answer::Marks(all);
+                        }
+                        None
+                    }
                     None => None,
                 };
                 // a mark from the panel or from the right click menu
                 if let (Some(kind), true) = (act.or_else(|| select.take_mark()), matches!(answer, Answer::Waiting)) {
-                    if let Some(all) = mark::added(&page.marks, Mark { kind, boxes: select.line_boxes() }) {
+                    if let Some(all) = mark::added(&page.marks, Mark { kind, colour: mark::chosen(kind), boxes: select.line_boxes() }) {
                         answer = Answer::Marks(all);
                         select.clear();
                         picked = None;

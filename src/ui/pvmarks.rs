@@ -2,12 +2,13 @@
 //! and the MARKUP part of the side panel (Highlight, Underline, Strikeout for the selected text; Remove mark).
 //! The marks are shown on a page whose picture is the stored page (no crop, straightening or text edit).
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Ui};
+use eframe::egui::{vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use super::chrome::{self, PanelBtn};
 use super::look::Role;
 use super::pvselect::point;
-use crate::model::mark::{Mark, MarkKind};
+use super::theme;
+use crate::model::mark::{self, Mark, MarkKind, COLOURS};
 use crate::model::page::Page;
 
 /// What the person asked in the MARKUP part of the panel.
@@ -16,6 +17,8 @@ pub enum Act {
     Add(MarkKind),
     /// Take away the picked mark (its number in the page's list).
     Remove(usize),
+    /// Give the picked mark another colour (place in `COLOURS`).
+    Colour(usize, u8),
 }
 
 /// The marks of a page.
@@ -26,8 +29,8 @@ pub fn list(page: &Page) -> &[Mark] {
     }
 }
 
-fn colour(kind: MarkKind, alpha: u8) -> Color32 {
-    let [r, g, b] = kind.rgb();
+fn colour(rgb: [f32; 3], alpha: u8) -> Color32 {
+    let [r, g, b] = rgb;
     Color32::from_rgba_unmultiplied((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, alpha)
 }
 
@@ -44,15 +47,22 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
             match m.kind {
                 // yellow over the text, as the Multiply look of the exported annotation
                 MarkKind::Highlight => {
-                    clip.rect_filled(r, 0.0, colour(m.kind, 0x70));
+                    clip.rect_filled(r, 0.0, colour(m.rgb(), 0x70));
                 }
                 MarkKind::Underline => {
                     let y = r.bottom() - 0.5;
-                    clip.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(1.5, colour(m.kind, 0xff)));
+                    clip.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(1.5, colour(m.rgb(), 0xff)));
                 }
                 MarkKind::StrikeOut => {
                     let y = r.center().y;
-                    clip.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(1.5, colour(m.kind, 0xff)));
+                    clip.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(1.5, colour(m.rgb(), 0xff)));
+                }
+                MarkKind::Squiggly => {
+                    let steps = (r.width() / (r.height() * 0.2).max(2.0)).ceil().clamp(1.0, 2000.0) as u32;
+                    let at = |i: u32| Pos2::new(r.left() + r.width() * i as f32 / steps as f32, r.bottom() - (i % 2) as f32 * r.height() * 0.14);
+                    for i in 0..steps {
+                        clip.line_segment([at(i), at(i + 1)], Stroke::new(1.2, colour(m.rgb(), 0xff)));
+                    }
                 }
             }
             if picked == Some(k) {
@@ -68,19 +78,40 @@ pub fn hit(marks: &[Mark], p: Pos2, image: Rect, rot: u16) -> Option<usize> {
 }
 
 /// The MARKUP part of the side panel, from `y`. `can_add` = text is selected. Returns what the person clicked.
-pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, count: usize, picked: Option<usize>) -> Option<Act> {
+pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], picked: Option<usize>) -> Option<Act> {
     let painter = ui.painter().clone();
     let mut y = chrome::section(&painter, panel, y + 8.0, "MARKUP");
     y = chrome::note(&painter, panel, y, "Select text, then mark it. Click a mark to pick it, Delete removes it. Marks are saved in the PDF as annotations.");
     let items: Vec<PanelBtn> = MarkKind::ALL.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: can_add }).collect();
     let (clicked, below) = chrome::row_of(ui, panel, y, &items);
     let mut act = clicked.and_then(|n| MarkKind::ALL.get(n).copied()).map(Act::Add);
-    y = below + 4.0;
+    y = below + 8.0;
+    // one row of colours for each kind; a click also recolours the picked mark of that kind
+    for (row, kind) in MarkKind::ALL.into_iter().enumerate() {
+        painter.text(Pos2::new(panel.left() + 14.0, y + 9.0), Align2::LEFT_CENTER, kind.label(), FontId::proportional(12.5), theme::MUTED);
+        for (c, (name, rgb)) in (0u8..).zip(COLOURS) {
+            let at = Pos2::new(panel.right() - 14.0 - f32::from(6 - c) * 22.0, y);
+            let cell = Rect::from_min_size(at, vec2(18.0, 18.0));
+            let hit = ui.interact(cell, ui.make_persistent_id(("mark colour", row, c)), Sense::click()).on_hover_text(format!("{name} {}", kind.label()));
+            painter.rect_filled(cell, 4.0, colour(rgb, 0xff));
+            if mark::chosen(kind) == c {
+                painter.rect_stroke(cell.expand(2.0), 5.0, Stroke::new(2.0, theme::ACCENT), StrokeKind::Outside);
+            }
+            if hit.clicked() {
+                mark::choose(kind, c);
+                if let Some(k) = picked.filter(|k| marks.get(*k).is_some_and(|m| m.kind == kind)) {
+                    act = Some(Act::Colour(k, c));
+                }
+                ui.ctx().request_repaint();
+            }
+        }
+        y += 26.0;
+    }
     let (gone, below) = chrome::action(ui, panel, y, "Remove mark", "Take away the picked mark (Delete)", picked.is_some());
     if let (true, Some(k)) = (gone, picked) {
         act = Some(Act::Remove(k));
     }
     y = below;
-    chrome::row(&painter, panel, y, "Marks on page", &count.to_string(), None);
+    chrome::row(&painter, panel, y, "Marks on page", &marks.len().to_string(), None);
     act
 }
