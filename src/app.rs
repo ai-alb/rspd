@@ -28,10 +28,8 @@ mod blank;
 mod estimate;
 mod export;
 mod expopts;
-mod flatten;
 mod images;
 mod leave;
-mod straighten;
 mod imgest;
 mod preview;
 
@@ -89,10 +87,6 @@ pub struct App {
     leave: leave::Leave,
     /// The blank page finder is running.
     scan: Option<crate::blank::Scan>,
-    /// The straighten finder is running.
-    straighten: Option<crate::straighten::Run>,
-    /// A PDF page is being drawn as a picture (crop tool, Picture mode).
-    flatten: Option<flatten::Flatten>,
     /// Remembered options, and what `settings.txt` holds now.
     prefs: Prefs,
     saved: Prefs,
@@ -145,8 +139,6 @@ impl App {
             img_est: None,
             leave: leave::Leave::default(),
             scan: None,
-            straighten: None,
-            flatten: None,
             saved: prefs.clone(),
             prefs,
             preview: None,
@@ -180,7 +172,7 @@ impl App {
     fn can_add(&mut self, again: &str) -> bool {
         if self.preview.is_some() {
             self.say(format!("Close the preview, then {again} again."), true);
-        } else if self.export.is_some() || self.split.is_some() || self.scan.is_some() || self.straighten.is_some() {
+        } else if self.export.is_some() || self.split.is_some() || self.scan.is_some() {
             self.say(format!("Wait until the PDF is saved, then {again} again."), true);
         } else if self.adder.busy() {
             self.say(format!("Wait until the files being added are done, then {again} again."), true);
@@ -320,7 +312,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.xopts || self.scan.is_some() || self.straighten.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.xopts || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -507,14 +499,6 @@ impl App {
             self.start_dupes(ctx);
             return;
         }
-        if a.straighten {
-            self.start_straighten(ctx, crate::straighten::Mode::Straighten);
-            return;
-        }
-        if a.trim {
-            self.start_straighten(ctx, crate::straighten::Mode::Trim);
-            return;
-        }
         if let Some(how) = a.sort {
             self.history.record(&self.items);
             let part = edit::sort(&mut self.items, how);
@@ -613,8 +597,6 @@ impl eframe::App for App {
         self.pg_thumbs.begin_frame();
         self.poll_export(&ctx);
         self.poll_scan();
-        self.poll_straighten();
-        self.poll_flatten();
         self.poll_pv_save();
         theme::sync_fonts(&ctx, &self.fname);
         self.update_estimate(&ctx);
@@ -632,7 +614,7 @@ impl eframe::App for App {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
-        if !ctx.egui_wants_keyboard_input() && !self.help_ui.listening() && self.password.is_none() && self.split.is_none() && !self.xopts && self.scan.is_none() && self.straighten.is_none() && self.preview.is_none() && ui.input(|i| keys::hit(i, self.keys.get(Act::Help)) || i.key_pressed(egui::Key::F1)) {
+        if !ctx.egui_wants_keyboard_input() && !self.help_ui.listening() && self.password.is_none() && self.split.is_none() && !self.xopts && self.scan.is_none() && self.preview.is_none() && ui.input(|i| keys::hit(i, self.keys.get(Act::Help)) || i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         let bar = Bar {
@@ -725,7 +707,6 @@ impl eframe::App for App {
         self.show_preview(&ctx);
         self.export_overlay(&ctx);
         self.scan_overlay(&ctx);
-        self.straighten_overlay(&ctx);
         self.sync_prefs(&ctx);
         self.leave_guard(&ctx);
         if hovering {

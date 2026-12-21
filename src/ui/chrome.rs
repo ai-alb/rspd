@@ -257,6 +257,10 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
         (px + 2.0 * BTN + 2.0, right)
     };
 
+    if top.tabs.is_empty() {
+        return out;
+    }
+
     let mut labels = true;
     let mut total = group_w(ui, top.tabs, true);
     let mut x = (bar.center().x - total / 2.0).max(left_end + 24.0);

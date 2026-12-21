@@ -1,10 +1,7 @@
 pub mod autohide;
 pub mod busy;
 pub mod chrome;
-pub mod cropper;
-pub mod splitter;
 pub mod stage;
-pub mod straightener;
 pub mod drag;
 pub mod expopts;
 pub mod glyph;

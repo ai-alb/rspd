@@ -14,9 +14,7 @@ use crate::export::imgs::{self, Format};
 use crate::export::names;
 use crate::export::render::{self, Settings};
 use crate::keys::{self, Act};
-use crate::model::crop::Crop;
 use crate::model::edit;
-use crate::model::keep::Keep;
 use crate::ui::preview::{self, Answer, PvView};
 use crate::ui::pvpages;
 
@@ -76,12 +74,6 @@ impl App {
                 }
             }
             Answer::Save => self.save_preview(ctx, i),
-            Answer::Crop(crop) => self.apply_crop(i, crop),
-            Answer::Keep(keep) => self.apply_keep(i, keep),
-            Answer::Flatten(keep) => self.start_flatten(ctx, i, keep),
-            Answer::Split(first, second) => self.apply_split(i, first, second),
-            Answer::SplitKeep(first, second) => self.apply_split_keep(i, first, second),
-            Answer::Straighten(skew) => self.apply_straighten(i, skew),
             Answer::Marks(marks) => self.apply_marks(i, marks),
             Answer::History(back) => {
                 self.preview_history(back);
@@ -136,7 +128,7 @@ impl App {
     /// has its own history), a menu is open or a field has the keys.
     fn history_key(&self, ctx: &egui::Context) -> Option<bool> {
         let v = &self.pv_view;
-        if v.crop.is_some() || v.split.is_some() || v.straighten.is_some() || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
             return None;
         }
         ctx.input(|i| {
@@ -180,55 +172,6 @@ impl App {
         }
     }
 
-    /// The crop tool was applied on card `i` (I12): the card gets a new page with the pixels outside the crop cut away.
-    /// One undo step. `None` takes the crop off (the whole picture again).
-    fn apply_crop(&mut self, i: usize, crop: Option<Crop>) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.crop == crop || item.page.full_size().is_none() {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::set_crop(&mut self.items, i, crop, &mut self.next_page_id) {
-            let text = match crop {
-                Some(c) => format!("Cropped page {} to {} \u{d7} {} px.", i + 1, c.w, c.h),
-                None => format!("Page {} shows the whole picture again.", i + 1),
-            };
-            self.say(text, false);
-        }
-    }
-
-    /// The crop tool was applied on a PDF page (I12, hide mode): the card gets a new page that shows only `keep`. The rest stays
-    /// in the file, the message says so. One undo step. `None` shows the whole page again.
-    fn apply_keep(&mut self, i: usize, keep: Option<Keep>) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.keep == keep || item.page.edits.is_some() {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::set_keep(&mut self.items, i, keep, &mut self.next_page_id) {
-            let text = match keep {
-                Some(k) if k.remove => format!("Cropped page {} to {} \u{d7} {} pt. The rest is deleted from the file when you export.", i + 1, k.w.round(), k.h.round()),
-                Some(k) => format!("Cropped page {} to {} \u{d7} {} pt. Cropped area is still in the file: it is only hidden.", i + 1, k.w.round(), k.h.round()),
-                None => format!("Page {} shows the whole page again.", i + 1),
-            };
-            self.say(text, true);
-        }
-    }
-
-    /// The straighten tool was applied on card `i`: the card gets a new page turned by `skew` hundredths of a degree
-    /// (0 = not turned). One undo step.
-    fn apply_straighten(&mut self, i: usize, skew: i16) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.skew == skew || !item.page.can_straighten() {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::set_skew(&mut self.items, i, skew, &mut self.next_page_id) {
-            let text = if skew == 0 { format!("Page {} is not straightened any more.", i + 1) } else { format!("Straightened page {} by {:.2}\u{b0}.", i + 1, f32::from(skew.abs()) / 100.0) };
-            self.say(text, false);
-        }
-    }
-
     /// Marks were added or taken away on card `i` (v9.79): the card gets a new page with them. One undo step.
     fn apply_marks(&mut self, i: usize, marks: Option<crate::model::mark::Marks>) {
         let Some(item) = self.items.get(i) else { return };
@@ -240,37 +183,6 @@ impl App {
             let n = self.items[i].page.marks.as_ref().map_or(0, |m| m.len());
             let text = if n == 0 { format!("Page {} has no marks.", i + 1) } else { format!("Page {} has {} mark{}. They are saved in the PDF when you export.", i + 1, n, if n == 1 { "" } else { "s" }) };
             self.say(text, false);
-        }
-    }
-
-    /// The split tool was applied on card `i` (I12): the card becomes two cards, the parts of its picture, the earlier
-    /// page first. One undo step.
-    fn apply_split(&mut self, i: usize, first: Crop, second: Crop) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.full_size().is_none() {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::split_in_two(&mut self.items, i, first, second, &mut self.next_page_id) {
-            self.say(format!("Split page {} into two.", i + 1), false);
-        }
-    }
-
-    /// The split tool was applied on a PDF page, card `i` (I12): the card becomes two cards, each showing one part of the page,
-    /// the earlier page first. One undo step. In hide mode the message says the other half is still in the file.
-    fn apply_split_keep(&mut self, i: usize, first: Keep, second: Keep) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.edits.is_some() {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::split_keep(&mut self.items, i, first, second, &mut self.next_page_id) {
-            let text = if first.remove {
-                format!("Split page {} into two. The other half is deleted from each page when you export.", i + 1)
-            } else {
-                format!("Split page {} into two. Cropped area is still in the file: each page only hides the other half.", i + 1)
-            };
-            self.say(text, true);
         }
     }
 

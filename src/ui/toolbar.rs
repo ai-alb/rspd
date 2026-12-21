@@ -44,10 +44,6 @@ pub struct BarAction {
     pub scan_blank: bool,
     /// `Select duplicate pages` in the Select menu.
     pub scan_dupes: bool,
-    /// `Straighten pages` in the Select menu.
-    pub straighten: bool,
-    /// `Trim pages` in the Select menu.
-    pub trim: bool,
     pub sort: Option<Sort>,
     pub rot_left: bool,
     pub rot_right: bool,
@@ -127,14 +123,6 @@ fn select_menu(ui: &mut egui::Ui, pages: usize, selected: usize, range: &mut Ran
         }
         if look::menu_item(ui, Some(Glyph::Copy), "Select duplicate pages", "Finds pages that look the same (also a re-scan of one sheet) and selects all but the first of each; nothing is deleted", can_scan) {
             a.scan_dupes = true;
-            ui.close();
-        }
-        if look::menu_item(ui, Some(Glyph::RotR), "Straighten pages", "Finds the tilt of scanned pictures (selected pages, or all) and turns them straight", can_scan) {
-            a.straighten = true;
-            ui.close();
-        }
-        if look::menu_item(ui, Some(Glyph::Crop), "Trim pages", "Cuts scanned pictures (selected pages, or all) down to their content and leaves out dark scanner edges; pages you cropped already are not touched", can_scan) {
-            a.trim = true;
             ui.close();
         }
         ui.add_space(4.0);

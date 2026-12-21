@@ -7,18 +7,12 @@ use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2
 
 use crate::ui::autohide::{self, Side};
 use super::chrome::{self, StripAct, TopAct};
-use super::cropper::{self, CropEdit};
-use super::splitter::{self, SplitEdit};
-use super::straightener::{self, StraightenEdit};
-use super::glyph::Glyph;
 use super::pvmarks::{self, Act};
 use super::pvshape;
 use super::pvpages;
 use super::pvselect::Select;
 use super::grid::draw_thumb;
 use super::theme;
-use crate::model::crop::Crop;
-use crate::model::keep::Keep;
 use crate::model::mark::{self, Mark, Marks};
 use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
@@ -29,12 +23,6 @@ pub struct PvView {
     pub zoom: f32,
     /// Where the page centre is, relative to its centre at zoom 1.
     pub pan: Vec2,
-    /// The crop tool is open on this page (I12).
-    pub crop: Option<CropEdit>,
-    /// The split tool is open on this page (I12).
-    pub split: Option<SplitEdit>,
-    /// The straighten tool is open on this page.
-    pub straighten: Option<StraightenEdit>,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
     /// The mark picked with a click (its number in the page's list, v9.79).
@@ -43,7 +31,7 @@ pub struct PvView {
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, select: None, mark: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, select: None, mark: None }
     }
 }
 
@@ -67,18 +55,6 @@ pub enum Answer {
     /// Another page: -1 earlier, 1 later (the app keeps the number inside the list).
     Step(i64),
     Save,
-    /// Crop applied: the part of the picture to keep, `None` = the whole picture (no crop).
-    Crop(Option<Crop>),
-    /// Crop applied on a PDF page: the part of the page to keep (the rest is hidden), `None` = the whole page.
-    Keep(Option<Keep>),
-    /// Split applied: the two parts of the picture, the earlier page first.
-    Split(Crop, Crop),
-    /// Split applied on a PDF page: the two parts, the earlier page first.
-    SplitKeep(Keep, Keep),
-    /// Crop applied on a PDF page in Picture mode: the part to keep (`None` = the whole page); the page becomes a picture.
-    Flatten(Option<Keep>),
-    /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
-    Straighten(i16),
     /// Marks changed (v9.79): the marks of the page, `None` = none.
     Marks(Option<Marks>),
     /// The Undo button (`true`) or Redo button (`false`) of the panel.
@@ -93,7 +69,7 @@ const MARGIN: f32 = 28.0;
 /// What the side panel shows while no tool is open: the facts of the page and what was changed on it.
 fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) -> f32 {
     let page = &item.page;
-    let mut y = chrome::panel_head(painter, panel, "This page", "Pick a tool at the top to change it. Its options appear here.");
+    let mut y = chrome::panel_head(painter, panel, "This page", "What the page is and what was changed on it.");
     y = chrome::section(painter, panel, y, "DETAILS");
     let kind = match &page.src {
         PageSrc::Pdf { .. } => "PDF page",
@@ -161,60 +137,6 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 /// page; the caller resets it when another page opens.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items: &[Item], index: usize, saving: bool, steps: (bool, bool), hide: &mut bool, view: &mut PvView) -> Answer {
     let (item, total) = (&items[index], items.len());
-    // the crop tool takes the whole window while it is open
-    if let Some(edit) = view.crop.as_mut() {
-        return match cropper::show(ctx, thumbs, item, edit) {
-            cropper::Outcome::Stay => Answer::Waiting,
-            cropper::Outcome::Cancel => {
-                view.crop = None;
-                Answer::Waiting
-            }
-            cropper::Outcome::Apply(crop) => {
-                view.crop = None;
-                Answer::Crop(crop)
-            }
-            cropper::Outcome::ApplyKeep(keep) => {
-                view.crop = None;
-                Answer::Keep(keep)
-            }
-            cropper::Outcome::ApplyPicture(keep) => {
-                view.crop = None;
-                Answer::Flatten(keep)
-            }
-        };
-    }
-    // so does the split tool
-    if let Some(edit) = view.split.as_mut() {
-        return match splitter::show(ctx, thumbs, item, edit) {
-            splitter::Outcome::Stay => Answer::Waiting,
-            splitter::Outcome::Cancel => {
-                view.split = None;
-                Answer::Waiting
-            }
-            splitter::Outcome::Apply(first, second) => {
-                view.split = None;
-                Answer::Split(first, second)
-            }
-            splitter::Outcome::ApplyKeep(first, second) => {
-                view.split = None;
-                Answer::SplitKeep(first, second)
-            }
-        };
-    }
-    // and the straighten tool
-    if let Some(edit) = view.straighten.as_mut() {
-        return match straightener::show(ctx, thumbs, item, edit) {
-            straightener::Outcome::Stay => Answer::Waiting,
-            straightener::Outcome::Cancel => {
-                view.straighten = None;
-                Answer::Waiting
-            }
-            straightener::Outcome::Apply(angle) => {
-                view.straighten = None;
-                Answer::Straighten(angle)
-            }
-        };
-    }
     let screen = ctx.content_rect();
     let page = &item.page;
     let place = match page.pdf_page_no() {
@@ -276,9 +198,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
     let mut answer = Answer::Waiting;
     let mut button_zoom = 1.0_f32;
     let mut fit_again = false;
-    let mut open_crop = false;
-    let mut open_split = false;
-    let mut open_straighten = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -384,18 +303,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
 
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
-        let is_picture = matches!(page.src, PageSrc::Image { .. });
-        let is_pdf = matches!(page.src, PageSrc::Pdf { .. });
-        let cut_ok = (is_picture || (is_pdf && page.edits.is_none())) && !saving;
-        let busy = "A job is running. Wait until it is done.";
-        let cut_off = if saving { busy } else if is_pdf { "Not for a PDF page with text edits." } else { "Not for a blank page." };
-        let tabs = [
-            chrome::Tab { icon: Glyph::Expand, label: "View", tip: "Look at the page. Pick a tool to change it", enabled: true, on: true },
-            chrome::Tab { icon: Glyph::Crop, label: "Crop", tip: if cut_ok { "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file" } else { cut_off }, enabled: cut_ok, on: false },
-            chrome::Tab { icon: Glyph::Cols, label: "Split", tip: if cut_ok { "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode" } else { cut_off }, enabled: cut_ok, on: false },
-            chrome::Tab { icon: Glyph::Level, label: "Straighten", tip: if !matches!(page.src, PageSrc::Blank { .. }) && !saving { "Turn a tilted scan straight: set the angle by hand or let the program find it" } else if saving { busy } else { "Not for a blank page." }, enabled: !matches!(page.src, PageSrc::Blank { .. }) && !saving, on: false },
-        ];
-        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs, tool: false, hide: Some(*hide) };
+        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &[], tool: false, hide: Some(*hide) };
         match chrome::top_bar(ui, &zones, &top) {
             Some(TopAct::Close) => answer = Answer::Close,
             Some(TopAct::Hide(on)) => {
@@ -405,9 +313,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             Some(TopAct::Prev) => answer = Answer::Step(-1),
             Some(TopAct::Next) => answer = Answer::Step(1),
             Some(TopAct::Save) => answer = Answer::Save,
-            Some(TopAct::Tab(1)) => open_crop = true,
-            Some(TopAct::Tab(2)) => open_split = true,
-            Some(TopAct::Tab(3)) => open_straighten = true,
             Some(TopAct::Tab(_)) | None => {}
         }
         let hint = match (zoomed, can_select) {
@@ -479,19 +384,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
     view.select = Some(select);
     view.mark = picked;
     // buttons and drag change the view for the next frame
-    if open_crop {
-        *view = PvView::default();
-        view.crop = CropEdit::start(page).or_else(|| CropEdit::start_pdf(page));
-        ctx.request_repaint();
-    } else if open_split {
-        *view = PvView::default();
-        view.split = SplitEdit::start(page).or_else(|| SplitEdit::start_pdf(page));
-        ctx.request_repaint();
-    } else if open_straighten {
-        *view = PvView::default();
-        view.straighten = StraightenEdit::start(page);
-        ctx.request_repaint();
-    } else if fit_again {
+    if fit_again {
         reset_view(view);
         ctx.request_repaint();
     } else if (button_zoom - 1.0).abs() > f32::EPSILON {
