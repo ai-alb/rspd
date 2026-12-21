@@ -13,6 +13,7 @@ pub mod images;
 pub mod look;
 pub mod preview;
 pub mod shell;
+mod slider;
 pub mod split;
 pub mod theme;
 pub mod toolbar;

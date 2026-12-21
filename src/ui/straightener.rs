@@ -7,6 +7,7 @@ use eframe::egui::{self, pos2, vec2, Color32, Id, Key, Order, Rect, Sense, Strok
 
 use super::glyph::Glyph;
 use super::look::Role;
+use super::slider;
 use super::stage::{self, Btn};
 use super::theme;
 use crate::io::skew::{self, Skew};
@@ -134,8 +135,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
 
         let slider = Rect::from_center_size(pos2(screen.center().x, cap_y + stage::CAPTION_H + 14.0), vec2(420.0, 22.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(slider), |ui| {
-            ui.spacing_mut().slider_width = 300.0;
-            ui.add(egui::Slider::new(&mut edit.angle, -skew::MAX_MANUAL..=skew::MAX_MANUAL).step_by(0.05).fixed_decimals(2).suffix("\u{b0}"));
+            ui.horizontal(|ui| {
+                slider::angle(ui, &mut edit.angle, skew::MAX_MANUAL, 340.0);
+                ui.add_space(8.0);
+                ui.add(egui::DragValue::new(&mut edit.angle).range(-skew::MAX_MANUAL..=skew::MAX_MANUAL).speed(0.05).fixed_decimals(2).suffix("\u{b0}"));
+            });
         });
 
         let row = [
