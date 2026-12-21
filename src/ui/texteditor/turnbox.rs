@@ -29,6 +29,16 @@ pub fn corner_for(c: (f64, f64), turn: f64, w: f64, h: f64) -> (f64, f64) {
     (c.0 - off.0, c.1 - off.1)
 }
 
+/// `at` moved so that the whole turned box lies on a `page` (width, height). A box larger than the page starts at its
+/// left or top edge.
+pub fn keep_on(at: (f64, f64), turn: f64, w: f64, h: f64, page: (f64, f64)) -> (f64, f64) {
+    let q = corners(at, turn, w, h);
+    let shift = |lo: f64, hi: f64, max: f64| if lo < 0.0 || hi - lo > max { -lo } else { (max - hi).min(0.0) };
+    let x = q.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    let y = q.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    (at.0 + shift(x.0, x.1, page.0), at.1 + shift(y.0, y.1, page.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,6 +52,15 @@ mod tests {
         let c = centre((10.0, 20.0), 0.3, 80.0, 14.0);
         let at = corner_for(c, 1.9, 80.0, 14.0);
         assert!(near(centre(at, 1.9, 80.0, 14.0), c));
+    }
+
+    #[test]
+    fn a_box_stays_on_the_page() {
+        let page = (100.0, 200.0);
+        assert!(near(keep_on((-5.0, 195.0), 0.0, 20.0, 10.0, page), (0.0, 190.0)));
+        assert!(near(keep_on((90.0, 50.0), 0.0, 20.0, 10.0, page), (80.0, 50.0)));
+        assert!(near(keep_on((30.0, 50.0), 0.0, 20.0, 10.0, page), (30.0, 50.0)));
+        assert!(near(keep_on((30.0, 50.0), 0.0, 120.0, 10.0, page), (0.0, 50.0)));
     }
 
     #[test]

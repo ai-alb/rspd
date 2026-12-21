@@ -1,2 +1,3 @@
-# v9.40
-- Edit text, Add text: when the words of a new box wrap onto more lines, its outline, click area and turning centre now cover all the lines.
+# v9.41
+- Edit text, Add text: a new text box can be resized by dragging its corners. The letters grow and shrink with it.
+- Edit text, Add text: a new text box can no longer be dragged, turned or resized off the page.

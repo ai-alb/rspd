@@ -39,6 +39,8 @@ pub(super) struct Layers {
     t0: Mat,
     at0: (f64, f64),
     turn0: f64,
+    /// Letter size of an added box at the press.
+    size0: f64,
     cut: Option<Cut>,
     /// Where the box can be, page points (left, top, right, bottom); `None` = anywhere. The two pictures are made by two
     /// routes when the page had no edits, so a stray pixel far away must not move with the box.
@@ -63,6 +65,9 @@ fn shape(s: &Snap, target: &Target) -> Snap {
             if let Some(n) = s.added.get_mut(*k) {
                 n.at = (0.0, 0.0);
                 n.turn = 0.0;
+                // size and width may change together (a corner drag): only their ratio is compared
+                n.width = (n.width / n.size * 1e6).round() / 1e6;
+                n.size = 0.0;
             }
         }
     }
@@ -132,7 +137,8 @@ impl Layers {
             Target::Found(calls) => textedit::unmap(&self.t0, p).map_or(p, |q| textedit::map(&matrix_of(&now.edits, calls), q)),
             Target::Added(k) => now.added.get(*k).map_or(p, |n| {
                 let q = turnbox::spin(self.at0, n.turn - self.turn0, p);
-                (q.0 + n.at.0 - self.at0.0, q.1 + n.at.1 - self.at0.1)
+                let s = if self.size0 > 0.0 { n.size / self.size0 } else { 1.0 };
+                (n.at.0 + (q.0 - self.at0.0) * s, n.at.1 + (q.1 - self.at0.1) * s)
             }),
         };
         let mut mesh = egui::Mesh::with_texture(cut.tex.id());
@@ -178,6 +184,7 @@ impl TextEdit {
         self.layers = None;
         let mut rest = now.clone();
         let (mut t0, mut at0, mut turn0) = (textedit::IDENTITY, (0.0, 0.0), 0.0);
+        let mut size0 = 0.0;
         match &target {
             Target::Found(calls) => {
                 t0 = matrix_of(&now.edits, calls);
@@ -186,11 +193,11 @@ impl TextEdit {
             Target::Added(k) => {
                 // a box that also erases old picture pixels keeps the live picture: the erased patch must not move
                 let Some(n) = now.added.get(*k).filter(|n| n.erase.is_none()) else { return };
-                (at0, turn0) = (n.at, n.turn);
+                (at0, turn0, size0) = (n.at, n.turn, n.size);
                 rest.added.remove(*k);
             }
         }
         let shape = shape(&now, &target);
-        self.layers = Some(Layers { target, shape, with: fresh_page(plain, &now), without: fresh_page(plain, &rest), width: None, t0, at0, turn0, cut: None, region, dead: false });
+        self.layers = Some(Layers { target, shape, with: fresh_page(plain, &now), without: fresh_page(plain, &rest), width: None, t0, at0, turn0, size0, cut: None, region, dead: false });
     }
 }

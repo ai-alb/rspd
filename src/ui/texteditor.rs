@@ -439,7 +439,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             let hand = edit.zoom.zoomed() && edit.typing.is_none() && ctx.input(|i| i.key_down(Key::Space));
             let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p)).filter(|_| !hand);
             let on_box = under.and_then(|i| found.boxes.get(i)).is_some_and(|b| editable(b, &edit.edits)) || hover.is_some_and(|p| edit.added.iter().any(|n| rotate::has(n, &v, p)));
-            if edit.spin.is_some() || (!hand && hover.is_some_and(|p| edit.on_turn(&v, p))) {
+            let corner = edit.spin.and_then(|s| s.grow.map(|g| g.corner)).or_else(|| hover.filter(|_| !hand && edit.spin.is_none()).and_then(|p| edit.on_corner(&v, p)));
+            if let Some((k, n)) = corner.zip(edit.pick_new.and_then(|k| edit.added.get(k))) {
+                ctx.set_cursor_icon(cursor::corner_icon(&rotate::quad(n, &v), k));
+            } else if edit.spin.is_some() || (!hand && hover.is_some_and(|p| edit.on_turn(&v, p))) {
                 if let Some(at) = hover.or_else(|| ctx.input(|i| i.pointer.latest_pos())) {
                     cursor::rotate(ctx, at);
                 }
@@ -472,7 +475,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     edit.pan = true;
                 } else if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
                     let taken = picked_box(edit).zip(handles.as_ref()).and_then(|((i, b), g)| handle_at(g, p).map(|h| (i, b, h)));
-                    if edit.take_turn(&v, p) {
+                    if edit.take_turn(&v, p) || edit.take_corner(&v, p) {
                         edit.picked = None;
                         edit.error = None;
                     } else if let Some((i, b, handle)) = taken {
@@ -534,6 +537,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let d = bg.drag_delta();
                     n.at.0 += f64::from(d.x / fit.width().max(1.0) * v.w_pt);
                     n.at.1 += f64::from(d.y / fit.height().max(1.0) * v.h_pt);
+                    rotate::keep_on(n, &v);
                 } else if let Some(b) = edit.drag.and_then(|i| found.boxes.get(i)) {
                     let d = bg.drag_delta();
                     let mut pose = pose_of(&edit.edits, b, &v);
@@ -580,7 +584,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.grip = None;
                 edit.spin = None;
             }
-            if bg.clicked() && plain_mode && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) && !ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| edit.on_turn(&v, p)) {
+            if bg.clicked() && plain_mode && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) && !ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| edit.on_turn(&v, p) || edit.on_corner(&v, p).is_some()) {
                 let at = ctx.input(|i| i.pointer.interact_pos()).filter(|p| vis.contains(*p));
                 if let (true, Some(p), true) = (edit.adding, at, edit.typing.is_none()) {
                     // E5: the click puts a new box here and opens the words field
