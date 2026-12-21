@@ -2,9 +2,11 @@
 
 use eframe::egui::RichText;
 
-use super::panel;
 use super::*;
 use crate::textedit::catalog;
+
+/// Width of the looks box in the side panel: the panel less its 16 pt sides and the 8 pt margin of the box.
+const WIDTH: f32 = chrome::PANEL_W - 48.0;
 
 /// The words being typed in a box (double click).
 #[derive(Clone)]
@@ -43,7 +45,8 @@ pub(super) struct Typing {
 /// click outside keeps the words, Esc or `Cancel` drops them. The words are kept in the box's edit with its place and size
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
-pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect, area: Rect) {
+/// `panel` = (the side panel, the y under its head): the looks of the words stand there.
+pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect, area: Rect, panel: (Rect, f32)) {
     let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, mut erase, fresh, mut auto }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
@@ -152,11 +155,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     });
     let box_rect = editor.inner;
     // the looks of the words: in the panel at the right (v9.38, as Acrobat)
-    let screen = ctx.content_rect();
     let mut bar_changed = false;
-    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(panel::corner(screen)).show(ctx, |ui| {
+    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left() + 16.0, panel.1)).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-            ui.set_width(panel::WIDTH);
+            ui.set_width(WIDTH);
             ui.label(RichText::new("Format text").strong());
             ui.add_space(6.0);
             ui.label("Font");
@@ -319,7 +321,7 @@ fn font_list(ui: &mut egui::Ui, family: &mut u16, pdf_font: &str, same_as_pdf: u
     let filter_id = Id::unique("text edit font filter");
     egui::ComboBox::from_id_salt("text edit family")
         .selected_text(name)
-        .width(panel::WIDTH)
+        .width(WIDTH)
         .height(320.0)
         // a click into the filter field must not close the list
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

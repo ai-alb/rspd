@@ -9,7 +9,8 @@ use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, 
 
 use super::glyph::Glyph;
 use super::look::Role;
-use super::stage::{self, Btn};
+use super::chrome::{self, PanelBtn, StripAct, ToolZoom};
+use super::stage;
 use super::theme;
 use crate::model::page::{Item, Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -23,7 +24,6 @@ mod history;
 mod matchfont;
 mod nudge;
 mod layers;
-mod panel;
 mod picks;
 mod redact;
 mod rotate;
@@ -487,12 +487,9 @@ fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) 
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut TextEdit) -> Outcome {
     let plain = edit.plain.clone();
     let screen = ctx.content_rect();
-    let (fit0, cap_y) = stage::layout(ctx, plain.w, plain.h);
-    // the panel of looks stands at the right (v9.38): the page stays clear of it, zoomed too
-    let side = !edit.black;
-    let fit0 = if side { panel::clear_of(fit0, screen) } else { fit0 };
-    // where the zoomed page shows: everything above the caption
-    let area = Rect::from_min_max(screen.min, pos2(if side { panel::edge(screen) } else { screen.right() }, cap_y - 8.0));
+    // the frame of every tool (v9.63): bars and panel stay where they are, the page lives in the room that is left, zoomed too
+    let (fit0, zones) = chrome::tool_layout(ctx, plain.w, plain.h);
+    let area = zones.area;
     match edit.start.take() {
         Some(Start::At(r)) => {
             edit.zoom.k = (r.width() / fit0.width().max(1.0)).clamp(ZOOM_MIN, ZOOM_MAX);
@@ -551,8 +548,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let reading = matches!(*lock_scan(&edit.scan), Scan::Running);
     let mut outcome = Outcome::Stay;
     let mut clicked = None;
+    // where the looks of the typed words go (the panel, under its head), set when the frame is drawn
+    let mut panel_at = (zones.panel.unwrap_or(area), area.top() + 90.0);
     egui::Area::new(Id::unique("text edit area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-        let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+        let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
+        // only the page room takes clicks and drags: the bars and the panel never act on the page
+        let bg = ui.interact(area, ui.make_persistent_id("text edit page"), Sense::click_and_drag());
         let painter = ui.painter().clone();
         painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 250));
         stage::backdrop(&painter.with_clip_rect(area), rect, fit, thumb, failed);
@@ -850,58 +851,103 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         } else if !edit.reds.list.is_empty() {
             caption.push_str(&format!(" {} black box{} (the Black box tool changes them).", edit.reds.list.len(), if edit.reds.list.len() == 1 { "" } else { "es" }));
         }
-        if let Some(why) = &edit.error {
-            caption = why.clone();
-        }
-        stage::caption(&painter, screen, cap_y, caption);
-        if side && edit.typing.is_none() {
-            panel::idle(&painter, screen);
+        if edit.error.is_some() {
+            caption = "Apply stopped. The reason is in the panel.".to_owned();
         }
         let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
         let can_edit = pick.is_some_and(|b| editable(b, &edit.edits));
         let has_edit = pick.is_some_and(|b| slot(&edit.edits, &b.calls).is_some());
         let black = edit.black;
         let apply_tip = if black { "Make the page with these black boxes (Enter). What is under a box is removed from the file, or Apply stops and says why." } else { "Make the page with these edits (Enter). The original text stays in the file as hidden text." };
-        let delete = if black {
-            Btn { label: "Delete box", icon: Some(Glyph::Trash), tip: "Remove the picked black box (Delete)", role: Role::Danger, enabled: edit.reds.picked.is_some() }
-        } else {
-            Btn { label: "Delete box", icon: Some(Glyph::Trash), tip: "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", role: Role::Danger, enabled: can_edit || edit.pick_new.is_some() }
-        };
-        // (id of the button as the code below reads it, the button), in groups
-        let mut groups: Vec<Vec<(usize, Btn)>> = vec![vec![(0, Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: true })]];
-        if !black {
-            groups.push(vec![
-                (1, Btn { label: "Add text", icon: Some(Glyph::Text), tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() }),
-                (2, Btn { label: "Read text", icon: Some(Glyph::Read), tip: "OCR, for scans only: reads words that are part of the picture (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading }),
-            ]);
+        // the frame: tabs, hint, zoom, the panel head (drawn over the page, after it)
+        let zoom = ToolZoom { percent: format!("{:.0}%", edit.zoom.k * 100.0), can_out: edit.zoom.k > ZOOM_MIN + 1e-4, can_in: edit.zoom.k < ZOOM_MAX - 1e-4, can_fit: edit.zoom.changed() };
+        let about = if black { "Draw black boxes over what must not be seen." } else { "Change, move, scale or turn the text of the page, or add new text." };
+        let (frame, strip_click) = chrome::tool_frame_zoom(ui, &zones, plain.name(), if black { 5 } else { 4 }, &caption, about, Some(zoom));
+        if frame.leave {
+            clicked = Some(CANCEL);
         }
-        groups.push(vec![
-            (UNDO, Btn { label: "", icon: Some(Glyph::Undo), tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) }),
-            (REDO, Btn { label: "", icon: Some(Glyph::Redo), tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() }),
-        ]);
-        groups.push(vec![
-            (ZOUT, Btn { label: "", icon: Some(Glyph::Minus), tip: "Zoom out (- key, or the mouse wheel over the page). Smaller than the window shows the handles of a box at the page edge", role: Role::Secondary, enabled: edit.zoom.k > ZOOM_MIN + 1e-4 }),
-            (ZFIT, Btn { label: "", icon: Some(Glyph::Fit), tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.changed() }),
-            (ZIN, Btn { label: "", icon: Some(Glyph::Plus), tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 }),
-        ]);
-        let mut edit_group = Vec::new();
-        if !black {
-            edit_group.push((4, Btn { label: "", icon: Some(Glyph::Reset), tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit }));
+        match strip_click {
+            Some(StripAct::Out) => clicked = Some(ZOUT),
+            Some(StripAct::In) => clicked = Some(ZIN),
+            Some(StripAct::Fit) => clicked = Some(ZFIT),
+            None => {}
         }
-        edit_group.push((3, delete));
-        groups.push(edit_group);
-        groups.push(vec![(FIND, Btn { label: "Find this font", icon: None, tip: "Search the web for the picked font", role: Role::Secondary, enabled: edit.picked.is_some() }), (MATCH, Btn { label: "Match my fonts", icon: None, tip: "Compare the picked words with the fonts installed on this PC", role: Role::Secondary, enabled: edit.picked.is_some() })]);
-        groups.push(vec![(HELP, Btn { label: "", icon: Some(Glyph::Help), tip: "Mouse and keyboard help", role: Role::Secondary, enabled: true })]);
-        groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
-        let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
-        let buttons: Vec<Vec<Btn>> = groups.into_iter().map(|g| g.into_iter().map(|(_, b)| b).collect()).collect();
-        let refs: Vec<&[Btn]> = buttons.iter().map(Vec::as_slice).collect();
-        clicked = stage::button_groups(ui, screen, cap_y, &refs).and_then(|k| ids.get(k).copied());
+        let panel = frame.panel;
+        panel_at = (panel, frame.y);
+        // while words are typed the panel holds their looks (typing.rs) and Done / Cancel; else the sections and the foot
+        if edit.typing.is_none() {
+            let mut y = frame.y;
+            if black {
+                y = chrome::note(&painter, panel, y, "Apply removes what is under a box from the file: text, hidden text, pictures (painted black), lines and shapes, links. If it cannot do that for a page it stops and says why.");
+            }
+            if let Some(why) = &edit.error {
+                y = chrome::note(&painter, panel, y, why);
+            }
+            let sec = |name: &str, y: f32| chrome::section(&painter, panel, y, name);
+            let btn = |icon: Option<Glyph>, label: &'static str, tip: &'static str, role: Role, enabled: bool| PanelBtn { icon, label, tip, role, enabled };
+            if !black {
+                y = sec("Add", y);
+                let add = btn(Some(Glyph::Text), "Add text", "Click the page where a new text box goes, then type its words (T)", Role::Secondary, found.is_some());
+                let read = btn(Some(Glyph::Read), "Read text", "OCR, for scans only: reads words that are part of the picture (the OCR files: Export settings, OCR). Then double click a line to change its words.", Role::Secondary, found.is_some() && !reading);
+                let (c, ny) = chrome::row_of(ui, panel, y, &[add, read]);
+                match c {
+                    Some(0) => clicked = Some(1),
+                    Some(1) => clicked = Some(2),
+                    _ => {}
+                }
+                y = ny;
+            }
+            y = sec("Selected box", y);
+            if black {
+                let del = btn(Some(Glyph::Trash), "Delete box", "Remove the picked black box (Delete)", Role::Danger, edit.reds.picked.is_some());
+                let (c, ny) = chrome::row_of(ui, panel, y, &[del]);
+                if c.is_some() {
+                    clicked = Some(3);
+                }
+                y = ny;
+            } else {
+                let reset = btn(Some(Glyph::Reset), "Reset", "Put the picked box back where it was, at its size and turn", Role::Secondary, has_edit);
+                let del = btn(Some(Glyph::Trash), "Delete box", "Hide the picked text box (Delete). The text stays in the file as invisible text. A new box you added is removed.", Role::Danger, can_edit || edit.pick_new.is_some());
+                let (c, ny) = chrome::row_of(ui, panel, y, &[reset, del]);
+                match c {
+                    Some(0) => clicked = Some(4),
+                    Some(1) => clicked = Some(3),
+                    _ => {}
+                }
+                y = ny;
+                y = sec("Font", y);
+                let find = btn(None, "Find font", "Search the web for the picked font", Role::Secondary, edit.picked.is_some());
+                let near = btn(None, "Match fonts", "Compare the picked words with the fonts installed on this PC", Role::Secondary, edit.picked.is_some());
+                let (c, ny) = chrome::row_of(ui, panel, y, &[find, near]);
+                match c {
+                    Some(0) => clicked = Some(FIND),
+                    Some(1) => clicked = Some(MATCH),
+                    _ => {}
+                }
+                y = ny;
+            }
+            y = sec("History", y);
+            let undo = btn(Some(Glyph::Undo), "", "Take back the last change (Ctrl+Z)", Role::Secondary, edit.hist.can_undo(&now));
+            let redo = btn(Some(Glyph::Redo), "", "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", Role::Secondary, edit.hist.can_redo());
+            let help = btn(Some(Glyph::Help), "", "Mouse and keyboard help", Role::Secondary, true);
+            let (c, _) = chrome::row_of(ui, panel, y, &[undo, redo, help]);
+            match c {
+                Some(0) => clicked = Some(UNDO),
+                Some(1) => clicked = Some(REDO),
+                Some(2) => clicked = Some(HELP),
+                _ => {}
+            }
+            match chrome::foot(ui, panel, apply_tip, true) {
+                Some(true) => clicked = Some(0),
+                Some(false) => clicked = Some(CANCEL),
+                None => {}
+            }
+        }
     });
     // while the words are typed (also in the frame that ends it), Enter, Delete and Esc belong to the field
     let typing = edit.typing.is_some();
     if let Some(found) = &found {
-        typing_ui(ctx, edit, found, &plain, fit, area);
+        typing_ui(ctx, edit, found, &plain, fit, area, panel_at);
     }
     if let (Some(found), false) = (&found, typing) {
         edit.nudge(ctx, found, &View { fit, w_pt: plain.w, h_pt: plain.h });

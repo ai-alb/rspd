@@ -185,7 +185,7 @@ pub(super) fn draw(painter: &egui::Painter, reds: &Reds, v: &View) {
 pub(super) fn caption(reds: &Reds) -> String {
     let n = reds.list.len();
     format!(
-        "Black box: drag on the page to draw one, click one, then drag it to move it or a handle to resize it, Delete removes it. {n} box{}. Apply removes what is under a box from the file: text, hidden text, pictures (painted black), lines and shapes, links. If it cannot do that for a page it stops and says why.",
+        "Drag on the page to draw a black box. Click one to pick it, drag it to move it or a handle to resize it. {n} box{}.",
         if n == 1 { "" } else { "es" }
     )
 }

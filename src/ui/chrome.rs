@@ -372,19 +372,35 @@ pub struct ToolFrame {
     pub y: f32,
 }
 
+/// The zoom controls a tool shows at the right of the bottom strip (Edit text, v9.63).
+pub struct ToolZoom {
+    pub percent: String,
+    pub can_out: bool,
+    pub can_in: bool,
+    pub can_fit: bool,
+}
+
 /// Frame of a tool window: bars over the page, hint in the strip, the tool's name and what it does at the top of the panel.
 /// Draw it after the picture and what is drawn on it.
 pub fn tool_frame(ui: &mut Ui, z: &Zones, page_name: &str, current: usize, hint: &str, about: &str) -> ToolFrame {
+    tool_frame_zoom(ui, z, page_name, current, hint, about, None).0
+}
+
+/// As `tool_frame`, with the zoom controls in the strip when `zoom` is given. Also returns what was clicked there.
+pub fn tool_frame_zoom(ui: &mut Ui, z: &Zones, page_name: &str, current: usize, hint: &str, about: &str, zoom: Option<ToolZoom>) -> (ToolFrame, Option<StripAct>) {
     let painter = ui.painter().clone();
     paint_frame(&painter, z);
     let name = ["View", "Crop", "Split", "Straighten", "Edit text", "Black box"].get(current).copied().unwrap_or("Tool");
     let tabs = tool_tabs(current);
     let top = Top { title: page_name, place: format!("{name} tool"), can_prev: false, can_next: false, can_save: false, tabs: &tabs, tool: true };
     let leave = matches!(top_bar(ui, z, &top), Some(TopAct::Close | TopAct::Tab(0)));
-    strip(ui, z, &Strip { hint, percent: String::new(), can_out: false, can_in: false, can_fit: false, zoom: false });
+    let act = match zoom {
+        Some(zm) => strip(ui, z, &Strip { hint, percent: zm.percent, can_out: zm.can_out, can_in: zm.can_in, can_fit: zm.can_fit, zoom: true }),
+        None => strip(ui, z, &Strip { hint, percent: String::new(), can_out: false, can_in: false, can_fit: false, zoom: false }),
+    };
     let panel = z.panel.unwrap_or(z.area);
     let y = panel_head(&painter, panel, name, about);
-    ToolFrame { leave, panel, y }
+    (ToolFrame { leave, panel, y }, act)
 }
 
 /// Cancel and Apply side by side at the foot of the panel. `Some(true)` = Apply, `Some(false)` = Cancel.
@@ -416,4 +432,30 @@ pub fn note(painter: &Painter, panel: Rect, y: f32, text: &str) -> f32 {
     let below = y + g.size().y + 14.0;
     painter.galley(pos2(panel.left() + 16.0, y), g, theme::TEXT);
     below
+}
+
+/// One button of a row in the panel.
+pub struct PanelBtn<'a> {
+    pub icon: Option<Glyph>,
+    /// Empty = icon only.
+    pub label: &'a str,
+    pub tip: &'a str,
+    pub role: Role,
+    pub enabled: bool,
+}
+
+/// Buttons side by side over the width of the panel, all the same width. Returns the index clicked and the y under the row.
+pub fn row_of(ui: &mut Ui, panel: Rect, y: f32, items: &[PanelBtn]) -> (Option<usize>, f32) {
+    const H: f32 = 34.0;
+    const SPACE: f32 = 8.0;
+    let n = items.len().max(1) as f32;
+    let w = (panel.width() - 32.0 - SPACE * (n - 1.0)) / n;
+    let mut out = None;
+    for (i, b) in items.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(panel.left() + 16.0 + i as f32 * (w + SPACE), y), vec2(w, H));
+        if look::button(ui, r, b.role, b.icon, b.label, b.tip, b.enabled) {
+            out = Some(i);
+        }
+    }
+    (out, y + H + 8.0)
 }
