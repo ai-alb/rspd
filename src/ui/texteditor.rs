@@ -214,7 +214,7 @@ fn put(edits: &mut Vec<BoxEdit>, b: &TextBox, p: &Pose, v: &View) {
     let t = textedit::matrix(centre(b, v), p);
     match slot(edits, &b.calls) {
         Some(k) => edits[k].t = t,
-        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0 }),
+        None => edits.push(BoxEdit { calls: b.calls.clone(), t, keep: true, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0, ext: None }),
     }
 }
 
@@ -230,7 +230,7 @@ fn editable(b: &TextBox, edits: &[BoxEdit]) -> bool {
 fn remove_box(edits: &mut Vec<BoxEdit>, calls: &[usize]) {
     match slot(edits, calls) {
         Some(k) => edits[k].keep = false,
-        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0 }),
+        None => edits.push(BoxEdit { calls: calls.to_vec(), t: textedit::IDENTITY, keep: false, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0, ext: None }),
     }
 }
 
@@ -241,16 +241,24 @@ fn result(edits: &[BoxEdit], added: &[NewBox], redact: &[textedit::Redact]) -> O
     (!boxes.is_empty() || !added.is_empty() || !redact.is_empty() || !pics.is_empty()).then(|| Arc::new(TextEdits { boxes, added: added.to_vec(), redact: redact.to_vec(), pics, raw: None }))
 }
 
-/// Corners of box `b` under matrix `t`, on the screen: top left, top right, bottom right, bottom left.
-fn quad(b: &TextBox, t: &Mat, v: &View) -> [Pos2; 4] {
-    let (r, pad) = (bounds(b, v), v.pad());
+/// The box as it looks now: the extent of its new words when it was retyped (v9.61), else as the page has it.
+fn shown(edits: &[BoxEdit], b: &TextBox, v: &View) -> [f64; 4] {
+    match slot(edits, &b.calls).and_then(|k| edits[k].text.as_ref().and(edits[k].ext).map(|x| (edits[k].at, x))) {
+        Some((at, (dx, w, h))) => [at.0 + dx, at.1, at.0 + dx + w, at.1 + h],
+        None => bounds(b, v),
+    }
+}
+
+/// Corners of a rectangle (`shown` or `bounds`) under matrix `t`, on the screen: top left, top right, bottom right, bottom left.
+fn quad(r: [f64; 4], t: &Mat, v: &View) -> [Pos2; 4] {
+    let pad = v.pad();
     [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)].map(|p| v.screen(textedit::map(t, p)))
 }
 
-/// Does screen point `p` lie in box `b` under matrix `t`?
-fn contains(b: &TextBox, t: &Mat, p: Pos2, v: &View) -> bool {
+/// Does screen point `p` lie in rectangle `r` under matrix `t`?
+fn contains(r: [f64; 4], t: &Mat, p: Pos2, v: &View) -> bool {
     let Some(q) = textedit::unmap(t, v.point(p)) else { return false };
-    let (r, pad) = (bounds(b, v), v.pad());
+    let pad = v.pad();
     q.0 >= r[0] - pad && q.0 <= r[2] + pad && q.1 >= r[1] - pad && q.1 <= r[3] + pad
 }
 
@@ -262,16 +270,16 @@ fn hit(found: &Found, edits: &[BoxEdit], p: Pos2, v: &View) -> Option<usize> {
         .enumerate()
         .filter_map(|(i, b)| {
             let t = matrix_of(edits, &b.calls);
-            let r = bounds(b, v);
-            contains(b, &t, p, v).then(|| (i, (r[2] - r[0]) * (r[3] - r[1]) * (t[0] * t[3] - t[1] * t[2]).abs()))
+            let r = shown(edits, b, v);
+            contains(r, &t, p, v).then(|| (i, (r[2] - r[0]) * (r[3] - r[1]) * (t[0] * t[3] - t[1] * t[2]).abs()))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
 
 /// The handles of a box on the screen: its four corners (scale) and the turn handle above the top edge.
-fn grips(b: &TextBox, t: &Mat, v: &View) -> ([Pos2; 4], Pos2) {
-    let q = quad(b, t, v);
+fn grips(r: [f64; 4], t: &Mat, v: &View) -> ([Pos2; 4], Pos2) {
+    let q = quad(r, t, v);
     let (top, mid) = (q[0].lerp(q[1], 0.5), q[0].lerp(q[2], 0.5));
     (q, top + (top - mid).normalized() * TURN_OFFSET)
 }
@@ -344,6 +352,8 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
             SourceKind::Pdf { pdf, .. } => pdf.pages().get(index).and_then(|p| textedit::find(p).map(|f| (f, p.render_dimensions()))),
             SourceKind::Image { .. } => None,
         });
+        // the fonts of the PC, read once, here and not on the UI thread
+        textedit::catalog::get();
         *lock(&load) = match answer {
             Ok(Some((found, (w, h)))) => Load::Done(Arc::new(picks::with_pics(found, w, h))),
             Ok(None) => Load::Failed("Could not read the text of this page.".to_owned()),
@@ -369,14 +379,13 @@ impl TextEdit {
     /// Snaps the box being dragged, now at `to`, to the other boxes and the page.
     fn align_drag(&mut self, ctx: &egui::Context, found: &Found, v: &View, to: (f64, f64), free: (bool, bool)) {
         // the words or picture itself, without the margin the frame on screen has
-        let tight = |b: &TextBox, t: &Mat| {
-            let r = bounds(b, v);
+        let tight = |r: [f64; 4], t: &Mat| {
             guides::around([(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].map(|p| v.screen(textedit::map(t, p))))
         };
         let mut others = vec![v.fit];
         let mut moving = None;
         for (i, b) in found.boxes.iter().enumerate().filter(|(_, b)| !deleted(&self.edits, &b.calls)) {
-            let r = tight(b, &matrix_of(&self.edits, &b.calls));
+            let r = tight(shown(&self.edits, b, v), &matrix_of(&self.edits, &b.calls));
             if self.drag == Some(i) {
                 moving = Some(r);
             } else {
@@ -533,7 +542,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             let under = hover.and_then(|p| hit(found, &edit.edits, p, &v));
             // the handles of the picked box, where the pointer can take them
             let picked_box = |edit: &TextEdit| edit.picked.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits));
-            let handles = picked_box(edit).map(|(_, b)| grips(b, &matrix_of(&edit.edits, &b.calls), &v));
+            let handles = picked_box(edit).map(|(_, b)| grips(shown(&edit.edits, b, &v), &matrix_of(&edit.edits, &b.calls), &v));
             // Space held (or the middle button) moves a zoomed page, even over a picture (v7.6)
             let hand = edit.zoom.zoomed() && edit.typing.is_none() && ctx.input(|i| i.key_down(Key::Space));
             let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p)).filter(|_| !hand);
@@ -681,7 +690,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let (size, align) = old.map_or((b.size * v.h_pt, Align::Left), |e| (e.size as f32, e.align));
                     let (own, rgb) = old.and_then(|e| e.rgb).map_or((false, [0, 0, 0]), |c| (true, c));
                     edit.picked = Some(i);
-                    let (bold, italic, family) = old.map_or((false, false, 0), |e| (e.bold, e.italic, e.family));
+                    let (bold, italic, family) = old.map_or_else(|| { let (bold, italic) = typing::style_of(&b.font); (bold, italic, 0) }, |e| (e.bold, e.italic, e.family));
                     edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, wide: 0.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: false });
                     edit.error = None;
                 } else if let Some(p) = ctx.input(|i| i.pointer.interact_pos()).filter(|p| vis.contains(*p)) {
@@ -728,7 +737,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
             for (i, b) in found.boxes.iter().enumerate().filter(|_| !edit.black) {
                 let t = matrix_of(&edit.edits, &b.calls);
-                let q = quad(b, &t, &v);
+                let q = quad(shown(&edit.edits, b, &v), &t, &v);
                 let gone = deleted(&edit.edits, &b.calls);
                 let changed = !textedit::is_identity(&t);
                 let colour = if gone {
@@ -746,7 +755,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
                 if changed || gone {
                     // where the text was: a faint outline (by design, kept quiet since v7.2)
-                    let home = quad(b, &textedit::IDENTITY, &v);
+                    let home = quad(bounds(b, &v), &textedit::IDENTITY, &v);
                     for k in 0..4 {
                         clip.line_segment([home[k], home[(k + 1) % 4]], Stroke::new(0.75, Color32::from_white_alpha(38)));
                     }
@@ -762,7 +771,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
             // handles of the picked box, drawn from the edits as they are after this frame's drag
             if let Some((_, b)) = picked_box(edit).filter(|_| !edit.black) {
-                let (corners, turn) = grips(b, &matrix_of(&edit.edits, &b.calls), &v);
+                let (corners, turn) = grips(shown(&edit.edits, b, &v), &matrix_of(&edit.edits, &b.calls), &v);
                 let top = corners[0].lerp(corners[1], 0.5);
                 over_area.line_segment([top, turn], Stroke::new(1.0, theme::ACCENT));
                 over_area.circle(turn, HANDLE * 0.6, Color32::WHITE, Stroke::new(1.0, theme::ACCENT));
@@ -856,7 +865,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         }
         edit_group.push((3, delete));
         groups.push(edit_group);
-        groups.push(vec![(FIND, Btn { label: "Find this font", icon: None, tip: "Copy the picked words as a picture and open a font matcher site", role: Role::Secondary, enabled: edit.picked.is_some() }), (MATCH, Btn { label: "Match my fonts", icon: None, tip: "Compare the picked words with the fonts installed on this PC", role: Role::Secondary, enabled: edit.picked.is_some() })]);
+        groups.push(vec![(FIND, Btn { label: "Find this font", icon: None, tip: "Search the web for the picked font", role: Role::Secondary, enabled: edit.picked.is_some() }), (MATCH, Btn { label: "Match my fonts", icon: None, tip: "Compare the picked words with the fonts installed on this PC", role: Role::Secondary, enabled: edit.picked.is_some() })]);
         groups.push(vec![(HELP, Btn { label: "", icon: Some(Glyph::Help), tip: "Mouse and keyboard help", role: Role::Secondary, enabled: true })]);
         groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
         let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
@@ -897,7 +906,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     }
     help_window(ctx, clicked == Some(HELP));
     if let (true, Some(b)) = (clicked == Some(FIND), pick.filter(|b| !picks::is_pic(b))) {
-        findfont::start(ctx, edit.plain.clone(), edit.picked, [b.x0, b.y0, b.x1, b.y1]);
+        findfont::start(ctx, edit.picked, &b.font);
     }
     if let (true, Some(b)) = (clicked == Some(MATCH), pick.filter(|b| !picks::is_pic(b))) {
         matchfont::start(ctx, edit.plain.clone(), edit.picked, [b.x0, b.y0, b.x1, b.y1], &b.text, b.lines);

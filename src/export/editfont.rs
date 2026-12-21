@@ -1,5 +1,5 @@
-//! E3b: the PDF objects of the font that holds the new text of edited boxes: Type0 font, CIDFontType2 (TrueType subset,
-//! Identity-H, codes = glyph ids of the subset), font descriptor, font file and ToUnicode map (design.md E3).
+//! E3b: the PDF objects of the font that holds the new text of edited boxes: Type0 font, CIDFontType2 (TrueType subset) or
+//! CIDFontType0 (CFF subset in OpenType), Identity-H, codes = glyph ids of the subset, font descriptor, font file and ToUnicode map (design.md E3).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -46,7 +46,18 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, font: &EditFont) -> Ref {
     let base = base_font(font);
     let (bold, italic) = (font.style % 4 & 1 != 0, font.style % 4 & 2 != 0);
     let (type0, cid, desc, file, tu) = (alloc.next(), alloc.next(), alloc.next(), alloc.next(), alloc.next());
-    out.stream(file, &imgpage::flate(&font.subset)).filter(Filter::FlateDecode).pair(Name(b"Length1"), font.subset.len() as i32);
+    // OpenType with CFF outlines (v9.61): another CID font type and another font file key (PDF 32000 9.9)
+    let cff = font.subset.starts_with(b"OTTO");
+    {
+        let data = imgpage::flate(&font.subset);
+        let mut s = out.stream(file, &data);
+        s.filter(Filter::FlateDecode);
+        if cff {
+            s.pair(Name(b"Subtype"), Name(b"OpenType"));
+        } else {
+            s.pair(Name(b"Length1"), font.subset.len() as i32);
+        }
+    }
     let cmap = to_unicode(&font.unicode);
     out.stream(tu, &imgpage::flate(cmap.as_bytes())).filter(Filter::FlateDecode);
     {
@@ -55,18 +66,21 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, font: &EditFont) -> Ref {
         d.pair(Name(b"Flags"), if italic { 4i32 | 64 } else { 4i32 });
         d.insert(Name(b"FontBBox")).array().items(font.bbox.map(|v| v as f32));
         d.pair(Name(b"ItalicAngle"), if italic { -12i32 } else { 0i32 }).pair(Name(b"Ascent"), font.ascent as f32).pair(Name(b"Descent"), font.descent as f32);
-        d.pair(Name(b"CapHeight"), font.cap_height as f32).pair(Name(b"StemV"), if bold { 140i32 } else { 80i32 }).pair(Name(b"FontFile2"), file);
+        d.pair(Name(b"CapHeight"), font.cap_height as f32).pair(Name(b"StemV"), if bold { 140i32 } else { 80i32 }).pair(Name(if cff { b"FontFile3" } else { b"FontFile2" }), file);
         d.finish();
     }
     {
         let mut d = out.indirect(cid).dict();
-        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"CIDFontType2")).pair(Name(b"BaseFont"), Name(&base));
+        d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(if cff { b"CIDFontType0" } else { b"CIDFontType2" })).pair(Name(b"BaseFont"), Name(&base));
         {
             let mut info = d.insert(Name(b"CIDSystemInfo")).dict();
             info.pair(Name(b"Registry"), Str(b"Adobe")).pair(Name(b"Ordering"), Str(b"Identity")).pair(Name(b"Supplement"), 0i32);
             info.finish();
         }
-        d.pair(Name(b"FontDescriptor"), desc).pair(Name(b"DW"), 1000i32).pair(Name(b"CIDToGIDMap"), Name(b"Identity"));
+        d.pair(Name(b"FontDescriptor"), desc).pair(Name(b"DW"), 1000i32);
+        if !cff {
+            d.pair(Name(b"CIDToGIDMap"), Name(b"Identity"));
+        }
         {
             let mut w = d.insert(Name(b"W")).array();
             for (code, adv) in &font.widths {

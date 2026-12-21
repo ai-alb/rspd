@@ -31,6 +31,10 @@ pub struct TextBox {
     pub text: String,
     pub lock: Option<&'static str>,
     pub calls: Vec<usize>,
+    /// The PDF's name of the font (no subset tag), empty = not told. Set by the finder.
+    pub font: String,
+    /// The colour of the text on screen, set by the finder.
+    pub rgb: Option<[u8; 3]>,
 }
 
 /// Runs shown one after the other on the same baseline: closest gap, in sizes.
@@ -169,7 +173,7 @@ pub fn boxes(mut ls: Vec<Run>) -> Vec<TextBox> {
                 *last = l;
             }
             None => {
-                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone() };
+                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone(), font: String::new(), rgb: None };
                 out.push((b, l));
             }
         }

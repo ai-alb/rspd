@@ -1,5 +1,28 @@
 //! Which old letter each new letter takes its colour from (v9.57). Pure.
 
+/// The screen colour of fill colour operators (`g`, `rg`, `k`, or `sc` / `scn` with 1, 3 or 4 numbers: a guess by the
+/// count). `None` = not told by numbers (a pattern).
+pub fn rgb(ops: &[u8]) -> Option<[u8; 3]> {
+    let text = String::from_utf8_lossy(ops);
+    let words: Vec<&str> = text.split_ascii_whitespace().collect();
+    if words.is_empty() {
+        return Some([0, 0, 0]);
+    }
+    let (op, rest) = words.split_last()?;
+    if !matches!(*op, "g" | "rg" | "k" | "sc" | "scn") {
+        return None;
+    }
+    let mut v: Vec<f64> = rest.iter().rev().map_while(|w| w.parse().ok()).take(4).collect();
+    v.reverse();
+    let b = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    match v[..] {
+        [g] => Some([b(g); 3]),
+        [r, g, bl] => Some([b(r), b(g), b(bl)]),
+        [c, m, y, k] => Some([b((1.0 - c) * (1.0 - k)), b((1.0 - m) * (1.0 - k)), b((1.0 - y) * (1.0 - k))]),
+        _ => None,
+    }
+}
+
 /// Longest side of the table of the changed middle part.
 const MAX: usize = 3000;
 
@@ -59,6 +82,15 @@ mod tests {
         assert_eq!(spread(&old(&["red ", "blue"]), "red blue"), vec![0, 0, 0, 1, 1, 1, 1]);
         // a word put in between takes the colour before it, the rest keeps its own
         assert_eq!(spread(&old(&["ab", "cd"]), "ab xx cd"), vec![0, 0, 0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn screen_colour() {
+        assert_eq!(super::rgb(b"1 0 0 rg\n"), Some([255, 0, 0]));
+        assert_eq!(super::rgb(b"/CS0 cs\n0 0 1 scn\n"), Some([0, 0, 255]));
+        assert_eq!(super::rgb(b"0 0 0 1 k\n"), Some([0, 0, 0]));
+        assert_eq!(super::rgb(b""), Some([0, 0, 0]));
+        assert_eq!(super::rgb(b"/P1 scn\n"), None);
     }
 
     #[test]

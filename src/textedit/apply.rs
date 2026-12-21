@@ -87,7 +87,7 @@ pub struct NewBox {
     pub rgb: Option<[u8; 3]>,
     pub bold: bool,
     pub italic: bool,
-    pub family: u8,
+    pub family: u16,
     /// A rectangle of this colour is drawn under the text (E6a). `None` = none.
     pub cover: Option<[u8; 3]>,
     /// The old picture of a scanned line (E6c): the pixels of the page picture under this box (device space) are replaced
@@ -120,7 +120,7 @@ pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
         drop: (ADDED_BASELINE - super::typeset::BASELINE) * n.size,
         width: n.width,
         align: n.align,
-        style: n.family.min(5) * 4 + u8::from(n.bold) + 2 * u8::from(n.italic),
+        style: edit_key(n.family, n.bold, n.italic),
         // the old picture is filled with paper at export (E6c): no flat rectangle over it
         cover: if n.erase.is_some() { None } else { n.cover },
     })
@@ -150,8 +150,15 @@ pub struct BoxEdit {
     /// Bold and italic of the new text (E4c). Used with `text`.
     pub bold: bool,
     pub italic: bool,
-    /// Font family (E4d): 0 auto, then `fontembed::FAMILY_NAMES`. Used with `text`.
-    pub family: u8,
+    /// Font family (`catalog`): 0 = as the PDF has it, else an installed family. Used with `text`.
+    pub family: u16,
+    /// Where the words of `text` lie: `(left from at.0, width, height)` in points (v9.61, for the outline).
+    pub ext: Option<(f64, f64, f64)>,
+}
+
+/// The font key of a family in a style.
+pub fn edit_key(family: u16, bold: bool, italic: bool) -> u32 {
+    u32::from(family) * 4 + u32::from(bold) + 2 * u32::from(italic)
 }
 
 /// `r g b rg` of an sRGB colour, as the fill colour operators of a job.
@@ -181,7 +188,7 @@ pub struct Job {
     pub width: f64,
     pub align: Align,
     /// Font key: family x 4 + style (0 regular, 1 bold, 2 italic, 3 bold italic).
-    pub style: u8,
+    pub style: u32,
     /// Colour of the rectangle under the text, `None` = none (E6a).
     pub cover: Option<[u8; 3]>,
 }
@@ -240,7 +247,7 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
             if let Some(c) = e.rgb {
                 colour = rg(c);
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, tints: Vec::new(), m: mul(&init_inv, &e.t), at: e.at, drop: 0.0, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic), cover: None });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, tints: Vec::new(), m: mul(&init_inv, &e.t), at: e.at, drop: 0.0, width: e.width, align: e.align, style: edit_key(e.family, e.bold, e.italic), cover: None });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
@@ -254,7 +261,7 @@ mod tests {
     const INIT: Mat = [1.0, 0.0, 0.0, -1.0, 0.0, 792.0];
 
     fn edit(t: Mat, keep: bool) -> BoxEdit {
-        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0 }
+        BoxEdit { calls: vec![0], t, keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0, ext: None }
     }
 
     #[test]

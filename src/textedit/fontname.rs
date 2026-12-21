@@ -1,49 +1,47 @@
-//! Retyped text keeps the look of the old: family, weight and slant from the PDF's font name (v9.55), colours (v9.57).
+//! Retyped text keeps the look of the old: the installed font of the PDF's font name (v9.55, any font v9.61), colours (v9.57).
 
 use hayro_syntax::object::{Dict, Name};
 
 use super::apply::{self, Job};
 use super::redapply::CallGlyphs;
-use super::{tint, walk, BoxEdit};
+use super::{catalog, tint, walk, BoxEdit, TextBox};
 
-/// `ABCDEF+Arial-BoldItalicMT` -> (family of `fontembed`, bold, italic). Family 0 = a name the app does not know.
-fn style(base: &str) -> (u8, bool, bool) {
-    let name = base.split_once('+').map_or(base, |p| p.1).to_ascii_lowercase();
-    let has = |s: &str| name.contains(s);
-    let family = if has("arial") || has("helvetica") {
-        1
-    } else if has("segoe") {
-        2
-    } else if has("calibri") {
-        3
-    } else if has("times") {
-        4
-    } else if has("courier") {
-        5
-    } else {
-        0
-    };
-    (family, has("bold"), has("italic") || has("oblique"))
+/// `BaseFont` of the first operator that draws a part of the box with `calls`.
+fn base_of(shows: &[walk::Show], fonts: &Dict<'_>, calls: &[usize]) -> Option<String> {
+    let mut at = 0usize;
+    let show = shows.iter().find(|s| {
+        let range = at..at + s.runs;
+        at = range.end;
+        calls.iter().any(|c| range.contains(c))
+    })?;
+    let base = show.font.as_deref().and_then(|f| fonts.get::<Dict<'_>>(f))?.get::<Name<'_>>(&b"BaseFont"[..])?;
+    let base = String::from_utf8_lossy(&base);
+    Some(base.split_once('+').map_or(&*base, |p| p.1).to_owned())
 }
 
-/// `edits` with the look of the original font on every retyped box whose look the person left on Auto.
-pub fn keep_look(content: &[u8], fonts: &Dict<'_>, edits: &[BoxEdit]) -> Vec<BoxEdit> {
+/// Gives every box the font name the PDF has for it and its colour, for the words field (v9.61).
+pub fn label(content: &[u8], fonts: &Dict<'_>, boxes: &mut [TextBox]) {
     let shows = walk::walk(content).shows;
-    let mut out = edits.to_vec();
-    for e in out.iter_mut().filter(|e| e.text.is_some() && e.family == 0 && !e.bold && !e.italic) {
+    for b in boxes {
+        b.font = base_of(&shows, fonts, &b.calls).unwrap_or_default();
         let mut at = 0usize;
-        // the first operator that draws a part of the box, as for its colour
         let show = shows.iter().find(|s| {
             let range = at..at + s.runs;
             at = range.end;
-            e.calls.iter().any(|c| range.contains(c))
+            b.calls.iter().any(|c| range.contains(c))
         });
-        let base = show
-            .and_then(|s| s.font.as_deref())
-            .and_then(|f| fonts.get::<Dict<'_>>(f))
-            .and_then(|d| d.get::<Name<'_>>(&b"BaseFont"[..]));
-        if let Some(base) = base {
-            (e.family, e.bold, e.italic) = style(&String::from_utf8_lossy(&base));
+        b.rgb = show.and_then(|s| apply::fill_of(content, s)).and_then(|c| tint::rgb(&c));
+    }
+}
+
+/// `edits` with the installed font of the PDF's name on every retyped box left on family 0. Not installed = stays 0
+/// (the panel says so). Bold and italic are those of the edit: the words field starts them from the PDF's name.
+pub fn keep_look(content: &[u8], fonts: &Dict<'_>, edits: &[BoxEdit]) -> Vec<BoxEdit> {
+    let shows = walk::walk(content).shows;
+    let mut out = edits.to_vec();
+    for e in out.iter_mut().filter(|e| e.text.is_some() && e.family == 0) {
+        if let Some(m) = base_of(&shows, fonts, &e.calls).and_then(|b| catalog::get().matching(&b)) {
+            e.family = m.family;
         }
     }
     out

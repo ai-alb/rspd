@@ -190,7 +190,7 @@ impl TextEdit {
             let Some(b) = found.boxes.get(i) else { return };
             // changed words can run past the box they came from: no limit then
             if slot(&self.edits, &b.calls).is_none_or(|k| self.edits[k].text.is_none()) {
-                let (r, t) = (bounds(b, v), matrix_of(&self.edits, &b.calls));
+                let (r, t) = (shown(&self.edits, b, v), matrix_of(&self.edits, &b.calls));
                 let q = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].map(|p| textedit::map(&t, p));
                 // room for letters that reach out of their box
                 let m = 4.0;

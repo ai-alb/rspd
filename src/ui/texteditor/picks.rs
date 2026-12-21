@@ -23,7 +23,7 @@ pub(super) fn with_pics(mut found: Found, w: f32, h: f32) -> Found {
         if !(x1 - x0 > 1.0 && y1 - y0 > 1.0) {
             continue;
         }
-        add.push(TextBox { x0: (x0 / w) as f32, y0: (y0 / h) as f32, x1: (x1 / w) as f32, y1: (y1 / h) as f32, size: 0.0, lines: 1, text: String::new(), lock: None, calls: vec![BASE + p.n] });
+        add.push(TextBox { x0: (x0 / w) as f32, y0: (y0 / h) as f32, x1: (x1 / w) as f32, y1: (y1 / h) as f32, size: 0.0, lines: 1, text: String::new(), lock: None, calls: vec![BASE + p.n], font: String::new(), rgb: None });
     }
     found.boxes.extend(add);
     found
@@ -32,7 +32,7 @@ pub(super) fn with_pics(mut found: Found, w: f32, h: f32) -> Found {
 /// The page's picture edits as box edits of the tool.
 pub(super) fn join(pics: &[PicEdit]) -> Vec<BoxEdit> {
     use crate::textedit::Align;
-    pics.iter().map(|p| BoxEdit { calls: vec![BASE + p.n], t: p.t, keep: p.keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0 }).collect()
+    pics.iter().map(|p| BoxEdit { calls: vec![BASE + p.n], t: p.t, keep: p.keep, text: None, at: (0.0, 0.0), size: 0.0, width: 0.0, align: Align::Left, rgb: None, bold: false, italic: false, family: 0, ext: None }).collect()
 }
 
 /// The edits of the tool split into text edits and picture edits (only those that change something).

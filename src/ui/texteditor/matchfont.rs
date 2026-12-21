@@ -1,7 +1,6 @@
 //! "Match my fonts" (v9.56): the first line of the picked words is drawn in every installed font and the closest
 //! three are named. All on this PC, off the UI thread.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -12,12 +11,11 @@ use skrifa::string::StringId;
 
 use super::findfont;
 use crate::model::page::Page;
+use crate::textedit::catalog;
 use crate::textedit::fontmatch::{Mask, Target};
 
 /// Letter size of the drawn candidates, in pixels: finer than the grid they are compared on.
 const PX: f32 = 96.0;
-/// Larger files are skipped (huge CJK collections).
-const MAX_FILE: u64 = 40 << 20;
 /// More characters do not tell fonts apart better.
 const MAX_CHARS: usize = 60;
 
@@ -105,28 +103,10 @@ fn name(font: &FontRef<'_>) -> Option<String> {
     })
 }
 
-fn files() -> Vec<PathBuf> {
-    let system = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("Fonts");
-    let own = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\Windows\Fonts"));
-    let mut out = Vec::new();
-    for dir in std::iter::once(system).chain(own) {
-        let Ok(list) = std::fs::read_dir(dir) else { continue };
-        for entry in list.flatten() {
-            let path = entry.path();
-            let kind = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-            let small = entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE);
-            if small && matches!(kind.as_deref(), Some("ttf" | "otf" | "ttc")) {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
-
 /// The three best names of all installed faces.
 fn best(target: &Target, text: &str) -> Vec<(f32, String)> {
     let mut top: Vec<(f32, String)> = Vec::new();
-    for path in files() {
+    for path in catalog::files() {
         let Ok(data) = std::fs::read(&path) else { continue };
         // a plain font file has face 0 only; a collection ends at the first index it lacks
         for face in 0..64 {

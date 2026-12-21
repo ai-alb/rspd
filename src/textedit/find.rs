@@ -191,9 +191,14 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
         .into_iter()
         .map(|r| Run { x0: r.x0 / fw, x1: r.x1 / fw, y0: r.y0 / fh, y1: r.y1 / fh, size: r.size / fh, ..r })
         .collect();
-    let boxes = group::boxes(group::lines(runs));
+    let mut boxes = group::boxes(group::lines(runs));
     let init = page.initial_transform(true).to_kurbo().as_coeffs();
     // the same closed content `edited_content` edits, so the numbers of the objects agree
-    let pics = super::pics::scan(&super::walk::closed(page.page_stream().unwrap_or(&[])), &init).unwrap_or_default();
+    let content = super::walk::closed(page.page_stream().unwrap_or(&[]));
+    // the count of the runs must match, else the names would go to the wrong boxes
+    if super::walk::walk(&content).shows.iter().map(|s| s.runs).sum::<usize>() == dev.frames.len() {
+        super::fontname::label(&content, &page.resources().fonts, &mut boxes);
+    }
+    let pics = super::pics::scan(&content, &init).unwrap_or_default();
     Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, hidden_calls: dev.hidden_calls, init, pics })
 }

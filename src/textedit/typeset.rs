@@ -12,8 +12,8 @@ pub const LINE_STEP: f64 = 1.2;
 /// First baseline below the top of the box, in sizes (the finder's ASCENT guess).
 pub const BASELINE: f64 = 0.8;
 /// Resource name of the embedded font of a key (family x 4 + style; style 0 regular, 1 bold, 2 italic, 3 bold italic).
-pub fn font_name(key: u8) -> String {
-    format!("RsEdit{}", u32::from(key) + 1)
+pub fn font_name(key: u32) -> String {
+    format!("RsEdit{}", u64::from(key) + 1)
 }
 
 /// What `layout` made.
@@ -89,6 +89,34 @@ fn wrap(glyphs: &[G], max: f64) -> Vec<Vec<G>> {
     lines
 }
 
+/// The part of a box `width` points wide the lines of `text` take: `(left, width, rows)`, left from the box's left edge.
+/// Same wrap as `layout`; `advance` in 1/1000 em. A char without a glyph counts as nothing here, `layout` refuses it.
+pub fn extent(text: &str, size: f64, width: f64, align: Align, mut advance: impl FnMut(char) -> f64) -> (f64, f64, usize) {
+    let max = if width.is_finite() && width > 0.0 && size > 0.0 { width / size * 1000.0 } else { 0.0 };
+    let (mut left, mut right, mut rows) = (f64::MAX, f64::MIN, 0usize);
+    for para in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let glyphs: Vec<G> = para.chars().map(|c| if c == '\t' { ' ' } else { c }).map(|c| G { code: 0, adv: advance(c), space: c == ' ', ink: 0 }).collect();
+        for line in wrap(&glyphs, max) {
+            rows += 1;
+            if line.is_empty() {
+                continue;
+            }
+            let w = width_of(&line) * size / 1000.0;
+            let free = if max > 0.0 { (width - w).max(0.0) } else { 0.0 };
+            let x = match align {
+                Align::Left => 0.0,
+                Align::Centre => free / 2.0,
+                Align::Right => free,
+            };
+            (left, right) = (left.min(x), right.max(x + w));
+        }
+    }
+    if left > right {
+        return (0.0, size, rows);
+    }
+    (left, right - left, rows)
+}
+
 /// How far the cover reaches past the box on every side, in points: the edge of the old ink is soft (E6c).
 const COVER_PAD: f64 = 1.0;
 
@@ -115,7 +143,7 @@ pub fn fill(m: &Mat, rgb: [u8; 3], origin: (f64, f64), w: f64, h: f64) -> Vec<u8
 /// width in points (0 = no wrap), lines wrap there and sit by `align`. `glyph` gives for a char its code (remapped glyph
 /// id) and advance in 1/1000 em, `None` = the font has no glyph.
 #[allow(clippy::too_many_arguments)]
-pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, style: u8, tints: &[Vec<u8>], mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
+pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, style: u32, tints: &[Vec<u8>], mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
     if !(size.is_finite() && size > 0.0) {
         return Err("The text size is not usable.".to_owned());
     }
@@ -234,6 +262,16 @@ mod tests {
         assert!(t.contains("1 0 0 -1 115 20 Tm"), "{t}");
         let c = layout("ab", 10.0, &[], &ID, (0.0, 0.0), 30.0, Align::Centre, 0, &[], fake).unwrap();
         assert!(String::from_utf8(c.content).unwrap().contains("1 0 0 -1 10 8 Tm"));
+    }
+
+    #[test]
+    fn extent_grows_down_and_has_no_gap() {
+        // 5 pt a char at size 10: in a 100 pt box "ab cd" takes 25 pt, one row
+        assert_eq!(extent("ab cd", 10.0, 100.0, Align::Left, |_| 500.0), (0.0, 25.0, 1));
+        // wraps: two rows, the widest decides; right aligned lines start further in
+        assert_eq!(extent("abcd ef", 10.0, 25.0, Align::Left, |_| 500.0), (0.0, 20.0, 2));
+        assert_eq!(extent("ab", 10.0, 100.0, Align::Right, |_| 500.0), (90.0, 10.0, 1));
+        assert_eq!(extent("", 10.0, 100.0, Align::Left, |_| 500.0), (0.0, 10.0, 1));
     }
 
     #[test]

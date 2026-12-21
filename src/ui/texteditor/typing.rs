@@ -4,6 +4,7 @@ use eframe::egui::RichText;
 
 use super::panel;
 use super::*;
+use crate::textedit::catalog;
 
 /// The words being typed in a box (double click).
 #[derive(Clone)]
@@ -19,8 +20,8 @@ pub(super) struct Typing {
     /// Bold and italic toggles shown.
     pub(super) bold: bool,
     pub(super) italic: bool,
-    /// Font family index (`textedit::FAMILY_NAMES`).
-    pub(super) family: u8,
+    /// Font family id (`textedit::catalog`), 0 = as the PDF has it (new boxes: Arial).
+    pub(super) family: u16,
     /// A new box (E5): where it goes, in page points. `None` = the words of box `i`.
     pub(super) at: Option<(f64, f64)>,
     /// An added box being retyped: its index in `TextEdit::added`.
@@ -49,8 +50,11 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // screen pixels in one point of the page
     let k = fit.width() / plain.w.max(1.0);
     let px = (size * k).clamp(6.0, 240.0);
-    // the font that is chosen, for real (v9.35): the Windows file the export embeds, bold and italic at once
-    let key = family.min(5) * 4 + u8::from(bold) + 2 * u8::from(italic);
+    // the installed font the PDF's name means (v9.61), the fonts were read with the boxes
+    let pdf_font = b.map_or("", |b| b.font.as_str());
+    let same_as_pdf = catalog::get().matching(pdf_font).map_or(0, |m| m.family);
+    // the font that is chosen, for real (v9.35): the file the export embeds, bold and italic at once
+    let key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
     let font = theme::edit_font(ctx, key, px);
     // a new box fits its words (or the hint while empty), up to the page edge: width in points from the export's own
     // advances, the screen font stands in until the file is read
@@ -62,7 +66,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     };
     let (left, top, width_px, rows) = match (b, at) {
         (Some(b), _) => {
-            let q = quad(b, &matrix_of(&edit.edits, &b.calls), &v);
+            let q = quad(bounds(b, &v), &matrix_of(&edit.edits, &b.calls), &v);
             let left = q.iter().map(|p| p.x).fold(f32::MAX, f32::min);
             let right = q.iter().map(|p| p.x).fold(f32::MIN, f32::max);
             let top = q.iter().map(|p| p.y).fold(f32::MAX, f32::min);
@@ -79,9 +83,13 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     };
     let (mut ok, mut cancel) = (false, false);
     let new_box = b.is_none();
-    let text_colour = if own { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) } else { Color32::BLACK };
+    // the words keep the colour they have on the page while they are typed
+    let now = if own { rgb } else { b.and_then(|b| b.rgb).unwrap_or([0, 0, 0]) };
+    let text_colour = Color32::from_rgb(now[0], now[1], now[2]);
     // a new box lets the page show through; the words of a box of the page hide the old words while they are typed
-    let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else { Color32::WHITE };
+    // light words (on a dark page) would vanish on white paper
+    let light = u32::from(now[0]) * 3 + u32::from(now[1]) * 6 + u32::from(now[2]) > 2000;
+    let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else if light { Color32::from_gray(70) } else { Color32::WHITE };
     let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
     let mut field_id = None;
     let mut shown_rows = 1;
@@ -149,13 +157,11 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             ui.label(RichText::new("Format text").strong());
             ui.add_space(6.0);
             ui.label("Font");
-            let name = textedit::FAMILY_NAMES.get(usize::from(family)).copied().unwrap_or("Auto");
-            egui::ComboBox::from_id_salt("text edit family").selected_text(name).width(panel::WIDTH).show_ui(ui, |ui| {
-                for (k, name) in textedit::FAMILY_NAMES.iter().enumerate() {
-                    let tip = if k == 0 { "Auto: the first of Arial, Segoe UI, Calibri that has the style" } else { "Use this Windows font; the letters used are stored in the file. Refused if it has no bold or italic when you ask for one." };
-                    bar_changed |= ui.selectable_value(&mut family, k as u8, *name).on_hover_text(tip).changed();
-                }
-            });
+            if !pdf_font.is_empty() {
+                let note = if same_as_pdf == 0 { " (not installed)" } else { "" };
+                ui.add(egui::Label::new(format!("In the PDF: {pdf_font}{note}")).wrap()).on_hover_text("The font name stored in the file. Find this font searches the web for it.");
+            }
+            bar_changed |= font_list(ui, &mut family, pdf_font, same_as_pdf);
             ui.add_space(6.0);
             ui.label("Size");
             ui.horizontal(|ui| {
@@ -250,11 +256,16 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         }
     } else if let (true, Some(b)) = (ok || set, b) {
         let text = buf.replace("\r\n", "\n");
-        // a changed size or alignment counts even when the words are the same
-        let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == Align::Left && !own && !bold && !italic && family == 0;
+        // a changed size, alignment or look counts even when the words are the same
+        let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == Align::Left && !own && (bold, italic) == style_of(&b.font) && family == 0;
         let new = (!same).then_some(text);
         let r = bounds(b, &v);
-        let (size, width, rgb) = (f64::from(size), r[2] - r[0], own.then_some(rgb));
+        let (size, rgb) = (f64::from(size), own.then_some(rgb));
+        // a little room, so that unchanged words do not wrap over a rounding
+        let width = r[2] - r[0] + if align == Align::Left { 0.25 * size } else { 0.0 };
+        // where the new words will lie: the outline follows them (v9.61)
+        let shown_key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
+        let ext = new.as_ref().and_then(|t| textedit::extent(shown_key, t, size, width, align));
         match slot(&edit.edits, &b.calls) {
             Some(k) => {
                 let e = &mut edit.edits[k];
@@ -267,10 +278,11 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 e.bold = bold;
                 e.italic = italic;
                 e.family = family;
+                e.ext = ext;
             }
             None => {
                 if new.is_some() {
-                    edit.edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size, width, align, rgb, bold, italic, family });
+                    edit.edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size, width, align, rgb, bold, italic, family, ext });
                 }
             }
         }
@@ -279,6 +291,61 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     }
 }
 
+
+/// Bold and italic of the PDF's font: of the installed face it means, else by the words of its name.
+pub(super) fn style_of(pdf_font: &str) -> (bool, bool) {
+    if let Some(m) = catalog::get().matching(pdf_font) {
+        return (m.bold, m.italic);
+    }
+    let name = pdf_font.to_ascii_lowercase();
+    (name.contains("bold"), name.contains("italic") || name.contains("oblique"))
+}
+
+/// All installed font families, with a field that filters them (v9.61). True when another one was chosen.
+fn font_list(ui: &mut egui::Ui, family: &mut u16, pdf_font: &str, same_as_pdf: u16) -> bool {
+    let all = catalog::get();
+    let auto = if pdf_font.is_empty() {
+        "Auto (Arial)".to_owned()
+    } else if same_as_pdf == 0 {
+        "Arial (stand-in)".to_owned()
+    } else {
+        format!("As PDF: {}", all.family_name(same_as_pdf).unwrap_or_default())
+    };
+    let name = all.family_name(*family).unwrap_or(&auto).to_owned();
+    let mut chosen = false;
+    let filter_id = Id::unique("text edit font filter");
+    egui::ComboBox::from_id_salt("text edit family")
+        .selected_text(name)
+        .width(panel::WIDTH)
+        .height(320.0)
+        // a click into the filter field must not close the list
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            let mut filter: String = ui.ctx().data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
+            ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Type to find a font"));
+            let want = filter.to_lowercase();
+            let mut pick = None;
+            if want.is_empty() && ui.selectable_label(*family == 0, &auto).clicked() {
+                pick = Some(0);
+            }
+            for (k, name) in all.families.iter().enumerate() {
+                if name.to_lowercase().contains(&want) {
+                    let id = (k + 1) as u16;
+                    if ui.selectable_label(*family == id, name).clicked() {
+                        pick = Some(id);
+                    }
+                }
+            }
+            if let Some(id) = pick {
+                *family = id;
+                chosen = true;
+                filter.clear();
+                ui.close();
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(filter_id, filter));
+        });
+    chosen
+}
 
 /// Colours to pick from, and the colour picker of egui for any other.
 const SWATCHES: [[u8; 3]; 6] = [[0, 0, 0], [255, 255, 255], [200, 30, 30], [30, 140, 60], [30, 80, 200], [240, 200, 30]];
