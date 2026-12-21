@@ -31,10 +31,10 @@ impl Drop for Busy {
 }
 
 /// Glyph outlines as polygons, y down, moved right by `dx`.
-struct Pen {
-    contours: Vec<Vec<(f32, f32)>>,
-    dx: f32,
-    last: (f32, f32),
+pub(super) struct Pen {
+    pub(super) contours: Vec<Vec<(f32, f32)>>,
+    pub(super) dx: f32,
+    pub(super) last: (f32, f32),
 }
 
 impl Pen {

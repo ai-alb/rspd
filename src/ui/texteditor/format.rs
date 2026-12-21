@@ -71,6 +71,9 @@ pub(super) fn show(ui: &mut Ui, panel: Rect, top: f32, mut w: Words) -> Out {
             ui.add(egui::Label::new(text).wrap()).on_hover_text(format!("{}\nThe font name stored in the file. Find font searches the web for it.", w.note));
         }
 
+        heading(ui, "TYPING PREVIEW");
+        out.changed |= super::typed::buttons(ui);
+
         heading(ui, "STYLE AND ALIGNMENT");
         ui.horizontal(|ui| {
             let cells = group(ui, 2, 34.0);

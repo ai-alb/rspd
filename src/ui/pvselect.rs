@@ -142,7 +142,7 @@ impl Select {
         if over {
             ctx.set_cursor_icon(CursorIcon::Text);
         }
-        if bg.drag_started() {
+        if bg.drag_started_by(egui::PointerButton::Primary) {
             self.dragging = false;
             if let Some((k, _)) = ctx.input(|i| i.pointer.press_origin()).filter(|p| inside(*p)).and_then(on_text) {
                 self.sel = Some((k, k));
@@ -177,6 +177,24 @@ impl Select {
             if let Some(t) = self.selected(&chs) {
                 ctx.copy_text(t);
             }
+        }
+        // right click: the menu (s116)
+        let have = self.selected(&chs);
+        let mut all = false;
+        bg.context_menu(|ui| {
+            if ui.add_enabled(have.is_some(), egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
+                if let Some(t) = &have {
+                    ui.ctx().copy_text(t.clone());
+                }
+                ui.close();
+            }
+            if ui.add(egui::Button::new("Select all").shortcut_text("Ctrl+A")).clicked() {
+                all = true;
+                ui.close();
+            }
+        });
+        if all {
+            self.sel = Some((0, chs.len() - 1));
         }
         // highlight: letters of one line joined into one bar
         if let Some((lo, hi)) = self.range(chs.len()) {

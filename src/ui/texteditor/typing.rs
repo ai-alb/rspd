@@ -127,6 +127,11 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     };
     let (mut ok, mut cancel) = (false, false);
     let new_box = b.is_none();
+    // the field's own letters are never shown: the page (REAL) or `typed::draw` shows the words (s116)
+    let real = typed::view() == typed::REAL;
+    // no font file yet: the field's letters stay visible
+    let drawn = !real && theme::edit_bytes(key).is_some();
+    let hidden = real || drawn;
     // the words keep the colour they have on the page while they are typed
     let now = if own { rgb } else { b.and_then(|b| b.rgb).unwrap_or([0, 0, 0]) };
     let text_colour = Color32::from_rgb(now[0], now[1], now[2]);
@@ -134,13 +139,15 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // light words (on a dark page) would vanish on white paper
     let light = u32::from(now[0]) * 3 + u32::from(now[1]) * 6 + u32::from(now[2]) > 2000;
     let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else if light { Color32::from_gray(70) } else { Color32::WHITE };
-    let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
+    let fill = if real || (new_box && !cover) { Color32::TRANSPARENT } else { paper };
     let mut field_id = None;
     let mut shown_rows = 1;
     // not pushed back into the window by egui: the field stays on its words, and what is past the page area is cut off,
     // so it never lies over the panel or the bar (v9.62)
     let editor = egui::Area::new(Id::unique("text edit inline")).order(Order::Foreground).constrain(false).fixed_pos(pos2(left - 3.0, top - 3.0)).show(ctx, |ui| {
         ui.set_clip_rect(area);
+        // see through, or a selection would hide the words under the field
+        ui.visuals_mut().selection.bg_fill = Color32::from_rgba_unmultiplied(0x25, 0x63, 0xeb, 0x55);
         let frame = egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.5, theme::ACCENT)).inner_margin(egui::Margin::same(2));
         let shown = frame.show(ui, |ui| {
             ui.set_width(width_px);
@@ -153,8 +160,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             // while the width follows the words nothing wraps (a typed letter would wrap for one frame before the box grows)
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                 let wrap = if auto { f32::INFINITY } else { wrap };
-                let mut job = egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), text_colour, wrap);
-                if let Some(b) = b.filter(|b| !own && b.colours.len() > 1) {
+                let mut job = egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), if hidden { Color32::TRANSPARENT } else { text_colour }, wrap);
+                if let Some(b) = b.filter(|b| !hidden && !own && b.colours.len() > 1) {
                     job = coloured(text.as_str(), &b.tints, &b.colours, &font, wrap);
                 }
                 // the line step of the export
@@ -175,6 +182,24 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 .desired_width(width_px)
                 .desired_rows(rows.clamp(1, 24))
                 .show(ui);
+            if drawn {
+                // the width the export wraps at
+                let pt = b.map_or(f64::from(wide), |b| {
+                    let r = bounds(b, &v);
+                    r[2] - r[0] + if align == Align::Left { 0.25 * f64::from(size) } else { 0.0 }
+                });
+                let mut colours = vec![now];
+                if let Some(b) = b.filter(|b| !own && b.colours.len() > 1) {
+                    let mut last = b.tints.first().map_or(0, |o| o.1);
+                    let mut tints = textedit::spread(&b.tints, &buf).into_iter();
+                    colours = buf.chars().filter(|c| !c.is_whitespace()).map(|_| {
+                        last = tints.next().unwrap_or(last);
+                        b.colours.get(last).copied().unwrap_or([0, 0, 0])
+                    }).collect();
+                }
+                let base = if b.is_none() { 0.93 } else { 0.8 };
+                typed::draw(ui, &typed::Words { text: &buf, key, at: (left, top), px, width: (pt * f64::from(px / size.max(0.1))) as f32, align, base, colours: &colours });
+            }
             field_id = Some(out.response.id);
             shown_rows = out.galley.rows.len();
             if fresh {
@@ -264,36 +289,32 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // Esc keeps the words too (user, v9.69): only Cancel drops them
     let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape) && !listing));
     ok |= esc;
-    if (ok || set) && b.is_none() {
-        // a new box (E5): empty words add nothing
+    // the words put into the lists, as `Done` does; `Some` = the added box picked from then on
+    let apply = |edits: &mut Vec<BoxEdit>, added: &mut Vec<NewBox>, preview: bool| -> Option<Option<usize>> {
         let text = buf.replace("\r\n", "\n");
-        if let (Some(p), false) = (at, text.trim().is_empty()) {
+        let Some(b) = b else {
+            // a new box (E5): empty words add nothing
+            let Some(p) = at.filter(|_| !text.trim().is_empty()) else {
+                // an added box whose words were all taken out is gone (Undo brings it back)
+                let k = which.filter(|k| at.is_some() && *k < added.len())?;
+                added.remove(k);
+                return Some(None);
+            };
             // the words may have changed since the width was taken
-            if auto {
-                wide = auto_pt(p.0, &text, size);
-            }
+            let wide = if auto { auto_pt(p.0, &text, size) } else { wide };
             let fixed = !auto;
             // the font the words were shown in
             let family = if family == 0 { guessed } else { family };
             let (size, rgb, width, cover) = (f64::from(size), own.then_some(rgb), f64::from(wide), cover.then_some(cover_rgb));
             let erase = erase.and_then(|(r, on)| on.then_some(r));
-            if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
+            if let Some((k, old)) = which.and_then(|k| added.get_mut(k).map(|o| (k, o))) {
                 // retyped: the place stays
                 *old = NewBox { text, at: old.at, size, width, fixed, rows: shown_rows, turn: old.turn, align, rgb, bold, italic, family, cover, erase };
-                edit.pick_new = which;
-            } else {
-                edit.added.push(NewBox { text, at: p, size, width, fixed, rows: shown_rows, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
-                edit.pick_new = Some(edit.added.len() - 1);
+                return Some(Some(k));
             }
-            // one box is picked at a time: a click that ended the typing may have picked a box of the page
-            edit.picked = None;
-        } else if let Some(k) = which.filter(|k| *k < edit.added.len()) {
-            // an added box whose words were all taken out is gone (Undo brings it back)
-            edit.added.remove(k);
-            edit.pick_new = None;
-        }
-    } else if let (true, Some(b)) = (ok || set, b) {
-        let text = buf.replace("\r\n", "\n");
+            added.push(NewBox { text, at: p, size, width, fixed, rows: shown_rows, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
+            return Some(Some(added.len() - 1));
+        };
         // a changed size, alignment or look counts even when the words are the same
         let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == b.align && !own && (bold, italic) == style_of(&b.font) && family == 0;
         let new = (!same).then_some(text);
@@ -301,16 +322,16 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         let (size, rgb) = (f64::from(size), own.then_some(rgb));
         // a little room, so that unchanged words do not wrap over a rounding
         let width = r[2] - r[0] + if align == Align::Left { 0.25 * size } else { 0.0 };
-        // where the new words will lie: the outline follows them (v9.61)
+        // where the new words will lie: the outline follows them (v9.61); the live page needs none
         let shown_key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
-        let ext = new.as_ref().and_then(|t| textedit::extent(shown_key, t, size, width, align));
+        let ext = new.as_ref().filter(|_| !preview).and_then(|t| textedit::extent(shown_key, t, size, width, align));
         // the guess alone is no change: it goes with new words only
         // a letter typed in this very frame may be one the file's font lacks
         let guessed = if embedded::is(guessed) && !embedded::covers(guessed, new.as_deref().unwrap_or("")) { 0 } else { guessed };
         let family = if family == 0 && new.is_some() { guessed } else { family };
-        match slot(&edit.edits, &b.calls) {
+        match slot(&*edits, &b.calls) {
             Some(k) => {
-                let e = &mut edit.edits[k];
+                let e = &mut edits[k];
                 e.text = new;
                 e.at = (r[0], r[1]);
                 e.size = size;
@@ -324,12 +345,33 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             }
             None => {
                 if new.is_some() {
-                    edit.edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size, width, align, rgb, bold, italic, family, ext });
+                    edits.push(BoxEdit { calls: b.calls.clone(), t: textedit::IDENTITY, keep: true, text: new, at: (r[0], r[1]), size, width, align, rgb, bold, italic, family, ext });
                 }
             }
         }
+        None
+    };
+    let mut preview = None;
+    if ok || set {
+        if let Some(pick) = apply(&mut edit.edits, &mut edit.added, false) {
+            edit.pick_new = pick;
+            // one box is picked at a time: a click that ended the typing may have picked a box of the page
+            if pick.is_some() {
+                edit.picked = None;
+            }
+        }
     } else if !cancel {
+        if real {
+            let (mut edits, mut added) = (edit.edits.clone(), edit.added.clone());
+            apply(&mut edits, &mut added, true);
+            preview = Some(history::Snap { edits, added, reds: edit.reds.list.clone() });
+        }
         edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false, auto });
+    }
+}
+    if edit.preview != preview {
+        edit.preview = preview;
+        ctx.request_repaint();
     }
 }
 

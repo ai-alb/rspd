@@ -187,6 +187,36 @@ impl App {
         false
     }
 
+    /// Ctrl+C / Ctrl+Insert / Ctrl+X: shortcuts are off (main.rs), so the widgets get their copy and cut from here.
+    fn copy_cut(&self, ctx: &egui::Context) {
+        ctx.input_mut(|i| {
+            let m = i.modifiers;
+            if !m.command || m.shift || m.alt {
+                return;
+            }
+            if i.key_pressed(egui::Key::C) || i.key_pressed(egui::Key::Insert) {
+                i.events.push(egui::Event::Copy);
+            } else if i.key_pressed(egui::Key::X) {
+                i.events.push(egui::Event::Cut);
+            }
+        });
+    }
+
+    /// What was copied this frame goes to the Windows clipboard (egui has no clipboard of its own here).
+    fn to_clipboard(&mut self, ctx: &egui::Context) {
+        let text = ctx.output(|o| {
+            o.commands.iter().rev().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+        });
+        if let Some(t) = text {
+            if arboard::Clipboard::new().and_then(|mut b| b.set_text(t)).is_err() {
+                self.say("The text could not be copied to the clipboard.", true);
+            }
+        }
+    }
+
     /// Ctrl+V (also Shift+Insert, as egui-winit does): in a text box it pastes text; else it adds the copied files or picture (html `paste`).
     fn paste(&mut self, ui: &egui::Ui, ctx: &egui::Context) {
         let pressed = ui.input(|i| {
@@ -595,6 +625,7 @@ impl eframe::App for App {
             self.adder.add_dropped(&ctx, dropped);
         }
         self.paste(ui, &ctx);
+        self.copy_cut(&ctx);
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
 
         self.keys(ui, &ctx);
@@ -697,6 +728,7 @@ impl eframe::App for App {
         if hovering {
             shell::drop_overlay(&ctx);
         }
+        self.to_clipboard(&ctx);
     }
 }
 

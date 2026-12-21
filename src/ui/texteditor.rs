@@ -32,6 +32,7 @@ mod rotate;
 mod scan;
 pub mod style;
 mod turnbox;
+mod typed;
 mod typing;
 mod unmix;
 mod zoom;
@@ -78,6 +79,8 @@ pub struct TextEdit {
     grip: Option<Grip>,
     /// The box whose words are being typed: index, the text so far, and whether the field still has to take the focus.
     typing: Option<Typing>,
+    /// The state as it would be after `Done`, for the live page while words are typed (s116, `typed::REAL`).
+    preview: Option<history::Snap>,
     /// The lines the OCR reader found on this page (E6b2).
     scan: Arc<Mutex<Scan>>,
     /// Black boxes (redaction R1) and their mode.
@@ -118,7 +121,7 @@ impl TextEdit {
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, moved: Default::default(), spin: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, start: None, black };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, moved: Default::default(), spin: None, pan: false, grip: None, typing: None, preview: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, start: None, black };
         let kept = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) };
         me.hist = kept.unwrap_or_else(|| Hist::new(me.snap())).with_floor();
         Some(me)
@@ -559,7 +562,17 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 remove_box(&mut shown.edits, &b.calls);
             }
         }
-        edit.live.update(&plain, &shown, thumbs);
+        if edit.typing.is_none() {
+            edit.preview = None;
+        }
+        if edit.typing.is_some() && typed::view() == typed::REAL {
+            // none yet in the first frame: the picture on screen stays
+            if let Some(p) = &edit.preview {
+                edit.live.update(&plain, p, thumbs);
+            }
+        } else {
+            edit.live.update(&plain, &shown, thumbs);
+        }
     }
     let (mut thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit, edit.layers.as_mut());
     if let Some(l) = edit.layers.as_mut() {

@@ -117,6 +117,28 @@ pub fn extent(text: &str, size: f64, width: f64, align: Align, mut advance: impl
     (left, right - left, rows)
 }
 
+/// The lines `layout` breaks `text` into at `max` (1/1000 em, 0 = no limit): per line its width and its chars, each with
+/// its place along the line and its number among the inked chars (for its colour). Same unit as `max`.
+pub fn lines(text: &str, max: f64, mut advance: impl FnMut(char) -> f64) -> Vec<(f64, Vec<(char, f64, usize)>)> {
+    let (mut out, mut ink) = (Vec::new(), 0usize);
+    for para in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let chars: Vec<char> = para.chars().map(|c| if c == '\t' { ' ' } else { c }).collect();
+        let glyphs: Vec<G> = chars.iter().enumerate().map(|(i, &c)| G { code: 0, adv: advance(c), space: c == ' ', ink: i }).collect();
+        for line in wrap(&glyphs, max) {
+            let mut x = 0.0;
+            let mut row = Vec::with_capacity(line.len());
+            for g in &line {
+                let c = chars[g.ink];
+                row.push((c, x, ink));
+                x += g.adv;
+                ink += usize::from(!c.is_whitespace());
+            }
+            out.push((x, row));
+        }
+    }
+    out
+}
+
 /// How far the cover reaches past the box on every side, in points: the edge of the old ink is soft (E6c).
 const COVER_PAD: f64 = 1.0;
 
@@ -272,6 +294,14 @@ mod tests {
         assert_eq!(extent("abcd ef", 10.0, 25.0, Align::Left, |_| 500.0), (0.0, 20.0, 2));
         assert_eq!(extent("ab", 10.0, 100.0, Align::Right, |_| 500.0), (90.0, 10.0, 1));
         assert_eq!(extent("", 10.0, 100.0, Align::Left, |_| 500.0), (0.0, 10.0, 1));
+    }
+
+    #[test]
+    fn lines_wrap_and_count_ink() {
+        let l = lines("ab cd\nef", 2500.0, |_| 1000.0);
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[0], (2000.0, vec![('a', 0.0, 0), ('b', 1000.0, 1)]));
+        assert_eq!(l[2].1[0], ('e', 0.0, 4));
     }
 
     #[test]
