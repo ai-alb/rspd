@@ -4,7 +4,7 @@ use hayro_syntax::object::{Dict, Name};
 
 use super::apply::{self, Job};
 use super::redapply::CallGlyphs;
-use super::{catalog, tint, walk, BoxEdit, TextBox};
+use super::{catalog, embedded, tint, walk, BoxEdit, TextBox};
 
 /// `BaseFont` of the first operator that draws a part of the box with `calls`.
 fn base_of(shows: &[walk::Show], fonts: &Dict<'_>, calls: &[usize]) -> Option<String> {
@@ -30,6 +30,7 @@ pub fn label(content: &[u8], fonts: &Dict<'_>, boxes: &mut [TextBox]) {
             at = range.end;
             b.calls.iter().any(|c| range.contains(c))
         });
+        b.emb = show.and_then(|s| s.font.as_deref()).and_then(|f| fonts.get::<Dict<'_>>(f)).map_or(0, |f| embedded::register(&f));
         b.rgb = show.and_then(|s| apply::fill_of(content, s)).and_then(|c| tint::rgb(&c));
     }
 }

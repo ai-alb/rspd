@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use skrifa::prelude::{FontRef, LocationRef, MetadataProvider, Size};
 
 use super::apply::Job;
-use super::{catalog, typeset};
+use super::{catalog, embedded, typeset};
 
 /// Families tried for `Auto` (family 0): the first that has the style.
 const AUTO: [&str; 3] = ["Arial", "Segoe UI", "Calibri"];
@@ -56,6 +56,13 @@ fn style_label(key: u32) -> String {
 /// The installed font of a key. Auto (family 0) takes the first of `AUTO` that has the style; a chosen family without
 /// the style is refused (no fake slant or weight, no other family).
 pub fn system_font(key: u32) -> Result<FontFile, String> {
+    // the font of a PDF is one face: the style bits say nothing
+    if let Ok(family) = u16::try_from(key / 4) {
+        if embedded::is(family) {
+            let data = embedded::data(family).ok_or("The font of the PDF is no longer held. Open the words again.")?;
+            return Ok(FontFile { data, index: 0 });
+        }
+    }
     let all = catalog::get();
     let (bold, italic) = (key & 1 != 0, key & 2 != 0);
     let face = match u16::try_from(key / 4) {

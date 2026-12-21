@@ -4,6 +4,7 @@
 #[allow(dead_code)]
 mod apply;
 pub mod catalog;
+pub mod embedded;
 #[allow(dead_code)]
 mod fontembed;
 mod find;

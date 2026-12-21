@@ -3,7 +3,7 @@
 use eframe::egui::RichText;
 
 use super::*;
-use crate::textedit::catalog;
+use crate::textedit::{catalog, embedded};
 
 /// The words being typed in a box (double click).
 #[derive(Clone)]
@@ -50,13 +50,21 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // screen pixels in one point of the page
     let k = fit.width() / plain.w.max(1.0);
     let px = (size * k).clamp(6.0, 240.0);
+    // words kept in the PDF's own font open as "as PDF" again
+    if embedded::is(family) {
+        family = 0;
+    }
     // the installed font the PDF's name means (v9.61), the fonts were read with the boxes
     let pdf_font = b.map_or("", |b| b.font.as_str());
     let named = catalog::get().matching(pdf_font).map_or(0, |m| m.family);
     // not on this PC (or no name: a scan): the installed font that looks closest to the words (v9.65)
     let mut guessed = 0;
     let mut comparing = false;
-    if family == 0 && named == 0 && which.is_none() {
+    // not installed, but in the file with every letter typed so far (v9.72)
+    let own_font = b.filter(|b| named == 0 && b.emb != 0 && (bold, italic) == style_of(&b.font) && embedded::covers(b.emb, &buf)).map_or(0, |b| b.emb);
+    if own_font != 0 {
+        guessed = own_font;
+    } else if family == 0 && named == 0 && which.is_none() {
         let asked = match (b, erase) {
             (Some(b), _) if !b.text.is_empty() => {
                 // one answer for one PDF font (v9.71): compare its largest words, whichever of its boxes is open
@@ -194,6 +202,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let all = catalog::get();
     let auto_name = if named != 0 {
         format!("As PDF: {}", all.family_name(named).unwrap_or_default())
+    } else if own_font != 0 {
+        format!("As PDF: {pdf_font} (from the file)")
     } else if guessed != 0 {
         format!("Closest: {}", all.family_name(guessed).unwrap_or_default())
     } else if pdf_font.is_empty() {
@@ -206,7 +216,14 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     } else if pdf_font.is_empty() {
         String::new()
     } else {
-        format!("In the PDF: {pdf_font}{}", if named == 0 { " (not installed)" } else { "" })
+        let why = if named != 0 || own_font != 0 {
+            ""
+        } else if b.is_some_and(|b| b.emb != 0) {
+            " (not installed; the copy in the file lacks a letter or style used here)"
+        } else {
+            " (not installed)"
+        };
+        format!("In the PDF: {pdf_font}{why}")
     };
     let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left(), panel.1)).constrain(false).show(ctx, |ui| {
         ui.set_min_size(vec2(panel.0.width(), (panel.0.bottom() - panel.1).max(0.0)));
@@ -288,6 +305,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         let shown_key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
         let ext = new.as_ref().and_then(|t| textedit::extent(shown_key, t, size, width, align));
         // the guess alone is no change: it goes with new words only
+        // a letter typed in this very frame may be one the file's font lacks
+        let guessed = if embedded::is(guessed) && !embedded::covers(guessed, new.as_deref().unwrap_or("")) { 0 } else { guessed };
         let family = if family == 0 && new.is_some() { guessed } else { family };
         match slot(&edit.edits, &b.calls) {
             Some(k) => {
