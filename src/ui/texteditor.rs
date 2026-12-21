@@ -429,7 +429,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     egui::Area::new(Id::unique("text edit area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 250));
         stage::backdrop(&painter.with_clip_rect(area), rect, fit, thumb, failed);
         let clip = painter.with_clip_rect(vis);
         let over_area = painter.with_clip_rect(area);

@@ -88,7 +88,7 @@ pub fn want_full(ctx: &egui::Context, thumbs: &mut Thumbs, full: &Arc<Page>, fit
 
 /// The dark layer over the window and the picture on it (or the line that says why there is none).
 pub fn backdrop(painter: &Painter, screen: Rect, fit: Rect, thumb: Option<Thumb>, failed: bool) {
-    painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
+    painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 250));
     painter.rect(fit, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
     match thumb {
         Some(t) => draw_thumb(painter, fit, t, 0),
@@ -111,8 +111,8 @@ pub fn dim_outside(painter: &Painter, fit: Rect, r: Rect) {
 }
 
 /// One button of the row under the caption.
-pub struct Btn {
-    pub label: &'static str,
+pub struct Btn<'a> {
+    pub label: &'a str,
     pub icon: Option<Glyph>,
     pub tip: &'static str,
     pub role: Role,

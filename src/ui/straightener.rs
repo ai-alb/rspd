@@ -123,7 +123,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
         let painter = ui.painter().clone();
         match thumb {
             Some(t) => {
-                painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
+                painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 250));
                 painter.rect(fit, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
                 draw_turned(&painter.with_clip_rect(fit), fit, t, edit.angle);
             }

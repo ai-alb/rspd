@@ -9,7 +9,8 @@ use super::straightener::{self, StraightenEdit};
 use super::texteditor::{self, TextEdit};
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
-use super::look::{self, Role};
+use super::look::Role;
+use super::stage::{self, Btn};
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::keep::Keep;
@@ -246,7 +247,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 224));
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 250));
         let clipped = painter.with_clip_rect(area);
         clipped.rect(image, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
         match thumb {
@@ -276,40 +277,43 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         let is_pdf = matches!(page.src, PageSrc::Pdf { .. });
         let row: [(&str, Option<Glyph>, &str, bool, Act); 12] = [
             ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
-            ("Prev", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
-            ("Next", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
-            ("-", None, "Zoom out (- key, or the mouse wheel over the page)", zoomed, Act::ZoomOut),
+            ("", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
+            ("", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
+            ("", Some(Glyph::Minus), "Zoom out (- key, or the mouse wheel over the page)", zoomed, Act::ZoomOut),
             (percent.as_str(), None, "Fit the page to the window (0 key)", zoomed, Act::Fit),
-            ("+", None, "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
-            ("Crop", None, "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Crop),
-            ("Split", None, "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Split),
-            ("Straighten", None, "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
-            ("Edit text", None, "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Text),
-            ("Black box", None, "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Black),
+            ("", Some(Glyph::Plus), "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
+            ("Crop", Some(Glyph::Crop), "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Crop),
+            ("Split", Some(Glyph::Cols), "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Split),
+            ("Straighten", Some(Glyph::Level), "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
+            ("Edit text", Some(Glyph::Text), "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Text),
+            ("Black box", Some(Glyph::Redact), "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Black),
             ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
         ];
-        let widths: Vec<f32> = row.iter().map(|(label, icon, ..)| look::width(ui, icon.is_some(), label).max(if icon.is_some() { 0.0 } else { 40.0 })).collect();
-        let total_w = widths.iter().sum::<f32>() + 8.0 * (row.len() - 1) as f32;
-        let mut x = screen.center().x - total_w / 2.0;
         let y = cap_y + CAPTION_H + GAP;
-        for ((label, icon, tip, enabled, act), w) in row.into_iter().zip(widths) {
-            let r = Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H));
-            if look::button(ui, r, Role::Secondary, icon, label, tip, enabled) {
-                match act {
-                    Act::Save => answer = Answer::Save,
-                    Act::Step(d) => answer = Answer::Step(d),
-                    Act::Close => answer = Answer::Close,
-                    Act::ZoomOut => button_zoom = 1.0 / STEP,
-                    Act::ZoomIn => button_zoom = STEP,
-                    Act::Fit => fit_again = true,
-                    Act::Crop => open_crop = true,
-                    Act::Split => open_split = true,
-                    Act::Straighten => open_straighten = true,
-                    Act::Text => open_text = true,
-                    Act::Black => open_black = true,
-                }
+        // groups: save | pages | zoom | page tools | content tools | close
+        let mut rest = row.into_iter();
+        let (mut groups, mut acts): (Vec<Vec<Btn>>, Vec<Act>) = (Vec::new(), Vec::new());
+        for count in [1, 2, 3, 3, 2, 1] {
+            groups.push(rest.by_ref().take(count).map(|(label, icon, tip, enabled, act)| {
+                acts.push(act);
+                Btn { label, icon, tip, role: Role::Secondary, enabled }
+            }).collect());
+        }
+        let refs: Vec<&[Btn]> = groups.iter().map(Vec::as_slice).collect();
+        if let Some(act) = stage::button_groups(ui, screen, cap_y, &refs).and_then(|k| acts.into_iter().nth(k)) {
+            match act {
+                Act::Save => answer = Answer::Save,
+                Act::Step(d) => answer = Answer::Step(d),
+                Act::Close => answer = Answer::Close,
+                Act::ZoomOut => button_zoom = 1.0 / STEP,
+                Act::ZoomIn => button_zoom = STEP,
+                Act::Fit => fit_again = true,
+                Act::Crop => open_crop = true,
+                Act::Split => open_split = true,
+                Act::Straighten => open_straighten = true,
+                Act::Text => open_text = true,
+                Act::Black => open_black = true,
             }
-            x += w + 8.0;
         }
         // a click beside the page and the buttons closes (html: the click must hit the dialog itself)
         if bg.clicked() && matches!(answer, Answer::Waiting) {
