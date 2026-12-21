@@ -17,8 +17,13 @@ use crate::model::page::Page;
 pub enum Act {
     /// Mark the selected text.
     Add(MarkKind),
-    /// Take away the picked mark (its number in the page's list).
-    Remove(usize),
+    /// Take away the picked mark and the marks under the selected text.
+    Remove,
+    /// Take away every mark of the page.
+    RemoveAll,
+    /// One step back or forward, as in the main window.
+    Undo,
+    Redo,
     /// Give the picked mark another colour (place in `COLOURS`).
     Colour(usize, u8),
 }
@@ -153,11 +158,18 @@ pub fn hit(marks: &[Mark], p: Pos2, image: Rect, rot: u16) -> Option<usize> {
     marks.iter().enumerate().rev().find(|(_, m)| m.boxes.iter().any(|b| on(m, b))).map(|(k, _)| k)
 }
 
+/// What `Remove mark` and Delete take away: the text marks under the selected lines and the picked mark.
+pub fn targets(marks: &[Mark], lines: &[[f32; 4]], picked: Option<usize>) -> Vec<usize> {
+    let mut out = mark::touching(marks, lines);
+    out.extend(picked.filter(|k| !out.contains(k)));
+    out
+}
+
 /// The MARKUP part of the side panel, from `y`. `can_add` = text is selected. Returns what the person clicked.
-pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], picked: Option<usize>) -> Option<Act> {
+pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], picked: Option<usize>, can_remove: bool, steps: (bool, bool)) -> Option<Act> {
     let painter = ui.painter().clone();
     let mut y = chrome::section(&painter, panel, y + 8.0, "MARKUP");
-    y = chrome::note(&painter, panel, y, "Select text, then mark it, or pick a shape and drag. Click a mark to pick it, Delete removes it. Marks are saved in the PDF as annotations.");
+    y = chrome::note(&painter, panel, y, "Select text or pick a shape and drag. Remove mark: the clicked mark and those under the selection. Saved in the PDF.");
     let items: Vec<PanelBtn> = MarkKind::TEXT.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: can_add }).collect();
     let (clicked, below) = chrome::row_of(ui, panel, y, &items);
     let mut act = clicked.and_then(|n| MarkKind::TEXT.get(n).copied()).map(Act::Add);
@@ -177,6 +189,27 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
         y = below;
     }
     y += 8.0;
+    let remove = [
+        PanelBtn { icon: None, label: "Remove mark", tip: "Take away the clicked mark and the marks under the selected text (Delete)", role: Role::Secondary, enabled: can_remove },
+        PanelBtn { icon: None, label: "Remove all", tip: "Take away every mark of this page. Undo brings them back", role: Role::Danger, enabled: !marks.is_empty() },
+    ];
+    let (clicked, below) = chrome::row_of(ui, panel, y, &remove);
+    act = match clicked {
+        Some(0) => Some(Act::Remove),
+        Some(_) => Some(Act::RemoveAll),
+        None => act,
+    };
+    let back = [
+        PanelBtn { icon: None, label: "Undo", tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: steps.0 },
+        PanelBtn { icon: None, label: "Redo", tip: "Make the change again (Ctrl+Y)", role: Role::Secondary, enabled: steps.1 },
+    ];
+    let (clicked, below) = chrome::row_of(ui, panel, below, &back);
+    act = match clicked {
+        Some(0) => Some(Act::Undo),
+        Some(_) => Some(Act::Redo),
+        None => act,
+    };
+    y = below + 8.0;
     // rows of colours; a click also recolours the picked mark of that kind
     // the text kinds, and the one shape that is picked or being drawn: the panel does not scroll
     let shape = picked.and_then(|k| marks.get(k)).map(|m| m.kind).filter(|k| k.is_shape()).or_else(tool).filter(|k| *k != MarkKind::Whiteout);
@@ -200,11 +233,6 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
         }
         y += 26.0;
     }
-    let (gone, below) = chrome::action(ui, panel, y, "Remove mark", "Take away the picked mark (Delete)", picked.is_some());
-    if let (true, Some(k)) = (gone, picked) {
-        act = Some(Act::Remove(k));
-    }
-    y = below;
     chrome::row(&painter, panel, y, "Marks on page", &marks.len().to_string(), None);
     act
 }

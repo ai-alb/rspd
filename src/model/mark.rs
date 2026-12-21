@@ -159,15 +159,25 @@ pub fn added(old: &Option<Marks>, mark: Mark) -> Option<Option<Marks>> {
     Some(Some(Arc::new(list)))
 }
 
-/// The list without mark `k`; `None` (outer) when there is no such mark, `Some(None)` when it was the last one.
-pub fn removed(old: &Option<Marks>, k: usize) -> Option<Option<Marks>> {
+/// The list without the marks at `gone`; `None` (outer) when none of them exists, `Some(None)` when no mark is left.
+pub fn without(old: &Option<Marks>, gone: &[usize]) -> Option<Option<Marks>> {
     let old = old.as_ref()?;
-    if k >= old.len() {
+    let list: Vec<Mark> = old.iter().enumerate().filter(|(k, _)| !gone.contains(k)).map(|(_, m)| m.clone()).collect();
+    if list.len() == old.len() {
         return None;
     }
-    let mut list: Vec<Mark> = (**old).clone();
-    list.remove(k);
     Some(if list.is_empty() { None } else { Some(Arc::new(list)) })
+}
+
+/// The text marks (not shapes) under the selected lines `lines`. A mark is under a line when they overlap sideways and by
+/// half the height of the lower one, so the marks of the neighbour lines do not count.
+pub fn touching(marks: &[Mark], lines: &[[f32; 4]]) -> Vec<usize> {
+    let under = |b: &[f32; 4], l: &[f32; 4]| {
+        let w = b[2].min(l[2]) - b[0].max(l[0]);
+        let h = b[3].min(l[3]) - b[1].max(l[1]);
+        w > 0.0 && h > 0.0 && h >= 0.5 * (b[3] - b[1]).min(l[3] - l[1])
+    };
+    marks.iter().enumerate().filter(|(_, m)| !m.kind.is_shape() && m.boxes.iter().any(|b| lines.iter().any(|l| under(b, l)))).map(|(k, _)| k).collect()
 }
 
 #[cfg(test)]
@@ -200,10 +210,27 @@ mod tests {
     #[test]
     fn remove_the_last_one_leaves_none() {
         let list = added(&None, one(MarkKind::StrikeOut)).unwrap();
-        assert_eq!(removed(&list, 1), None);
-        assert_eq!(removed(&list, 0), Some(None));
+        assert_eq!(without(&list, &[1]), None);
+        assert_eq!(without(&list, &[]), None);
+        assert_eq!(without(&list, &[0]), Some(None));
         let two = added(&list, one(MarkKind::Underline)).unwrap();
-        let left = removed(&two, 0).unwrap().unwrap();
+        let left = without(&two, &[0]).unwrap().unwrap();
         assert_eq!(left[0].kind, MarkKind::Underline);
+        assert_eq!(without(&two, &[0, 1]), Some(None));
+    }
+
+    #[test]
+    fn touching_takes_the_marks_under_the_selected_lines_only() {
+        let mark = |kind, b| Mark { kind, colour: 0, boxes: vec![b] };
+        let marks = [
+            mark(MarkKind::Highlight, [0.1, 0.10, 0.5, 0.13]),
+            // the next line, its box reaching a little into the first
+            mark(MarkKind::Underline, [0.1, 0.128, 0.5, 0.158]),
+            mark(MarkKind::Rectangle, [0.0, 0.0, 1.0, 1.0]),
+        ];
+        assert_eq!(touching(&marks, &[[0.2, 0.10, 0.3, 0.13]]), vec![0]);
+        assert_eq!(touching(&marks, &[[0.0, 0.0, 1.0, 0.13], [0.0, 0.128, 1.0, 0.158]]), vec![0, 1]);
+        assert!(touching(&marks, &[[0.6, 0.10, 0.9, 0.13]]).is_empty());
+        assert!(touching(&marks, &[]).is_empty());
     }
 }

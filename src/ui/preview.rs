@@ -1,6 +1,7 @@
 //! The page preview: one big page over a dark layer between a top bar (Close, name, page arrows, tool tabs, Save image), a
 //! side panel (facts of the page) and a bottom strip (hint, zoom): `chrome.rs`. Esc and a click beside the
 //! page close it, Left and Right step. (html `dialog.pv`, 849-882, CSS 217-219.)
+//! Over 500 lines: one frame of the window shares its answer, selection and picked mark (a split is its own slice).
 
 use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
@@ -82,6 +83,8 @@ pub enum Answer {
     Text(Option<std::sync::Arc<crate::textedit::TextEdits>>),
     /// Marks changed (v9.79): the marks of the page, `None` = none.
     Marks(Option<Marks>),
+    /// The Undo button (`true`) or Redo button (`false`) of the panel.
+    History(bool),
 }
 
 /// Empty room between the page and the bars / the panel.
@@ -156,7 +159,7 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, steps: (bool, bool), view: &mut PvView) -> Answer {
     // the crop tool takes the whole window while it is open
     if let Some(edit) = view.crop.as_mut() {
         return match cropper::show(ctx, thumbs, item, edit) {
@@ -322,19 +325,27 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
                 }
                 (true, false)
             }
-            None => select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area),
+            None => {
+                // a right click picks the mark under it, for Remove mark in the menu
+                if marks_on && bg.secondary_clicked() {
+                    picked = bg.interact_pointer_pos().filter(|p| area.contains(*p) && image.contains(*p)).and_then(|p| pvmarks::hit(pvmarks::list(page), p, image, item.rot));
+                }
+                let removable = marks_on && !pvmarks::targets(pvmarks::list(page), &select.line_boxes(), picked).is_empty();
+                select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area, removable)
+            }
         };
         if marks_on {
             // a click picks the mark under it, a click elsewhere drops the pick; Delete removes it
             if bg.clicked() {
                 picked = bg.interact_pointer_pos().filter(|p| area.contains(*p) && image.contains(*p)).and_then(|p| pvmarks::hit(pvmarks::list(page), p, image, item.rot));
             }
-            if let Some(k) = picked {
-                if ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)) {
-                    if let Some(left) = mark::removed(&page.marks, k) {
-                        answer = Answer::Marks(left);
-                        picked = None;
-                    }
+            // Delete, or Remove mark in the right click menu
+            let gone = pvmarks::targets(pvmarks::list(page), &select.line_boxes(), picked);
+            let asked = select.take_unmark() || (!gone.is_empty() && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)));
+            if asked {
+                if let Some(left) = mark::without(&page.marks, &gone) {
+                    answer = Answer::Marks(left);
+                    picked = None;
                 }
             }
         }
@@ -396,13 +407,25 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             let under = select.panel(ui, ctx, panel, below + 8.0, page);
             if marks_on {
                 let boxes = select.line_boxes();
-                let act = match pvmarks::panel(ui, panel, under, !boxes.is_empty(), pvmarks::list(page), picked) {
+                let gone = pvmarks::targets(pvmarks::list(page), &boxes, picked);
+                let act = match pvmarks::panel(ui, panel, under, !boxes.is_empty(), pvmarks::list(page), picked, !gone.is_empty(), steps) {
                     Some(Act::Add(kind)) => Some(kind),
-                    Some(Act::Remove(k)) => {
-                        if let (Some(left), true) = (mark::removed(&page.marks, k), matches!(answer, Answer::Waiting)) {
+                    Some(Act::Remove) => {
+                        if let (Some(left), true) = (mark::without(&page.marks, &gone), matches!(answer, Answer::Waiting)) {
                             answer = Answer::Marks(left);
                             picked = None;
                         }
+                        None
+                    }
+                    Some(Act::RemoveAll) => {
+                        if matches!(answer, Answer::Waiting) {
+                            answer = Answer::Marks(None);
+                            picked = None;
+                        }
+                        None
+                    }
+                    Some(a @ (Act::Undo | Act::Redo)) => {
+                        answer = Answer::History(matches!(a, Act::Undo));
                         None
                     }
                     Some(Act::Colour(k, c)) => {

@@ -13,6 +13,7 @@ use super::App;
 use crate::export::imgs::{self, Format};
 use crate::export::names;
 use crate::export::render::{self, Settings};
+use crate::keys::{self, Act};
 use crate::model::crop::Crop;
 use crate::model::edit;
 use crate::model::keep::Keep;
@@ -46,12 +47,23 @@ impl App {
     /// Once a frame: the window, if open.
     pub(super) fn show_preview(&mut self, ctx: &egui::Context) {
         let Some(i) = self.preview else { return };
+        // Ctrl+Z / Ctrl+Y first: the frame then shows the list as it is after the step
+        let i = match self.history_key(ctx) {
+            Some(back) => {
+                self.preview_history(back);
+                ctx.request_repaint();
+                let Some(now) = self.preview else { return };
+                now
+            }
+            None => i,
+        };
         let len = self.items.len();
         if i >= len {
             self.close_preview();
             return;
         }
-        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some(), &mut self.pv_view) {
+        let steps = (self.history.can_undo(), self.history.can_redo());
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some(), steps, &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {
@@ -70,6 +82,58 @@ impl App {
             Answer::Straighten(skew) => self.apply_straighten(i, skew),
             Answer::Text(edits) => self.apply_text(i, edits),
             Answer::Marks(marks) => self.apply_marks(i, marks),
+            Answer::History(back) => {
+                self.preview_history(back);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Ctrl+Z (`Some(true)`), Ctrl+Y or Ctrl+Shift+Z (`Some(false)`) in the preview. Not while a tool is open (the text tool
+    /// has its own history), a menu is open or a field has the keys.
+    fn history_key(&self, ctx: &egui::Context) -> Option<bool> {
+        let v = &self.pv_view;
+        if v.crop.is_some() || v.split.is_some() || v.straighten.is_some() || v.text.is_some() || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+            return None;
+        }
+        ctx.input(|i| {
+            let m = i.modifiers;
+            if !m.command {
+                None
+            } else if !m.shift && keys::hit(i, self.keys.get(Act::Undo)) {
+                Some(true)
+            } else if (m.shift && i.key_pressed(egui::Key::Z)) || keys::hit(i, self.keys.get(Act::Redo)) {
+                Some(false)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Undo (`back`) or redo with the preview open: the same steps as in the main window. The preview goes to the first card
+    /// that changed, so the change is seen.
+    fn preview_history(&mut self, back: bool) {
+        let Some(i) = self.preview else { return };
+        let before: Vec<(u64, u16)> = self.items.iter().map(|it| (it.page.id, it.rot)).collect();
+        if back {
+            self.undo();
+        } else {
+            self.redo();
+        }
+        let first = self.items.iter().zip(&before).position(|(it, b)| (it.page.id, it.rot) != *b);
+        let Some(at) = first.or_else(|| (self.items.len() != before.len()).then(|| self.items.len().min(before.len()))) else { return };
+        if self.items.is_empty() {
+            self.close_preview();
+            return;
+        }
+        let to = at.min(self.items.len() - 1);
+        self.preview = Some(to);
+        if to != i {
+            self.pv_view = PvView::default();
+        } else {
+            // the page is another one now: read its words again, keep the zoom
+            self.pv_view.select = None;
+            self.pv_view.mark = None;
         }
     }
 

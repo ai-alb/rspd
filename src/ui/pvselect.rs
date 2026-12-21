@@ -62,6 +62,8 @@ pub struct Select {
     why: Option<&'static str>,
     /// A mark asked in the right click menu, not taken yet (v9.79).
     ask: Option<MarkKind>,
+    /// Remove mark was clicked in the right click menu, not taken yet.
+    unmark: bool,
 }
 
 impl Select {
@@ -75,7 +77,7 @@ impl Select {
         } else {
             None
         };
-        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why, ask: None }
+        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why, ask: None, unmark: false }
     }
 
     /// Starts reading the words of the page the first time.
@@ -109,6 +111,11 @@ impl Select {
     /// The mark asked in the right click menu since the last call.
     pub fn take_mark(&mut self) -> Option<MarkKind> {
         self.ask.take()
+    }
+
+    /// True once after Remove mark in the right click menu.
+    pub fn take_unmark(&mut self) -> bool {
+        std::mem::take(&mut self.unmark)
     }
 
     /// The selection as one box per line (left, top, right, bottom, fractions of the page as stored); empty with no selection.
@@ -168,7 +175,7 @@ impl Select {
     /// Mouse and keys over the page, and the highlight. `image` = the page on screen, `rot` = the turn of the card.
     /// Returns (a selection drag is going on, the pointer is over words): the page is not panned in the first case and shows
     /// no hand in the second.
-    pub fn interact(&mut self, ctx: &egui::Context, bg: &Response, clip: &Painter, image: Rect, rot: u16, area: Rect) -> (bool, bool) {
+    pub fn interact(&mut self, ctx: &egui::Context, bg: &Response, clip: &Painter, image: Rect, rot: u16, area: Rect, removable: bool) -> (bool, bool) {
         let Some(chs) = self.text() else { return (false, false) };
         let rects: Vec<Rect> = chs.iter().map(|c| rect_of(c, image, rot)).collect();
         let inside = |p: Pos2| area.contains(p) && image.contains(p);
@@ -220,6 +227,7 @@ impl Select {
         let mut all = false;
         let mut ask: Option<MarkKind> = None;
         let markable = self.why.is_none() && have.is_some();
+        let mut unmark = false;
         bg.context_menu(|ui| {
             if ui.add_enabled(have.is_some(), egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
                 if let Some(t) = &have {
@@ -238,7 +246,12 @@ impl Select {
                     ui.close();
                 }
             }
+            if ui.add_enabled(removable, egui::Button::new("Remove mark").shortcut_text("Delete")).clicked() {
+                unmark = true;
+                ui.close();
+            }
         });
+        self.unmark |= unmark;
         if ask.is_some() {
             self.ask = ask;
         }
