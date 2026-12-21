@@ -6,9 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{self, pos2, Align2, Color32, CursorIcon, Id, Key, Order, Rect, Sense, Stroke, StrokeKind};
 
-use super::glyph::Glyph;
-use super::look::Role;
-use super::stage::{self, Btn};
+use super::chrome;
+use super::stage;
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::keep::Keep;
@@ -176,7 +175,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
     }
     let region = pic_region.map_or_else(|| Rg::of_keep(&kept_part), Rg::of_crop);
     let screen = ctx.content_rect();
-    let (fit, cap_y) = stage::layout(ctx, fwf, fhf);
+    let (fit, zones) = chrome::tool_layout(ctx, fwf, fhf);
     let scale = (fit.width() / fwf.max(1.0)).max(1e-6);
 
     let (thumb, failed) = stage::want_full(ctx, thumbs, &full, fit);
@@ -267,7 +266,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
             None if edit.pdf => "This page is too small to split.".to_owned(),
             None => "This picture is too small to split.".to_owned(),
         };
-        stage::caption(&painter, screen, cap_y, caption);
+        let frame = chrome::tool_frame(ui, &zones, page.name(), 2, "Press or drag on the page to move the line. Enter applies, Esc cancels.", "Cut this page in two pages.");
+        let panel = frame.panel;
+        let y = chrome::note(&painter, panel, frame.y, &caption);
 
         let (cut, first_label) = if edit.vertical {
             ("Cut: left | right", if edit.reverse { "First: right" } else { "First: left" })
@@ -282,33 +283,35 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
             "Cut the picture in two pages (Enter). The pixels outside each half are gone from that page."
         };
         let mode_tip = if edit.remove { "Remove mode: the other half is deleted from each page. Click for hide mode" } else { "Hide mode: the other half stays in the file, hidden. Click for remove mode" };
-        // (action, button): 0 line direction, 1 first page, 2 auto fold, 3 apply, 4 cancel, 5 mode
-        let mut acts: Vec<u8> = vec![0, 1, 2];
-        let mut row: Vec<Btn> = vec![
-            Btn { label: cut, icon: None, tip: "Switch between a vertical and a horizontal line", role: Role::Secondary, enabled: true },
-            Btn { label: first_label, icon: None, tip: "Which half becomes the earlier page (right to left books: the other one)", role: Role::Secondary, enabled: true },
-            Btn { label: if running { "Finding\u{2026}" } else { "Auto fold" }, icon: None, tip: "Put the line on the fold between the two pages, where the scan is emptiest", role: Role::Secondary, enabled: !running },
-        ];
-        if edit.pdf {
-            acts.push(5);
-            row.push(Btn { label: if edit.remove { "Mode: Remove" } else { "Mode: Hide" }, icon: None, tip: mode_tip, role: Role::Secondary, enabled: true });
+        let (clicked, y) = chrome::action(ui, panel, y, cut, "Switch between a vertical and a horizontal line", true);
+        if clicked {
+            flip = true;
         }
-        acts.push(3);
-        row.push(Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: split.is_some() });
-        acts.push(4);
-        row.push(Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the split tool, nothing changes (Esc)", role: Role::Secondary, enabled: true });
-        match stage::button_row(ui, screen, cap_y, &row).and_then(|i| acts.get(i).copied()) {
-            Some(0) => flip = true,
-            Some(1) => edit.reverse = !edit.reverse,
-            Some(2) => start_fold = true,
-            Some(5) => flip_mode = true,
-            Some(3) => {
+        let (clicked, y) = chrome::action(ui, panel, y, first_label, "Which half becomes the earlier page (right to left books: the other one)", true);
+        if clicked {
+            edit.reverse = !edit.reverse;
+        }
+        let (clicked, y) = chrome::action(ui, panel, y, if running { "Finding\u{2026}" } else { "Auto fold" }, "Put the line on the fold between the two pages, where the scan is emptiest", !running);
+        if clicked {
+            start_fold = true;
+        }
+        if edit.pdf {
+            let (clicked, _) = chrome::action(ui, panel, y, if edit.remove { "Mode: Remove" } else { "Mode: Hide" }, mode_tip, true);
+            if clicked {
+                flip_mode = true;
+            }
+        }
+        match chrome::foot(ui, panel, apply_tip, split.is_some()) {
+            Some(true) => {
                 if let Some(c) = split {
                     outcome = c.outcome();
                 }
             }
-            Some(_) => outcome = Outcome::Cancel,
+            Some(false) => outcome = Outcome::Cancel,
             None => {}
+        }
+        if frame.leave {
+            outcome = Outcome::Cancel;
         }
     });
     if flip {

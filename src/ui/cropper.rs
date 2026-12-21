@@ -7,9 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-use super::glyph::Glyph;
-use super::look::Role;
-use super::stage::{self, Btn};
+use super::chrome;
+use super::stage;
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::keep::Keep;
@@ -216,7 +215,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
     }
     let screen = ctx.content_rect();
     // the picture as it is stored, not turned: the crop is in its pixels
-    let (fit, cap_y) = stage::layout(ctx, fwf, fhf);
+    let (fit, zones) = chrome::tool_layout(ctx, fwf, fhf);
     let scale = fit.width() / fwf.max(1.0);
 
     let (thumb, failed) = stage::want_full(ctx, thumbs, &full, fit);
@@ -289,7 +288,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
             let (cw, ch) = crop.map_or((fw, fh), |c| (c.w, c.h));
             format!("Crop: keep {cw} \u{d7} {ch} px of {fw} \u{d7} {fh}. Drag an edge, a corner or the inside.{}", edit.note.unwrap_or(""))
         };
-        stage::caption(&painter, screen, cap_y, caption);
+        let frame = chrome::tool_frame(ui, &zones, page.name(), 1, "Drag an edge, a corner or the inside of the rectangle. Enter applies, Esc cancels.", "Keep only a part of this page.");
+        let panel = frame.panel;
+        let mut y = chrome::note(&painter, panel, frame.y, &caption);
         let apply_tip = if edit.pdf && edit.picture {
             "Draw the page as a picture and keep only the rectangle of it (Enter). The text of the page is lost and everything outside the rectangle is gone. Takes a moment."
         } else if edit.pdf && edit.remove {
@@ -315,27 +316,30 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         } else {
             "Mode: Hide"
         };
-        // (action, button): 0 apply, 1 auto trim, 2 whole, 3 cancel, 4 mode
-        let mut acts: Vec<u8> = vec![0];
-        let mut btns: Vec<Btn> = vec![Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: true }];
         if edit.pdf {
-            acts.push(4);
-            btns.push(Btn { label: mode_label, icon: None, tip: mode_tip, role: Role::Secondary, enabled: true });
+            let (clicked, ny) = chrome::action(ui, panel, y, mode_label, mode_tip, true);
+            if clicked {
+                edit.next_mode();
+            }
+            y = ny;
         } else {
-            acts.push(1);
-            btns.push(Btn { label: if running { "Finding\u{2026}" } else { "Auto trim" }, icon: None, tip: trim_tip, role: Role::Secondary, enabled: !running });
+            let (clicked, ny) = chrome::action(ui, panel, y, if running { "Finding\u{2026}" } else { "Auto trim" }, trim_tip, !running);
+            if clicked {
+                start_trim = true;
+            }
+            y = ny;
         }
-        acts.push(2);
-        btns.push(Btn { label: if edit.pdf { "Whole page" } else { "Whole picture" }, icon: None, tip: "Put the rectangle on the whole page; Apply then removes the crop", role: Role::Secondary, enabled: true });
-        acts.push(3);
-        btns.push(Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the crop tool, nothing changes (Esc)", role: Role::Secondary, enabled: true });
-        match stage::button_row(ui, screen, cap_y, &btns).and_then(|i| acts.get(i).copied()) {
-            Some(0) => outcome = if edit.pdf { apply_pdf(edit, keep) } else { Outcome::Apply(crop) },
-            Some(1) => start_trim = true,
-            Some(2) => edit.whole(fwf, fhf),
-            Some(4) => edit.next_mode(),
-            Some(_) => outcome = Outcome::Cancel,
+        let (clicked, _) = chrome::action(ui, panel, y, if edit.pdf { "Whole page" } else { "Whole picture" }, "Put the rectangle on the whole page; Apply then removes the crop", true);
+        if clicked {
+            edit.whole(fwf, fhf);
+        }
+        match chrome::foot(ui, panel, apply_tip, true) {
+            Some(true) => outcome = if edit.pdf { apply_pdf(edit, keep) } else { Outcome::Apply(crop) },
+            Some(false) => outcome = Outcome::Cancel,
             None => {}
+        }
+        if frame.leave {
+            outcome = Outcome::Cancel;
         }
     });
     if start_trim && !running {

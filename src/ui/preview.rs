@@ -303,7 +303,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             chrome::Tab { icon: Glyph::Text, label: "Edit text", tip: if text_ok { "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text" } else { text_off }, enabled: text_ok, on: false },
             chrome::Tab { icon: Glyph::Redact, label: "Black box", tip: if text_ok { "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file" } else { text_off }, enabled: text_ok, on: false },
         ];
-        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs };
+        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs, tool: false };
         match chrome::top_bar(ui, &zones, &top) {
             Some(TopAct::Close) => answer = Answer::Close,
             Some(TopAct::Prev) => answer = Answer::Step(-1),
@@ -317,7 +317,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             Some(TopAct::Tab(_)) | None => {}
         }
         let hint = if zoomed { "Drag the page to move it. Wheel or + / - zooms, 0 fits the page." } else { "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes." };
-        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed };
+        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, zoom: true };
         match chrome::strip(ui, &zones, &strip) {
             Some(StripAct::Out) => button_zoom = 1.0 / STEP,
             Some(StripAct::In) => button_zoom = STEP,

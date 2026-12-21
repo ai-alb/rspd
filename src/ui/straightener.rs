@@ -5,10 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{self, pos2, vec2, Color32, Id, Key, Order, Rect, Sense, Stroke, StrokeKind};
 
-use super::glyph::Glyph;
-use super::look::Role;
+use super::chrome;
 use super::slider;
-use super::stage::{self, Btn};
+use super::stage;
 use super::theme;
 use crate::io::skew::{self, Skew};
 use crate::model::page::{Item, Page, PageSrc};
@@ -52,9 +51,6 @@ pub enum Outcome {
     Apply(i16),
 }
 
-/// Height of the slider row between the caption and the buttons.
-const SLIDER_ROW: f32 = 34.0;
-
 /// The picture box `fit` turned clockwise by `angle` degrees about its centre (the canvas keeps its size, like the export).
 fn draw_turned(painter: &egui::Painter, fit: Rect, img: Thumb, angle: f32) {
     let (s, c) = angle.to_radians().sin_cos();
@@ -96,7 +92,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
         return Outcome::Cancel;
     };
     let screen = ctx.content_rect();
-    let (fit, cap_y) = stage::layout_extra(ctx, fw, fh, SLIDER_ROW);
+    let (fit, zones) = chrome::tool_layout(ctx, fw, fh);
     let (thumb, failed) = stage::want_full(ctx, thumbs, &plain, fit);
 
     // the answer of the automatic finder, once
@@ -130,31 +126,35 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut St
             None => stage::backdrop(&painter, rect, fit, None, failed),
         }
         draw_grid(&painter.with_clip_rect(fit), fit);
-        let caption = format!("Straighten: turn {:+.2}\u{b0} (plus = clockwise). Move the slider until the lines of text follow the grid.{}", edit.angle, edit.note.unwrap_or(""));
-        stage::caption(&painter, screen, cap_y, caption);
-
-        let slider = Rect::from_center_size(pos2(screen.center().x, cap_y + stage::CAPTION_H + 14.0), vec2(420.0, 22.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(slider), |ui| {
-            ui.horizontal(|ui| {
-                slider::angle(ui, &mut edit.angle, skew::MAX_MANUAL, 340.0);
-                ui.add_space(8.0);
-                ui.add(egui::DragValue::new(&mut edit.angle).range(-skew::MAX_MANUAL..=skew::MAX_MANUAL).speed(0.05).fixed_decimals(2).suffix("\u{b0}"));
-            });
+        let caption = format!("Turn {:+.2}\u{b0} (plus = clockwise).{}", edit.angle, edit.note.unwrap_or(""));
+        let frame = chrome::tool_frame(ui, &zones, page.name(), 3, "Move the slider until the lines of text follow the grid. Enter applies, Esc cancels.", "Turn a tilted scan straight.");
+        let panel = frame.panel;
+        let mut y = chrome::note(&painter, panel, frame.y, &caption);
+        let track = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(panel.width() - 32.0, 22.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(track), |ui| {
+            slider::angle(ui, &mut edit.angle, skew::MAX_MANUAL, track.width());
         });
-
-        let row = [
-            Btn { label: if running { "Finding\u{2026}" } else { "Auto" }, icon: None, tip: "Find the tilt of the lines of text and set the angle (up to 5 degrees)", role: Role::Secondary, enabled: !running },
-            Btn { label: "Reset", icon: None, tip: "Angle 0: the picture is not turned", role: Role::Secondary, enabled: edit.angle != 0.0 },
-            Btn { label: "Apply", icon: Some(Glyph::Check), tip: "Turn the page by this angle (Enter). A picture is resampled once when you export.", role: Role::Primary, enabled: true },
-            Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the straighten tool, nothing changes (Esc)", role: Role::Secondary, enabled: true },
-        ];
-        // one row lower than the caption: the slider sits between
-        match stage::button_row(ui, screen, cap_y + SLIDER_ROW, &row) {
-            Some(0) => start_auto = true,
-            Some(1) => reset = true,
-            Some(2) => outcome = Outcome::Apply(crate::straighten::centi(edit.angle)),
-            Some(_) => outcome = Outcome::Cancel,
+        y += 32.0;
+        let value = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(panel.width() - 32.0, 28.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(value), |ui| {
+            ui.add(egui::DragValue::new(&mut edit.angle).range(-skew::MAX_MANUAL..=skew::MAX_MANUAL).speed(0.05).fixed_decimals(2).suffix("\u{b0}"));
+        });
+        y += 44.0;
+        let (clicked, y) = chrome::action(ui, panel, y, if running { "Finding\u{2026}" } else { "Auto" }, "Find the tilt of the lines of text and set the angle (up to 5 degrees)", !running);
+        if clicked {
+            start_auto = true;
+        }
+        let (clicked, _) = chrome::action(ui, panel, y, "Reset", "Angle 0: the picture is not turned", edit.angle != 0.0);
+        if clicked {
+            reset = true;
+        }
+        match chrome::foot(ui, panel, "Turn the page by this angle (Enter). A picture is resampled once when you export.", true) {
+            Some(true) => outcome = Outcome::Apply(crate::straighten::centi(edit.angle)),
+            Some(false) => outcome = Outcome::Cancel,
             None => {}
+        }
+        if frame.leave {
+            outcome = Outcome::Cancel;
         }
     });
     if reset {

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
-use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
+use eframe::egui::{pos2, vec2, Align2, Color32, Context, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use super::glyph::{self, Glyph};
 use super::look::{self, Role};
@@ -133,6 +133,8 @@ pub struct Top<'a> {
     pub can_next: bool,
     pub can_save: bool,
     pub tabs: &'a [Tab<'a>],
+    /// A tool is open: Cancel instead of Close, no page arrows, no Save image.
+    pub tool: bool,
 }
 
 /// What the person clicked in the top bar.
@@ -192,8 +194,9 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
     let mut out = None;
 
     let x0 = bar.left() + 12.0;
-    let cw = ghost_w(ui, true, "Close");
-    if ghost(ui, Rect::from_center_size(pos2(x0 + cw / 2.0, cy), vec2(cw, BTN)), Some(Glyph::X), "Close", "Close the preview (Esc)", true) {
+    let (close, close_tip) = if top.tool { ("Cancel", "Leave the tool, nothing changes (Esc)") } else { ("Close", "Close the preview (Esc)") };
+    let cw = ghost_w(ui, true, close);
+    if ghost(ui, Rect::from_center_size(pos2(x0 + cw / 2.0, cy), vec2(cw, BTN)), Some(Glyph::X), close, close_tip, true) {
         out = Some(TopAct::Close);
     }
     let div = x0 + cw + 10.0;
@@ -207,24 +210,27 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
         painter.galley(pos2(tx, cy + 2.0), place, theme::MUTED);
     }
     let px = tx + TITLE_W + 6.0;
-    if ghost(ui, Rect::from_min_size(pos2(px, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Prev), "", "Previous page (Left arrow)", top.can_prev) {
-        out = Some(TopAct::Prev);
-    }
-    if ghost(ui, Rect::from_min_size(pos2(px + BTN + 2.0, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Next), "", "Next page (Right arrow)", top.can_next) {
-        out = Some(TopAct::Next);
-    }
-    let left_end = px + 2.0 * BTN + 2.0;
-
-    let sw = look::width(ui, true, "Save image");
-    let save = Rect::from_min_size(pos2(bar.right() - 12.0 - sw, cy - look::HEIGHT / 2.0), vec2(sw, look::HEIGHT));
-    if look::button(ui, save, Role::Secondary, Some(Glyph::Download), "Save image", "Save this page as an image (Export settings format and sharpness)", top.can_save) {
-        out = Some(TopAct::Save);
-    }
+    let (left_end, save_left) = if top.tool {
+        (tx + TITLE_W, bar.right() - 12.0)
+    } else {
+        if ghost(ui, Rect::from_min_size(pos2(px, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Prev), "", "Previous page (Left arrow)", top.can_prev) {
+            out = Some(TopAct::Prev);
+        }
+        if ghost(ui, Rect::from_min_size(pos2(px + BTN + 2.0, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Next), "", "Next page (Right arrow)", top.can_next) {
+            out = Some(TopAct::Next);
+        }
+        let sw = look::width(ui, true, "Save image");
+        let save = Rect::from_min_size(pos2(bar.right() - 12.0 - sw, cy - look::HEIGHT / 2.0), vec2(sw, look::HEIGHT));
+        if look::button(ui, save, Role::Secondary, Some(Glyph::Download), "Save image", "Save this page as an image (Export settings format and sharpness)", top.can_save) {
+            out = Some(TopAct::Save);
+        }
+        (px + 2.0 * BTN + 2.0, save.left())
+    };
 
     let mut labels = true;
     let mut total = group_w(ui, top.tabs, true);
     let mut x = (bar.center().x - total / 2.0).max(left_end + 24.0);
-    if x + total > save.left() - 24.0 {
+    if x + total > save_left - 24.0 {
         labels = false;
         total = group_w(ui, top.tabs, false);
         x = (bar.center().x - total / 2.0).max(left_end + 12.0);
@@ -251,6 +257,8 @@ pub struct Strip<'a> {
     pub can_out: bool,
     pub can_in: bool,
     pub can_fit: bool,
+    /// Show the zoom controls (the tools have none).
+    pub zoom: bool,
 }
 
 /// What the person clicked in the bottom strip.
@@ -268,6 +276,12 @@ pub fn strip(ui: &mut Ui, z: &Zones, s: &Strip) -> Option<StripAct> {
     let bar = z.strip;
     let cy = bar.center().y;
     let mut out = None;
+    if !s.zoom {
+        let painter = ui.painter();
+        let hint = one_line(painter, s.hint, theme::regular(12.5), theme::MUTED, bar.width() - 32.0);
+        painter.galley(pos2(bar.left() + 16.0, cy - hint.size().y / 2.0), hint, theme::MUTED);
+        return None;
+    }
     let fw = ghost_w(ui, true, "Fit");
     let fit_x = bar.right() - 12.0 - fw;
     let plus_x = fit_x - 6.0 - SMALL_W;
@@ -315,4 +329,91 @@ pub fn row(painter: &Painter, panel: Rect, y: f32, name: &str, value: &str, colo
     let g = one_line(painter, value, theme::regular(13.0), colour, panel.width() - 32.0 - 80.0);
     painter.galley(pos2(panel.right() - 16.0 - g.size().x, y), g, colour);
     y + 26.0
+}
+
+/// The zones of a tool: the side panel is always there, because Apply and Cancel live in it.
+pub fn tool_zones(screen: Rect) -> Zones {
+    let top = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + TOP_H));
+    let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STRIP_H), screen.max);
+    let panel = Rect::from_min_max(pos2((screen.right() - PANEL_W).max(screen.left()), top.bottom()), pos2(screen.right(), strip.top()));
+    let area = Rect::from_min_max(pos2(screen.left(), top.bottom()), pos2(panel.left(), strip.top()));
+    Zones { top, strip, panel: Some(panel), area }
+}
+
+/// Where a picture of `w` x `h` goes in a tool: as large as fits in the area with the margin, centred. Returns the box and the zones.
+pub fn tool_layout(ctx: &Context, w: f32, h: f32) -> (Rect, Zones) {
+    const MARGIN: f32 = 28.0;
+    let z = tool_zones(ctx.content_rect());
+    let avail = vec2((z.area.width() - 2.0 * MARGIN).max(1.0), (z.area.height() - 2.0 * MARGIN).max(1.0));
+    let k = (avail.x / w.max(1.0)).min(avail.y / h.max(1.0));
+    let fit = Rect::from_center_size(z.area.center(), vec2((w * k).max(1.0), (h * k).max(1.0)));
+    (fit, z)
+}
+
+/// The tabs of the top bar while tool `current` (1 = Crop ... 5 = Black box) is open: it is blue, View leaves the tool,
+/// the others wait until the tool is applied or cancelled.
+pub fn tool_tabs(current: usize) -> Vec<Tab<'static>> {
+    const ALL: [(Glyph, &str); 6] = [(Glyph::Expand, "View"), (Glyph::Crop, "Crop"), (Glyph::Cols, "Split"), (Glyph::Level, "Straighten"), (Glyph::Text, "Edit text"), (Glyph::Redact, "Black box")];
+    ALL.iter()
+        .enumerate()
+        .map(|(i, &(icon, label))| {
+            let tip = if i == 0 { "Leave the tool, nothing changes" } else if i == current { "The tool that is open" } else { "Apply or cancel the open tool first" };
+            Tab { icon, label, tip, enabled: i == 0 || i == current, on: i == current }
+        })
+        .collect()
+}
+
+/// What `tool_frame` hands back.
+pub struct ToolFrame {
+    /// The person left the tool with Cancel or the View tab.
+    pub leave: bool,
+    pub panel: Rect,
+    /// Where the options in the panel start.
+    pub y: f32,
+}
+
+/// Frame of a tool window: bars over the page, hint in the strip, the tool's name and what it does at the top of the panel.
+/// Draw it after the picture and what is drawn on it.
+pub fn tool_frame(ui: &mut Ui, z: &Zones, page_name: &str, current: usize, hint: &str, about: &str) -> ToolFrame {
+    let painter = ui.painter().clone();
+    paint_frame(&painter, z);
+    let name = ["View", "Crop", "Split", "Straighten", "Edit text", "Black box"].get(current).copied().unwrap_or("Tool");
+    let tabs = tool_tabs(current);
+    let top = Top { title: page_name, place: format!("{name} tool"), can_prev: false, can_next: false, can_save: false, tabs: &tabs, tool: true };
+    let leave = matches!(top_bar(ui, z, &top), Some(TopAct::Close | TopAct::Tab(0)));
+    strip(ui, z, &Strip { hint, percent: String::new(), can_out: false, can_in: false, can_fit: false, zoom: false });
+    let panel = z.panel.unwrap_or(z.area);
+    let y = panel_head(&painter, panel, name, about);
+    ToolFrame { leave, panel, y }
+}
+
+/// Cancel and Apply side by side at the foot of the panel. `Some(true)` = Apply, `Some(false)` = Cancel.
+pub fn foot(ui: &mut Ui, panel: Rect, apply_tip: &str, apply_ok: bool) -> Option<bool> {
+    const H: f32 = 38.0;
+    let w = (panel.width() - 32.0 - 8.0) / 2.0;
+    let y = panel.bottom() - 16.0 - H;
+    let cancel = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(w, H));
+    let apply = Rect::from_min_size(pos2(panel.left() + 24.0 + w, y), vec2(w, H));
+    let mut out = None;
+    if look::button(ui, cancel, Role::Secondary, Some(Glyph::X), "Cancel", "Leave the tool, nothing changes (Esc)", true) {
+        out = Some(false);
+    }
+    if look::button(ui, apply, Role::Primary, Some(Glyph::Check), "Apply", apply_tip, apply_ok) {
+        out = Some(true);
+    }
+    out
+}
+
+/// A full-width option button in the panel. Returns whether it was clicked and the y under it.
+pub fn action(ui: &mut Ui, panel: Rect, y: f32, label: &str, tip: &str, enabled: bool) -> (bool, f32) {
+    let r = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(panel.width() - 32.0, 34.0));
+    (look::button(ui, r, Role::Secondary, None, label, tip, enabled), y + 42.0)
+}
+
+/// A few lines of text in the panel, wrapped to its width. Returns the y under it.
+pub fn note(painter: &Painter, panel: Rect, y: f32, text: &str) -> f32 {
+    let g = painter.layout(text.to_owned(), theme::regular(13.0), theme::TEXT, panel.width() - 32.0);
+    let below = y + g.size().y + 14.0;
+    painter.galley(pos2(panel.left() + 16.0, y), g, theme::TEXT);
+    below
 }
