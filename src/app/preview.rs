@@ -136,7 +136,7 @@ impl App {
     /// has its own history), a menu is open or a field has the keys.
     fn history_key(&self, ctx: &egui::Context) -> Option<bool> {
         let v = &self.pv_view;
-        if v.crop.is_some() || v.split.is_some() || v.straighten.is_some() || v.text.is_some() || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        if v.crop.is_some() || v.split.is_some() || v.straighten.is_some() || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
             return None;
         }
         ctx.input(|i| {
