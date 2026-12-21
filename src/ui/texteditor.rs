@@ -364,22 +364,49 @@ impl TextEdit {
 
 /// The id of the help button: its tooltip is all it does.
 const HELP: usize = usize::MAX;
-const HELP_TIP: &str = "Mouse\n  Drag: move a box (Shift: straight)\n  Corner: scale\n  Round handle: turn (Shift: steps of 15\u{b0})\n  Double click: change the words; on bare page: new text\n  Wheel: zoom\n  Space + drag, or middle button: move the page\n\nKeys\n  T: new text under the pointer\n  Arrows: move 1 pt (Shift: 10)\n  Delete: remove the box\n  Ctrl+Z / Ctrl+Y: undo / redo\n  Enter: apply, Esc: cancel\n\nBlue boxes are text, purple boxes pictures and drawings.";
+const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
+    ("Mouse", &[("Drag", "Move a box (Shift: straight)"), ("Corner", "Scale"), ("Round handle", "Turn (Shift: 15\u{b0} steps)"), ("Double click", "Change words, or new text on bare page"), ("Wheel", "Zoom"), ("Space + drag, middle button", "Move the page")]),
+    ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Cancel")]),
+];
+
+/// The help panel, open until the help button or its close mark is clicked.
+fn help_window(ctx: &egui::Context, toggle: bool) {
+    let id = egui::Id::new("textedit_help");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) != toggle;
+    if open {
+        egui::Window::new("Edit text help").order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).open(&mut open).show(ctx, |ui| {
+            for (title, rows) in HELP_ROWS {
+                ui.add_space(6.0);
+                ui.strong(title);
+                egui::Grid::new(title).num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                    for (key, what) in rows {
+                        ui.monospace(*key);
+                        ui.label(*what);
+                        ui.end_row();
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.weak("Blue boxes are text, purple boxes pictures and drawings.");
+        });
+    }
+    ctx.data_mut(|d| d.insert_temp(id, open));
+}
 
 /// One line of the caption about the picked box.
 fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("{} text boxes. Click one to pick it, double click to change its words.", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
+        return format!("{} text boxes  \u{b7}  Click to select, double click to edit", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
     };
     if picks::is_pic(b) {
-        return "Picture or drawing. Drag to move, a corner to scale, the round handle to turn.".to_owned();
+        return "Picture  \u{b7}  Drag to move, corner to scale, round handle to turn".to_owned();
     }
     // the words the box has now: the changed ones when the person changed them
     let words = slot(edits, &b.calls).and_then(|k| edits[k].text.as_deref()).unwrap_or(&b.text);
     let snippet: String = words.replace('\n', " ").chars().take(60).collect();
     let more = if words.chars().count() > 60 { "\u{2026}" } else { "" };
-    let lock = b.lock.map(|why| format!(" Not editable: {why}.")).unwrap_or_default();
-    format!("{} line{}, {:.1} pt: \u{201c}{snippet}{more}\u{201d}.{lock}", b.lines, if b.lines == 1 { "" } else { "s" }, b.size * h_pt)
+    let lock = b.lock.map(|why| format!("  \u{b7}  Not editable: {why}")).unwrap_or_default();
+    format!("{} line{}  \u{b7}  {:.1} pt  \u{b7}  \u{201c}{snippet}{more}\u{201d}{lock}", b.lines, if b.lines == 1 { "" } else { "s" }, b.size * h_pt)
 }
 
 /// Draws the tool over the whole window for `item` (a PDF page) and handles it.
@@ -773,7 +800,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         }
         edit_group.push((3, delete));
         groups.push(edit_group);
-        groups.push(vec![(HELP, Btn { label: "", icon: Some(Glyph::Help), tip: HELP_TIP, role: Role::Secondary, enabled: true })]);
+        groups.push(vec![(HELP, Btn { label: "", icon: Some(Glyph::Help), tip: "Mouse and keyboard help", role: Role::Secondary, enabled: true })]);
         groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
         let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
         let buttons: Vec<Vec<Btn>> = groups.into_iter().map(|g| g.into_iter().map(|(_, b)| b).collect()).collect();
@@ -811,6 +838,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let have = found.as_ref().map_or_else(Vec::new, |f| f.boxes.iter().filter(|b| !picks::is_pic(b)).map(|b| bounds(b, &v)).collect());
         scan::begin(ctx, &plain, &edit.scan, have);
     }
+    help_window(ctx, clicked == Some(HELP));
     if clicked == Some(ZOUT) {
         edit.zoom_by = 1.0 / STEP;
     } else if clicked == Some(ZIN) {

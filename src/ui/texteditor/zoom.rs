@@ -63,12 +63,12 @@ impl Zoom {
         Rect::from_center_size(fit.center() + self.pan, fit.size() * self.k)
     }
 
-    /// Wheel, pinch and keys. `keys` = false while the words field has the keyboard. `extra` = a factor from a button.
+    /// Wheel, pinch and keys. `keys` = false while the words field has the keyboard (wheel and pinch still zoom). `extra` = a factor from a button.
     pub fn input(&mut self, ctx: &egui::Context, fit: Rect, area: Rect, keys: bool, extra: f32) {
         let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
         let (scroll, pinch, plus, minus, zero) = ctx.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta(), i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals), i.key_pressed(Key::Minus), i.key_pressed(Key::Num0)));
         let mut factor = extra;
-        if over.is_some() && keys {
+        if over.is_some() {
             factor *= pinch * (scroll * 0.0025).exp();
         }
         if keys && plus {
