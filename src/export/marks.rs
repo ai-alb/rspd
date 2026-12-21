@@ -75,6 +75,12 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: 
                 a.insert(Name(b"L")).array().items(ends);
             }
         }
+        if m.kind == MarkKind::Draw {
+            let mut ink = a.insert(Name(b"InkList")).array();
+            for run in runs(&quads) {
+                ink.push().array().items(run.iter().flat_map(|p| [p.0 as f32, p.1 as f32]));
+            }
+        }
         if m.kind == MarkKind::Arrow {
             a.insert(Name(b"LE")).array().items([Name(b"None"), Name(b"OpenArrow")]);
         }
@@ -93,6 +99,20 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: 
         ids.push(id);
     }
     ids
+}
+
+/// The unbroken lines of a freehand mark: a box holds one segment (first corner to last), and a segment that starts
+/// where the one before ends goes on the same line. The eraser leaves gaps.
+fn runs(quads: &[Quad]) -> Vec<Vec<P>> {
+    let mut out: Vec<Vec<P>> = Vec::new();
+    for q in quads {
+        let (from, to) = (q[0], q[3]);
+        match out.last_mut() {
+            Some(run) if run.last() == Some(&from) => run.push(to),
+            _ => out.push(vec![from, to]),
+        }
+    }
+    out
 }
 
 /// The box round all corners (left, bottom, right, top); `None` for no quad or a number that is not finite.
@@ -120,6 +140,17 @@ fn content(kind: MarkKind, rgb: [f32; 3], quads: &[Quad]) -> String {
         MarkKind::Highlight => s.push_str(&format!("/G gs {} {} {} rg\n", n(f64::from(r)), n(f64::from(g)), n(f64::from(b)))),
         MarkKind::Whiteout => s.push_str(&format!("{} {} {} rg\n", n(f64::from(r)), n(f64::from(g)), n(f64::from(b)))),
         _ => s.push_str(&format!("{} {} {} RG\n", n(f64::from(r)), n(f64::from(g)), n(f64::from(b)))),
+    }
+    if kind == MarkKind::Draw {
+        // round caps and joins
+        s.push_str("1 J 1 j 1.5 w\n");
+        for run in runs(quads) {
+            for (i, p) in run.iter().enumerate() {
+                s.push_str(&format!("{} {} {} ", n(p.0), n(p.1), if i == 0 { "m" } else { "l" }));
+            }
+            s.push_str("S\n");
+        }
+        return s;
     }
     for q in quads {
         let [tl, tr, bl, br] = *q;
@@ -168,6 +199,7 @@ fn content(kind: MarkKind, rgb: [f32; 3], quads: &[Quad]) -> String {
                 }
                 s.push_str(" S\n");
             }
+            MarkKind::Draw => {}
             MarkKind::Underline | MarkKind::StrikeOut => {
                 let height = (tl.0 - bl.0).hypot(tl.1 - bl.1);
                 let (from, to) = if kind == MarkKind::Underline { (bl, br) } else { (((tl.0 + bl.0) / 2.0, (tl.1 + bl.1) / 2.0), ((tr.0 + br.0) / 2.0, (tr.1 + br.1) / 2.0)) };
@@ -196,6 +228,13 @@ mod tests {
         let s = content(MarkKind::Arrow, [0.9, 0.1, 0.1], &[[(0.0, 0.0), (100.0, 0.0), (0.0, 0.0), (100.0, 0.0)]]);
         assert!(s.contains("1.5 w 0 0 m 100 0 l S"), "{s}");
         assert!(s.contains("91.34 5 m 100 0 l 91.34 -5 l S") || s.contains("91.34 -5 m 100 0 l 91.34 5 l S"), "{s}");
+    }
+
+    #[test]
+    fn a_drawing_breaks_where_it_was_erased() {
+        let seg = |a: f64, b: f64| -> Quad { [(a, 0.0), (b, 0.0), (a, 0.0), (b, 0.0)] };
+        let s = content(MarkKind::Draw, [0.9, 0.1, 0.1], &[seg(0.0, 1.0), seg(1.0, 2.0), seg(5.0, 6.0)]);
+        assert!(s.ends_with("1 J 1 j 1.5 w\n0 0 m 1 0 l 2 0 l S\n5 0 m 6 0 l S\n"), "{s}");
     }
 
     #[test]

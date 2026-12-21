@@ -21,6 +21,7 @@ pub enum MarkKind {
     Line,
     Arrow,
     Whiteout,
+    Draw,
 }
 
 impl Mark {
@@ -36,16 +37,21 @@ impl MarkKind {
     /// The kinds made from selected text.
     pub const TEXT: [MarkKind; 4] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly];
     /// The kinds drawn by dragging, in the order of the tool buttons.
-    pub const SHAPES: [MarkKind; 5] = [MarkKind::Rectangle, MarkKind::Oval, MarkKind::Line, MarkKind::Arrow, MarkKind::Whiteout];
+    pub const SHAPES: [MarkKind; 6] = [MarkKind::Rectangle, MarkKind::Oval, MarkKind::Line, MarkKind::Arrow, MarkKind::Whiteout, MarkKind::Draw];
 
     /// Drawn by dragging on the page (not made from text).
     pub fn is_shape(self) -> bool {
-        matches!(self, MarkKind::Rectangle | MarkKind::Oval | MarkKind::Line | MarkKind::Arrow | MarkKind::Whiteout)
+        matches!(self, MarkKind::Rectangle | MarkKind::Oval | MarkKind::Line | MarkKind::Arrow | MarkKind::Whiteout | MarkKind::Draw)
     }
 
     /// A line from a start to an end: its box keeps the two points in that order.
     pub fn is_line(self) -> bool {
         matches!(self, MarkKind::Line | MarkKind::Arrow)
+    }
+
+    /// Its boxes are segments from a start to an end, so the two points keep their order.
+    pub fn keeps_order(self) -> bool {
+        self.is_line() || self == MarkKind::Draw
     }
 
     pub fn label(self) -> &'static str {
@@ -59,6 +65,7 @@ impl MarkKind {
             MarkKind::Line => "Line",
             MarkKind::Arrow => "Arrow",
             MarkKind::Whiteout => "Whiteout box",
+            MarkKind::Draw => "Draw",
         }
     }
 
@@ -73,6 +80,7 @@ impl MarkKind {
             MarkKind::Line => "Drag on the page to draw a line",
             MarkKind::Arrow => "Drag on the page to draw an arrow; the head is where you let go",
             MarkKind::Whiteout => "Drag to cover an area with white. The text under it stays in the file: use Redact to remove it",
+            MarkKind::Draw => "Drag on the page to draw freehand",
         }
     }
 
@@ -87,6 +95,7 @@ impl MarkKind {
             MarkKind::Oval => b"Circle",
             MarkKind::Line | MarkKind::Arrow => b"Line",
             MarkKind::Whiteout => b"Square",
+            MarkKind::Draw => b"Ink",
         }
     }
 
@@ -103,7 +112,7 @@ pub const COLOURS: [(&str, [f32; 3]); 6] = [
 ];
 
 /// The colour chosen for each kind, in the order of the `MarkKind` variants. Kept until the program closes.
-static CHOSEN: [AtomicU8; 9] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(0)];
+static CHOSEN: [AtomicU8; 10] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(0), AtomicU8::new(4)];
 
 pub fn chosen(kind: MarkKind) -> u8 {
     CHOSEN[kind as usize].load(Ordering::Relaxed)
@@ -142,12 +151,12 @@ pub fn added(old: &Option<Marks>, mark: Mark) -> Option<Option<Marks>> {
         .filter(|b| b.iter().all(|v| v.is_finite()))
         .map(|b| {
             let c = b.map(|v| v.clamp(0.0, 1.0));
-            if mark.kind.is_line() { c } else { [c[0].min(c[2]), c[1].min(c[3]), c[0].max(c[2]), c[1].max(c[3])] }
+            if mark.kind.keeps_order() { c } else { [c[0].min(c[2]), c[1].min(c[3]), c[0].max(c[2]), c[1].max(c[3])] }
         })
         // a level or upright line has no height or no width
         .filter(|b| {
             let (w, h) = ((b[2] - b[0]).abs(), (b[3] - b[1]).abs());
-            if mark.kind.is_line() { w > 1e-5 || h > 1e-5 } else { w > 1e-5 && h > 1e-5 }
+            if mark.kind.keeps_order() { w > 1e-5 || h > 1e-5 } else { w > 1e-5 && h > 1e-5 }
         })
         .collect();
     let mut list: Vec<Mark> = old.as_ref().map(|m| (**m).clone()).unwrap_or_default();
@@ -156,6 +165,58 @@ pub fn added(old: &Option<Marks>, mark: Mark) -> Option<Option<Marks>> {
     }
     list.push(Mark { kind: mark.kind, colour: mark.colour, boxes });
     Some(Some(Arc::new(list)))
+}
+
+/// A freehand stroke through `points` as segments, none longer than 0.005 of the page (or 1/1000 of the stroke), so
+/// the eraser can cut it finely.
+pub fn stroke(points: &[(f32, f32)]) -> Vec<[f32; 4]> {
+    let every = points.len().div_ceil(MAX_BOXES / 2).max(1);
+    let mut kept: Vec<(f32, f32)> = points.iter().copied().step_by(every).collect();
+    if let Some(&last) = points.last() {
+        if kept.last() != Some(&last) {
+            kept.push(last);
+        }
+    }
+    let len = |a: (f32, f32), b: (f32, f32)| (b.0 - a.0).hypot(b.1 - a.1);
+    let total: f32 = kept.windows(2).map(|w| len(w[0], w[1])).sum();
+    let step = (total / 1000.0).max(0.005);
+    let mut out = Vec::new();
+    for w in kept.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let parts = (len(a, b) / step).ceil().clamp(1.0, 1000.0) as u32;
+        let at = |i: u32| {
+            if i == parts {
+                return b;
+            }
+            let t = i as f32 / parts as f32;
+            (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+        };
+        for i in 0..parts {
+            let (p, q) = (at(i), at(i + 1));
+            out.push([p.0, p.1, q.0, q.1]);
+        }
+    }
+    out.truncate(MAX_BOXES);
+    out
+}
+
+/// The list without the freehand segments for which `cut` is true; `None` when nothing was cut. A stroke with no
+/// segment left goes away.
+pub fn erased(old: &Option<Marks>, cut: impl Fn(&[f32; 4]) -> bool) -> Option<Option<Marks>> {
+    let old = old.as_ref()?;
+    let mut changed = false;
+    let mut list = Vec::with_capacity(old.len());
+    for mark in old.iter() {
+        let mut m = mark.clone();
+        if m.kind == MarkKind::Draw {
+            m.boxes.retain(|b| !cut(b));
+            changed |= m.boxes.len() != mark.boxes.len();
+        }
+        if !m.boxes.is_empty() {
+            list.push(m);
+        }
+    }
+    changed.then(|| (!list.is_empty()).then(|| Arc::new(list)))
 }
 
 /// The list without the marks at `gone`; `None` (outer) when none of them exists, `Some(None)` when no mark is left.
@@ -204,6 +265,25 @@ mod tests {
         let line = Mark { kind: MarkKind::Arrow, colour: 0, boxes: vec![[0.5, 0.2, 0.1, 0.2]] };
         let list = added(&None, line).and_then(|l| l).unwrap();
         assert_eq!(list[0].boxes[0], [0.5, 0.2, 0.1, 0.2]);
+    }
+
+    #[test]
+    fn a_stroke_is_cut_into_short_joined_segments() {
+        let s = stroke(&[(0.1, 0.1), (0.2, 0.1)]);
+        assert!(s.len() >= 20);
+        assert!(s.windows(2).all(|w| w[0][2] == w[1][0] && w[0][3] == w[1][1]));
+        assert_eq!(s.last().map(|b| b[2]), Some(0.2));
+        assert!(stroke(&[(0.5, 0.5)]).is_empty());
+    }
+
+    #[test]
+    fn the_eraser_cuts_drawings_only() {
+        let draw = Mark { kind: MarkKind::Draw, colour: 0, boxes: stroke(&[(0.1, 0.1), (0.2, 0.1)]) };
+        let list = added(&added(&None, one(MarkKind::Highlight)).unwrap(), draw).unwrap();
+        assert!(erased(&list, |_| false).is_none());
+        let left = erased(&list, |_| true).unwrap().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, MarkKind::Highlight);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use eframe::egui::{vec2, Align2, Color32, Context, FontId, Id, Painter, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui};
+use eframe::egui::{vec2, Align2, Color32, Context, Event, FontId, Id, Painter, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui};
 
 use super::chrome::{self, PanelBtn};
 use super::look::Role;
@@ -35,8 +35,125 @@ pub fn tool() -> Option<MarkKind> {
     usize::from(TOOL.load(Ordering::Relaxed)).checked_sub(1).and_then(|n| MarkKind::SHAPES.get(n).copied())
 }
 
+/// The place in `TOOL` of the eraser (after the shapes).
+const ERASER: u8 = MarkKind::SHAPES.len() as u8 + 1;
+/// Reach of the eraser round the pointer, in screen points.
+const REACH: f32 = 6.0;
+
+pub fn erasing() -> bool {
+    TOOL.load(Ordering::Relaxed) == ERASER
+}
+
+/// Screen place to page fractions: along the two edges of the page as it is turned.
+fn fraction(p: Pos2, image: Rect, rot: u16) -> (f32, f32) {
+    let o = point(image, rot, 0.0, 0.0);
+    let (x, y) = (point(image, rot, 1.0, 0.0) - o, point(image, rot, 0.0, 1.0) - o);
+    ((p - o).dot(x) / x.length_sq().max(1.0), (p - o).dot(y) / y.length_sq().max(1.0))
+}
+
+/// Distance from `p` to the line from `from` to `to`.
+fn distance(p: Pos2, from: Pos2, to: Pos2) -> f32 {
+    let along = to - from;
+    let t = ((p - from).dot(along) / along.length_sq().max(1e-6)).clamp(0.0, 1.0);
+    (from + along * t - p).length()
+}
+
+/// Adds the pointer moves of this frame to a path, at least `gap` apart.
+fn follow(ctx: &Context, path: &mut Vec<Pos2>, image: Rect, gap: f32) {
+    ctx.input(|i| {
+        for e in &i.events {
+            if let Event::PointerMoved(p) = e {
+                let p = image.clamp(*p);
+                if path.last().is_none_or(|l| l.distance(p) >= gap) {
+                    path.push(p);
+                }
+            }
+        }
+    });
+}
+
+/// Follows a freehand drag; the finished stroke when the button is let go.
+fn freehand(ctx: &Context, bg: &Response, clip: &Painter, image: Rect, rot: u16) -> Option<Mark> {
+    let id = Id::unique("mark stroke");
+    let mut path: Vec<Pos2> = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    if path.is_empty() {
+        if !bg.drag_started_by(PointerButton::Primary) {
+            return None;
+        }
+        path.push(ctx.input(|i| i.pointer.press_origin()).filter(|p| image.contains(*p))?);
+    }
+    follow(ctx, &mut path, image, 1.5);
+    let [r, g, b] = COLOURS.get(usize::from(mark::chosen(MarkKind::Draw))).unwrap_or(&COLOURS[0]).1;
+    for w in path.windows(2) {
+        clip.line_segment([w[0], w[1]], Stroke::new(1.5, colour([r, g, b], 0xff)));
+    }
+    if ctx.input(|i| i.pointer.primary_down()) {
+        ctx.data_mut(|d| d.insert_temp(id, path));
+        return None;
+    }
+    ctx.data_mut(|d| d.remove::<Vec<Pos2>>(id));
+    let points: Vec<(f32, f32)> = path.iter().map(|&p| fraction(p, image, rot)).collect();
+    let boxes = mark::stroke(&points);
+    (!boxes.is_empty()).then(|| Mark { kind: MarkKind::Draw, colour: mark::chosen(MarkKind::Draw), boxes })
+}
+
+fn eraser_id() -> Id {
+    Id::unique("mark eraser")
+}
+
+/// The marks of the page without what the eraser path `path` has touched; `None` when it touched no drawing.
+fn rubbed(page: &Page, path: &[Pos2], image: Rect, rot: u16) -> Option<Option<mark::Marks>> {
+    // points along the whole path, so a fast move leaves no gap
+    let mut spots: Vec<Pos2> = path.first().copied().into_iter().collect();
+    for w in path.windows(2) {
+        let parts = (w[0].distance(w[1]) / (REACH / 2.0)).ceil().clamp(1.0, 2000.0) as u32;
+        spots.extend((1..=parts).map(|i| w[0] + (w[1] - w[0]) * (i as f32 / parts as f32)));
+    }
+    let mut area = Rect::NOTHING;
+    for &s in &spots {
+        area.extend_with(s);
+    }
+    let area = area.expand(REACH);
+    mark::erased(&page.marks, |b| {
+        let (from, to) = (point(image, rot, b[0], b[1]), point(image, rot, b[2], b[3]));
+        area.intersects(Rect::from_two_pos(from, to)) && spots.iter().any(|&s| distance(s, from, to) <= REACH)
+    })
+}
+
+/// The marks to draw: while the eraser is down, what it touched is gone already.
+pub fn shown(ctx: &Context, page: &Page, image: Rect, rot: u16) -> Option<mark::Marks> {
+    let path: Option<Vec<Pos2>> = ctx.data(|d| d.get_temp(eraser_id()));
+    path.and_then(|p| rubbed(page, &p, image, rot)).unwrap_or_else(|| page.marks.clone())
+}
+
+/// Follows the eraser from press to release; the marks that are left when the button is let go.
+pub fn erase_drag(ctx: &Context, bg: &Response, clip: &Painter, page: &Page, image: Rect, rot: u16) -> Option<Option<mark::Marks>> {
+    let at = ctx.input(|i| i.pointer.latest_pos());
+    if let Some(p) = at.filter(|p| image.contains(*p)) {
+        clip.circle_stroke(p, REACH, Stroke::new(1.0, theme::ACCENT));
+    }
+    let mut path: Vec<Pos2> = ctx.data(|d| d.get_temp(eraser_id())).unwrap_or_default();
+    if path.is_empty() {
+        if !(bg.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed())) {
+            return None;
+        }
+        path.push(ctx.input(|i| i.pointer.press_origin()).filter(|p| image.contains(*p))?);
+    }
+    follow(ctx, &mut path, image, 1.0);
+    if ctx.input(|i| i.pointer.primary_down()) {
+        ctx.data_mut(|d| d.insert_temp(eraser_id(), path));
+        ctx.request_repaint();
+        return None;
+    }
+    ctx.data_mut(|d| d.remove::<Vec<Pos2>>(eraser_id()));
+    rubbed(page, &path, image, rot)
+}
+
 /// Follows a drag that draws a shape; the finished mark when the button is let go.
 pub fn draw_drag(ctx: &Context, bg: &Response, clip: &Painter, kind: MarkKind, image: Rect, rot: u16) -> Option<Mark> {
+    if kind == MarkKind::Draw {
+        return freehand(ctx, bg, clip, image, rot);
+    }
     let id = Id::unique("mark drag");
     if bg.drag_started_by(PointerButton::Primary) {
         if let Some(p) = ctx.input(|i| i.pointer.press_origin()).filter(|p| image.contains(*p)) {
@@ -55,11 +172,7 @@ pub fn draw_drag(ctx: &Context, bg: &Response, clip: &Painter, kind: MarkKind, i
         return None;
     }
     ctx.data_mut(|d| d.remove::<Pos2>(id));
-    // screen to page fractions: along the two edges of the page as it is turned
-    let o = point(image, rot, 0.0, 0.0);
-    let (x, y) = (point(image, rot, 1.0, 0.0) - o, point(image, rot, 0.0, 1.0) - o);
-    let of = |p: Pos2| ((p - o).dot(x) / x.length_sq().max(1.0), (p - o).dot(y) / y.length_sq().max(1.0));
-    let (a, b) = (of(from), of(to));
+    let (a, b) = (fraction(from, image, rot), fraction(to, image, rot));
     ((to - from).length() > 4.0).then(|| Mark { kind, colour: mark::chosen(kind), boxes: vec![[a.0, a.1, b.0, b.1]] })
 }
 
@@ -121,6 +234,10 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
                 MarkKind::Whiteout => {
                     clip.rect_filled(r, 0.0, Color32::WHITE);
                 }
+                MarkKind::Draw => {
+                    let ends = [point(image, rot, b[0], b[1]), point(image, rot, b[2], b[3])];
+                    clip.line_segment(ends, Stroke::new(1.5, colour(m.rgb(), 0xff)));
+                }
                 MarkKind::Line | MarkKind::Arrow => {
                     let (from, to) = (point(image, rot, b[0], b[1]), point(image, rot, b[2], b[3]));
                     let stroke = Stroke::new(1.5, colour(m.rgb(), 0xff));
@@ -136,9 +253,14 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
                     }
                 }
             }
-            if picked == Some(k) {
+            if picked == Some(k) && m.kind != MarkKind::Draw {
                 clip.rect_stroke(r.expand(1.5), 0.0, Stroke::new(1.5, Color32::from_rgb(0x25, 0x63, 0xeb)), StrokeKind::Outside);
             }
+        }
+        // one frame round a whole drawing, not one per segment
+        if picked == Some(k) && m.kind == MarkKind::Draw {
+            let all = m.boxes.iter().fold(Rect::NOTHING, |all, b| all.union(rect_of(b, image, rot)));
+            clip.rect_stroke(all.expand(1.5), 0.0, Stroke::new(1.5, Color32::from_rgb(0x25, 0x63, 0xeb)), StrokeKind::Outside);
         }
     }
 }
@@ -146,14 +268,12 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
 /// The mark under `p`, the last one added when several lie there.
 pub fn hit(marks: &[Mark], p: Pos2, image: Rect, rot: u16) -> Option<usize> {
     let on = |m: &Mark, b: &[f32; 4]| {
-        if !m.kind.is_line() {
+        if !m.kind.keeps_order() {
             return rect_of(b, image, rot).expand(2.0).contains(p);
         }
         // near the line itself, not anywhere in the box round it
         let (from, to) = (point(image, rot, b[0], b[1]), point(image, rot, b[2], b[3]));
-        let along = to - from;
-        let t = ((p - from).dot(along) / along.length_sq().max(1.0)).clamp(0.0, 1.0);
-        (from + along * t - p).length() <= 5.0
+        distance(p, from, to) <= 5.0
     };
     marks.iter().enumerate().rev().find(|(_, m)| m.boxes.iter().any(|b| on(m, b))).map(|(k, _)| k)
 }
@@ -175,10 +295,12 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
     let mut act = clicked.and_then(|n| MarkKind::TEXT.get(n).copied()).map(Act::Add);
     y = below + 8.0;
     // what a drag on the page does: one button each, the chosen one highlighted
-    let now = tool();
-    let all: Vec<PanelBtn> = std::iter::once((None, "Select", "Drag selects text"))
-        .chain(MarkKind::SHAPES.iter().map(|&k| (Some(k), k.label(), k.tip())))
-        .map(|(k, label, tip)| PanelBtn { icon: None, label, tip, role: if k == now { Role::Primary } else { Role::Secondary }, enabled: true })
+    let now = usize::from(TOOL.load(Ordering::Relaxed));
+    let all: Vec<PanelBtn> = std::iter::once(("Select", "Drag selects text"))
+        .chain(MarkKind::SHAPES.iter().map(|k| (k.label(), k.tip())))
+        .chain(std::iter::once(("Eraser", "Drag over a drawing to rub out parts of it")))
+        .enumerate()
+        .map(|(n, (label, tip))| PanelBtn { icon: None, label, tip, role: if n == now { Role::Primary } else { Role::Secondary }, enabled: true })
         .collect();
     for (line, tools) in all.chunks(3).enumerate() {
         let (clicked, below) = chrome::row_of(ui, panel, y, tools);

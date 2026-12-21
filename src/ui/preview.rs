@@ -318,16 +318,27 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             None => {}
         }
         if marks_on {
-            pvmarks::draw(&clipped, pvmarks::list(page), picked, image, item.rot);
+            let marks = pvmarks::shown(ui.ctx(), page, image, item.rot);
+            pvmarks::draw(&clipped, marks.as_ref().map_or(&[][..], |m| m.as_slice()), picked, image, item.rot);
         }
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
         // while a shape tool is chosen a drag draws: no text selection, no panning
         let shape = pvmarks::tool().filter(|_| marks_on);
+        let erasing = marks_on && pvmarks::erasing();
         let (selecting, on_text) = match shape {
             Some(kind) => {
                 if let Some(made) = pvmarks::draw_drag(ui.ctx(), &bg, &clipped, kind, image, item.rot) {
                     if let (Some(all), true) = (mark::added(&page.marks, made), matches!(answer, Answer::Waiting)) {
                         answer = Answer::Marks(all);
+                        picked = None;
+                    }
+                }
+                (true, false)
+            }
+            None if erasing => {
+                if let Some(left) = pvmarks::erase_drag(ui.ctx(), &bg, &clipped, page, image, item.rot) {
+                    if matches!(answer, Answer::Waiting) {
+                        answer = Answer::Marks(left);
                         picked = None;
                     }
                 }
@@ -344,7 +355,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
         };
         if marks_on {
             // a click picks the mark under it, a click elsewhere drops the pick; Delete removes it
-            if bg.clicked() {
+            if bg.clicked() && !erasing {
                 picked = bg.interact_pointer_pos().filter(|p| area.contains(*p) && image.contains(*p)).and_then(|p| pvmarks::hit(pvmarks::list(page), p, image, item.rot));
             }
             // Delete, or Remove mark in the right click menu
