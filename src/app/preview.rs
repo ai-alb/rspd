@@ -63,7 +63,7 @@ impl App {
             return;
         }
         let steps = (self.history.can_undo(), self.history.can_redo());
-        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some(), steps, &mut self.pv_view) {
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some(), steps, &mut self.prefs.autohide, &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {

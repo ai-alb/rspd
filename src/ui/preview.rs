@@ -5,6 +5,7 @@
 
 use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+use crate::ui::autohide;
 use super::chrome::{self, StripAct, TopAct};
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
@@ -159,7 +160,7 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, steps: (bool, bool), view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, steps: (bool, bool), hide: &mut bool, view: &mut PvView) -> Answer {
     // the crop tool takes the whole window while it is open
     if let Some(edit) = view.crop.as_mut() {
         return match cropper::show(ctx, thumbs, item, edit) {
@@ -235,14 +236,16 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         None => format!("Page {} of {}", index + 1, total),
     };
     // top bar, bottom strip and side panel keep their place; the page takes the room between them
-    let zones = chrome::zones(screen, true);
+    // with auto-hide the page is laid out over the full width and the panel opens over it, so the page stays put
+    let zones = chrome::zones(screen, autohide::open(ctx, *hide));
     let area = zones.area;
+    let room = chrome::zones(screen, !*hide).area;
     let turned = item.rot % 180 == 90;
     let (pw, ph) = if turned { (page.h, page.w) } else { (page.w, page.h) };
-    let avail = vec2((area.width() - 2.0 * MARGIN).max(1.0), (area.height() - 2.0 * MARGIN).max(1.0));
+    let avail = vec2((room.width() - 2.0 * MARGIN).max(1.0), (room.height() - 2.0 * MARGIN).max(1.0));
     let k = (avail.x / pw.max(1.0)).min(avail.y / ph.max(1.0));
     let size = vec2((pw * k).max(1.0), (ph * k).max(1.0));
-    let fit = Rect::from_center_size(area.center(), size);
+    let fit = Rect::from_center_size(room.center(), size);
 
     // zoom from the wheel and pinch (over the page only) and the keys + - 0
     let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
@@ -350,6 +353,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
         }
         chrome::paint_frame(&painter, &zones);
+        if *hide && zones.panel.is_none() {
+            painter.rect_filled(autohide::edge(screen), 0.0, theme::SURF3);
+        }
 
         // the page can be dragged while it is zoomed
         if zoom_now > 1.0 && over.is_some() && !selecting && !on_text {
@@ -403,6 +409,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             None => {}
         }
         if let Some(panel) = zones.panel {
+            let kinds = [("Show panel", "The panel stays beside the page"), ("Auto-hide", "The panel opens when the pointer is at the right edge")];
+            if let (Some(n), _) = chrome::choice(ui, panel, panel.bottom() - 44.0, &kinds, usize::from(*hide)) {
+                *hide = n == 1;
+                ui.ctx().request_repaint();
+            }
             let below = page_panel(&painter, panel, item, pw, ph);
             let under = select.panel(ui, ctx, panel, below + 8.0, page);
             if marks_on {

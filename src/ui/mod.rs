@@ -1,3 +1,4 @@
+pub mod autohide;
 pub mod busy;
 pub mod chrome;
 pub mod cropper;
