@@ -27,6 +27,35 @@ pub(super) struct Words<'a> {
     pub colours: &'a [[u8; 3]],
 }
 
+/// `text` with the space at each of the export's line breaks turned into a line end (the char count stays), so the unseen
+/// field breaks where the drawn words do. egui by itself also wraps for a space at the end; the export does not.
+/// `max` = box width in 1/1000 em, 0 = no wrap.
+pub(super) fn broken(text: &str, key: u32, max: f64) -> Option<String> {
+    let file = theme::edit_bytes(key)?;
+    let font = FontRef::from_index(&file.data, file.index).ok()?;
+    let ppem = 1000.0;
+    let (charmap, metrics) = (font.charmap(), font.glyph_metrics(Size::new(ppem), LocationRef::default()));
+    let advance = |c: char| charmap.map(c).and_then(|g| metrics.advance_width(g)).map_or(0.0, f64::from);
+    let paragraphs: Vec<String> = text
+        .split('\n')
+        .map(|para| {
+            let mut out: Vec<char> = para.chars().collect();
+            let mut at = 0;
+            let lines = textedit::lines(para, max, advance);
+            for line in lines.iter().take(lines.len().saturating_sub(1)) {
+                at += line.1.len();
+                let spaces = out.iter().skip(at).take_while(|c| **c == ' ' || **c == '\t').count();
+                at += spaces;
+                if let Some(c) = at.checked_sub(1).filter(|_| spaces > 0).and_then(|i| out.get_mut(i)) {
+                    *c = '\n';
+                }
+            }
+            out.into_iter().collect()
+        })
+        .collect();
+    Some(paragraphs.join("\n"))
+}
+
 /// Draws the words. The picture is made again only when something changed.
 pub(super) fn draw(ui: &egui::Ui, w: &Words) {
     let ctx = ui.ctx();

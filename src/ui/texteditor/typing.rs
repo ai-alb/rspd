@@ -138,12 +138,16 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let light = u32::from(now[0]) * 3 + u32::from(now[1]) * 6 + u32::from(now[2]) > 2000;
     let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else if light { Color32::from_gray(70) } else { Color32::WHITE };
     let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
-    // hidden letters must wrap where the shown ones do: at the export's width, not at the field's
-    let wrap_at = b.filter(|_| hidden).map(|b| {
-        let r = bounds(b, &v);
-        let pt = r[2] - r[0] + if align == Align::Left { 0.25 * f64::from(size) } else { 0.0 };
-        (pt * f64::from(px / size.max(0.1))) as f32 + 1.0
-    });
+    // hidden letters must wrap where the shown ones do: at the export's width and by its rule (0 = no wrap)
+    let wrap_em = if auto {
+        0.0
+    } else {
+        let pt = b.map_or(f64::from(wide), |b| {
+            let r = bounds(b, &v);
+            r[2] - r[0] + if align == Align::Left { 0.25 * f64::from(size) } else { 0.0 }
+        });
+        pt / f64::from(size.max(0.1)) * 1000.0
+    };
     let mut field_id = None;
     let mut shown_rows = 1;
     // not pushed back into the window by egui: the field stays on its words, and what is past the page area is cut off,
@@ -167,8 +171,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             };
             // while the width follows the words nothing wraps (a typed letter would wrap for one frame before the box grows)
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                let wrap = if auto { f32::INFINITY } else { wrap_at.unwrap_or(wrap) };
-                let mut job = egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), if hidden { Color32::TRANSPARENT } else { text_colour }, wrap);
+                let broken = if hidden { typed::broken(text.as_str(), key, wrap_em) } else { None };
+                let wrap = if auto || broken.is_some() { f32::INFINITY } else { wrap };
+                let shown = broken.as_deref().unwrap_or(text.as_str());
+                let mut job = egui::text::LayoutJob::simple(shown.to_owned(), font.clone(), if hidden { Color32::TRANSPARENT } else { text_colour }, wrap);
                 if let Some(b) = b.filter(|b| !hidden && !own && b.colours.len() > 1) {
                     job = coloured(text.as_str(), &b.tints, &b.colours, &font, wrap);
                 }
@@ -178,11 +184,11 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 }
                 // the export places letters by their own widths, without kerning. egui shapes one section at a time, so one
                 // section per letter gives the same places: the caret, the selection and the wraps then fit the drawn words
-                if hidden && !text.as_str().is_empty() {
+                if hidden && !shown.is_empty() {
                     if let Some(format) = job.sections.first().map(|s| s.format.clone()) {
                         let mut apart = egui::text::LayoutJob::default();
                         apart.wrap = job.wrap.clone();
-                        for (n, c) in text.as_str().chars().enumerate() {
+                        for (n, c) in shown.chars().enumerate() {
                             let mut format = format.clone();
                             // unseen (no background): only keeps neighbours from being joined into one section
                             format.expand_bg = 1.0 + (n % 2) as f32 * 0.01;
