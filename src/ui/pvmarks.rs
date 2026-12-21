@@ -43,7 +43,9 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
             let r = rect_of(b, image, rot);
             match m.kind {
                 // yellow over the text, as the Multiply look of the exported annotation
-                MarkKind::Highlight => clip.rect_filled(r, 0.0, colour(m.kind, 0x70)),
+                MarkKind::Highlight => {
+                    clip.rect_filled(r, 0.0, colour(m.kind, 0x70));
+                }
                 MarkKind::Underline => {
                     let y = r.bottom() - 0.5;
                     clip.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(1.5, colour(m.kind, 0xff)));
