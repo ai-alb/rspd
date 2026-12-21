@@ -10,11 +10,13 @@ use super::splitter::{self, SplitEdit};
 use super::straightener::{self, StraightenEdit};
 use super::texteditor::{self, Start, TextEdit};
 use super::glyph::Glyph;
+use super::pvmarks::{self, Act};
 use super::pvselect::Select;
 use super::grid::draw_thumb;
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::keep::Keep;
+use crate::model::mark::{self, Mark, Marks};
 use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
 
@@ -34,19 +36,22 @@ pub struct PvView {
     pub text: Option<TextEdit>,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
+    /// The mark picked with a click (its number in the page's list, v9.79).
+    pub mark: Option<usize>,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, text: None, select: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, text: None, select: None, mark: None }
     }
 }
 
-/// Back to the fit, the selection of text stays.
+/// Back to the fit, the selection of text and the picked mark stay.
 fn reset_view(view: &mut PvView) {
-    let keep = view.select.take();
+    let (keep, mark) = (view.select.take(), view.mark);
     *view = PvView::default();
     view.select = keep;
+    view.mark = mark;
 }
 
 /// Largest zoom: the render of a page has no side over 4096 px (`thumbs.rs`).
@@ -75,6 +80,8 @@ pub enum Answer {
     Straighten(i16),
     /// Text edits applied: the edits of the page, `None` = none (the page as it is).
     Text(Option<std::sync::Arc<crate::textedit::TextEdits>>),
+    /// Marks changed (v9.79): the marks of the page, `None` = none.
+    Marks(Option<Marks>),
 }
 
 /// Empty room between the page and the bars / the panel.
@@ -107,6 +114,10 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
     }
     if page.edits.is_some() {
         y = chrome::row(painter, panel, y, "Text", "Edited", blue);
+        any = true;
+    }
+    if let Some(m) = &page.marks {
+        y = chrome::row(painter, panel, y, "Marks", &m.len().to_string(), blue);
         any = true;
     }
     if item.rot != 0 {
@@ -265,6 +276,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let mut select = view.select.take().unwrap_or_else(|| Select::new(page));
     select.tick(ctx, page);
     let can_select = select.has_text();
+    // marks (v9.79): shown and made on a PDF page whose picture is the stored page
+    let marks_on = select.ok() && matches!(page.src, PageSrc::Pdf { .. });
+    let marks_len = pvmarks::list(page).len();
+    let mut picked = view.mark.filter(|k| *k < marks_len);
     let mut answer = Answer::Waiting;
     let mut button_zoom = 1.0_f32;
     let mut fit_again = false;
@@ -291,8 +306,25 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
             None => {}
         }
+        if marks_on {
+            pvmarks::draw(&clipped, pvmarks::list(page), picked, image, item.rot);
+        }
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
         let (selecting, on_text) = select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area);
+        if marks_on {
+            // a click picks the mark under it, a click elsewhere drops the pick; Delete removes it
+            if bg.clicked() {
+                picked = bg.interact_pointer_pos().filter(|p| area.contains(*p) && image.contains(*p)).and_then(|p| pvmarks::hit(pvmarks::list(page), p, image, item.rot));
+            }
+            if let Some(k) = picked {
+                if ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)) {
+                    if let Some(left) = mark::removed(&page.marks, k) {
+                        answer = Answer::Marks(left);
+                        picked = None;
+                    }
+                }
+            }
+        }
         chrome::paint_frame(&painter, &zones);
 
         // the page can be dragged while it is zoomed
@@ -348,7 +380,29 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         }
         if let Some(panel) = zones.panel {
             let below = page_panel(&painter, panel, item, pw, ph);
-            select.panel(ui, ctx, panel, below + 8.0, page);
+            let under = select.panel(ui, ctx, panel, below + 8.0, page);
+            if marks_on {
+                let boxes = select.line_boxes();
+                let act = match pvmarks::panel(ui, panel, under, !boxes.is_empty(), marks_len, picked) {
+                    Some(Act::Add(kind)) => Some(kind),
+                    Some(Act::Remove(k)) => {
+                        if let (Some(left), true) = (mark::removed(&page.marks, k), matches!(answer, Answer::Waiting)) {
+                            answer = Answer::Marks(left);
+                            picked = None;
+                        }
+                        None
+                    }
+                    None => None,
+                };
+                // a mark from the panel or from the right click menu
+                if let (Some(kind), true) = (act.or_else(|| select.take_mark()), matches!(answer, Answer::Waiting)) {
+                    if let Some(all) = mark::added(&page.marks, Mark { kind, boxes: select.line_boxes() }) {
+                        answer = Answer::Marks(all);
+                        select.clear();
+                        picked = None;
+                    }
+                }
+            }
         }
         // E: the text tool (v9.62)
         if text_ok && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::E)) {
@@ -364,6 +418,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         }
     });
     view.select = Some(select);
+    view.mark = picked;
     // buttons and drag change the view for the next frame
     if open_crop {
         *view = PvView::default();

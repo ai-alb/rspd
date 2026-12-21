@@ -1,0 +1,135 @@
+//! Marks of a page as PDF annotations (v9.79, design.md "v9.79"): `Highlight`, `Underline`, `StrikeOut` with `QuadPoints` and
+//! an appearance stream (a highlight is drawn with the Multiply blend, so the text shows through, as Acrobat does it).
+//! A box of a mark is a fraction of the page as stored (device space of the finder, `textedit::device_matrix`); it goes back to
+//! the user space of the source page and then through the page's `Place` (resize, straighten, crop), so the mark moves with
+//! the page. Kept in black box exports too: a mark holds geometry only, no words.
+
+use hayro_syntax::page::Page as SrcPage;
+use pdf_writer::{Name, Ref};
+
+use super::copier::Alloc;
+use super::place::Place;
+use super::sink::Sink;
+use crate::model::mark::{Mark, MarkKind};
+
+type P = (f64, f64);
+
+/// The four corners of one box on the output page: top left, top right, bottom left, bottom right (the order Acrobat writes).
+type Quad = [P; 4];
+
+/// Writes the marks of `page_id` and returns the object numbers of the annotations. Must run BEFORE the page is written.
+pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: Ref, place: Option<&Place>, marks: &[Mark]) -> Vec<Ref> {
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let Some(back) = crate::textedit::inverse(&crate::textedit::device_matrix(src)) else { return Vec::new() };
+    let (dw, dh) = src.render_dimensions();
+    let (dw, dh) = (f64::from(dw), f64::from(dh));
+    let at = |u: f32, v: f32| -> P {
+        let (x, y) = (f64::from(u) * dw, f64::from(v) * dh);
+        let (ux, uy) = (back[0] * x + back[2] * y + back[4], back[1] * x + back[3] * y + back[5]);
+        place.map_or((ux, uy), |pl| pl.point(ux, uy))
+    };
+    let mut ids = Vec::new();
+    for m in marks {
+        let quads: Vec<Quad> = m.boxes.iter().map(|b| [at(b[0], b[1]), at(b[2], b[1]), at(b[0], b[3]), at(b[2], b[3])]).collect();
+        let Some(rect) = bounds(&quads) else { continue };
+        // a mark wholly outside the part of the page that is shown would land in the margin: left out
+        if place.is_some_and(|pl| rect[2] <= 0.0 || rect[3] <= 0.0 || rect[0] >= pl.w || rect[1] >= pl.h) {
+            continue;
+        }
+        let looks = content(m.kind, &quads);
+        let (ap, id) = (alloc.next(), alloc.next());
+        {
+            let mut s = out.stream(ap, looks.as_bytes());
+            s.pair(Name(b"Type"), Name(b"XObject"));
+            s.pair(Name(b"Subtype"), Name(b"Form"));
+            s.insert(Name(b"BBox")).array().items(rect);
+            if m.kind == MarkKind::Highlight {
+                let mut res = s.insert(Name(b"Resources")).dict();
+                let mut states = res.insert(Name(b"ExtGState")).dict();
+                states.insert(Name(b"G")).dict().pair(Name(b"BM"), Name(b"Multiply"));
+            }
+        }
+        let points: Vec<f32> = quads.iter().flatten().flat_map(|p| [p.0 as f32, p.1 as f32]).collect();
+        let mut a = out.indirect(id).dict();
+        a.pair(Name(b"Type"), Name(b"Annot"));
+        a.pair(Name(b"Subtype"), Name(m.kind.subtype()));
+        a.insert(Name(b"Rect")).array().items(rect);
+        a.insert(Name(b"QuadPoints")).array().items(points);
+        a.insert(Name(b"C")).array().items(m.kind.rgb());
+        // 4 = Print
+        a.pair(Name(b"F"), 4);
+        a.pair(Name(b"P"), page_id);
+        a.insert(Name(b"AP")).dict().pair(Name(b"N"), ap);
+        drop(a);
+        ids.push(id);
+    }
+    ids
+}
+
+/// The box round all corners (left, bottom, right, top); `None` for no quad or a number that is not finite.
+fn bounds(quads: &[Quad]) -> Option<[f32; 4]> {
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for p in quads.iter().flatten() {
+        if !(p.0.is_finite() && p.1.is_finite() && p.0.abs() < 1e7 && p.1.abs() < 1e7) {
+            return None;
+        }
+        b = [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)];
+    }
+    (b[0] <= b[2] && b[1] <= b[3]).then(|| b.map(|v| v as f32))
+}
+
+fn n(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// The content stream of the appearance: the look of the mark on every box.
+fn content(kind: MarkKind, quads: &[Quad]) -> String {
+    let [r, g, b] = kind.rgb();
+    let mut s = String::new();
+    match kind {
+        MarkKind::Highlight => s.push_str(&format!("/G gs {} {} {} rg\n", n(f64::from(r)), n(f64::from(g)), n(f64::from(b)))),
+        _ => s.push_str(&format!("{} {} {} RG\n", n(f64::from(r)), n(f64::from(g)), n(f64::from(b)))),
+    }
+    for q in quads {
+        let [tl, tr, bl, br] = *q;
+        match kind {
+            MarkKind::Highlight => s.push_str(&format!("{} {} m {} {} l {} {} l {} {} l h f\n", n(tl.0), n(tl.1), n(tr.0), n(tr.1), n(br.0), n(br.1), n(bl.0), n(bl.1))),
+            MarkKind::Underline | MarkKind::StrikeOut => {
+                let height = (tl.0 - bl.0).hypot(tl.1 - bl.1);
+                let (from, to) = if kind == MarkKind::Underline { (bl, br) } else { (((tl.0 + bl.0) / 2.0, (tl.1 + bl.1) / 2.0), ((tr.0 + br.0) / 2.0, (tr.1 + br.1) / 2.0)) };
+                s.push_str(&format!("{} w {} {} m {} {} l S\n", n((height * 0.07).clamp(0.5, 2.0)), n(from.0), n(from.1), n(to.0), n(to.1)));
+            }
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUAD: Quad = [(10.0, 20.0), (50.0, 20.0), (10.0, 10.0), (50.0, 10.0)];
+
+    #[test]
+    fn bounds_cover_the_corners() {
+        assert_eq!(bounds(&[QUAD]), Some([10.0, 10.0, 50.0, 20.0]));
+        assert_eq!(bounds(&[]), None);
+        assert_eq!(bounds(&[[(f64::NAN, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]]), None);
+    }
+
+    #[test]
+    fn highlight_fills_the_box_with_multiply() {
+        let s = content(MarkKind::Highlight, &[QUAD]);
+        assert!(s.starts_with("/G gs 1 0.92 0 rg\n"), "{s}");
+        assert!(s.contains("10 20 m 50 20 l 50 10 l 10 10 l h f"), "{s}");
+    }
+
+    #[test]
+    fn underline_runs_along_the_bottom_and_strikeout_through_the_middle() {
+        assert!(content(MarkKind::Underline, &[QUAD]).contains("0.7 w 10 10 m 50 10 l S"));
+        assert!(content(MarkKind::StrikeOut, &[QUAD]).contains("0.7 w 10 15 m 50 15 l S"));
+    }
+}

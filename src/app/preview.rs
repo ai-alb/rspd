@@ -69,6 +69,7 @@ impl App {
             Answer::SplitKeep(first, second) => self.apply_split_keep(i, first, second),
             Answer::Straighten(skew) => self.apply_straighten(i, skew),
             Answer::Text(edits) => self.apply_text(i, edits),
+            Answer::Marks(marks) => self.apply_marks(i, marks),
         }
     }
 
@@ -131,6 +132,20 @@ impl App {
         self.history.record(&self.items);
         if edit::set_edits(&mut self.items, i, edits, &mut self.next_page_id) {
             self.say(format!("Changed the text of page {}.", i + 1), false);
+        }
+    }
+
+    /// Marks were added or taken away on card `i` (v9.79): the card gets a new page with them. One undo step.
+    fn apply_marks(&mut self, i: usize, marks: Option<crate::model::mark::Marks>) {
+        let Some(item) = self.items.get(i) else { return };
+        if item.page.marks == marks {
+            return;
+        }
+        self.history.record(&self.items);
+        if edit::set_marks(&mut self.items, i, marks, &mut self.next_page_id) {
+            let n = self.items[i].page.marks.as_ref().map_or(0, |m| m.len());
+            let text = if n == 0 { format!("Page {} has no marks.", i + 1) } else { format!("Page {} has {} mark{}. They are saved in the PDF when you export.", i + 1, n, if n == 1 { "" } else { "s" }) };
+            self.say(text, false);
         }
     }
 

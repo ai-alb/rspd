@@ -44,6 +44,7 @@ pub use redimg::{do_names, new_name, stencil_bits, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
 pub use apply::edit_key;
+pub use apply::inv as inverse;
 pub use fontembed::{extent, system_font, text_width, EditFont, FontFile};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::{lines, Align};

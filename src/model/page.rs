@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use super::crop::Crop;
 use super::keep::Keep;
+use super::mark::Marks;
 use super::source::{Source, SourceKind};
 use crate::textedit::TextEdits;
 
@@ -39,6 +40,9 @@ pub struct Page {
     /// What was done to the text boxes of a PDF page (move, turn, delete), `None` = the page as it is. Applied to the content
     /// stream by the export (`textedit::edited_content`). An edit is a new page, like a crop.
     pub edits: Option<Arc<TextEdits>>,
+    /// Highlights, underlines and strikeouts of a PDF page (v9.79), `None` = none. They are annotations at export and do not change
+    /// the picture of the page, so a change of marks keeps the thumbnail key.
+    pub marks: Option<Marks>,
     /// Card badge of a PDF page (biggest picture): `(text, tooltip)` = (`JPEG \u{b7} 1.2 MB`, `Original picture: JPEG \u{b7} 800 \u{d7} 600 px \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
     pub badge: OnceLock<Option<(String, String)>>,
     badge_asked: AtomicBool,
@@ -46,7 +50,7 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
-        Self { id, key: id, src, w, h, crop: None, keep: None, skew: 0, edits: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+        Self { id, key: id, src, w, h, crop: None, keep: None, skew: 0, edits: None, marks: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
     /// A copy for a duplicated card: same source, size, thumbnail key and badge (when read already), new id.
@@ -57,6 +61,7 @@ impl Page {
         copy.keep = self.keep;
         copy.skew = self.skew;
         copy.edits = self.edits.clone();
+        copy.marks = self.marks.clone();
         if let Some(badge) = self.badge.get() {
             let _ = copy.badge.set(badge.clone());
             copy.badge_asked.store(true, Ordering::Relaxed);
@@ -108,6 +113,7 @@ impl Page {
         let mut page = Self::new(id, self.src.clone(), w, h);
         page.keep = keep;
         page.skew = self.skew;
+        page.marks = self.marks.clone();
         Some(page)
     }
 
@@ -132,6 +138,7 @@ impl Page {
         page.keep = self.keep;
         page.skew = skew;
         page.edits = self.edits.clone();
+        page.marks = self.marks.clone();
         Some(page)
     }
 
@@ -145,6 +152,18 @@ impl Page {
         let mut page = Self::new(id, self.src.clone(), self.w, self.h);
         page.skew = self.skew;
         page.edits = edits;
+        page.marks = self.marks.clone();
+        Some(page)
+    }
+
+    /// A copy of this PDF page with `marks` (`None` = none), new id, same thumbnail key (marks are not drawn in the thumbnail).
+    /// `None` unless this is a PDF page.
+    pub fn with_marks(&self, id: u64, marks: Option<Marks>) -> Option<Self> {
+        if !matches!(self.src, PageSrc::Pdf { .. }) {
+            return None;
+        }
+        let mut page = self.copy_with_id(id);
+        page.marks = marks;
         Some(page)
     }
 

@@ -144,6 +144,23 @@ pub fn set_edits(items: &mut [Item], i: usize, edits: Option<Arc<crate::textedit
     true
 }
 
+/// Card `i` gets the marks `marks` (`None` = none): a new page, turn and selection stay. False when the card is not a PDF page
+/// or has these marks already.
+pub fn set_marks(items: &mut [Item], i: usize, marks: Option<crate::model::mark::Marks>, next_id: &mut u64) -> bool {
+    let Some(item) = items.get_mut(i) else {
+        return false;
+    };
+    if item.page.marks == marks {
+        return false;
+    }
+    let Some(page) = item.page.with_marks(*next_id, marks) else {
+        return false;
+    };
+    *next_id += 1;
+    item.page = Arc::new(page);
+    true
+}
+
 /// Card `i` becomes two cards, `first` then `second` (parts of its picture, I12 split): same turn, same selection.
 /// False when the card is not a picture page.
 pub fn split_in_two(items: &mut Vec<Item>, i: usize, first: Crop, second: Crop, next_id: &mut u64) -> bool {

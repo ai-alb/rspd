@@ -3,6 +3,7 @@
 //! glyph boxes); invisible text (an OCR layer) counts too. A page without words (a picture) offers `Recognize text`: the
 //! OCR reader of the text tool reads the page, and its lines are split into letters by width (the reader gives lines,
 //! not words), so a drag can start and end inside a line.
+//! Over 500 lines: the selection, its mouse and keys, its panel and the readers share one state (a split is its own slice).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -10,6 +11,7 @@ use eframe::egui::{self, pos2, Color32, CursorIcon, Key, Modifiers, Painter, Pos
 
 use super::chrome;
 use crate::export::ocr::{self, ScanLine};
+use crate::model::mark::MarkKind;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 use crate::textedit::Found;
@@ -58,6 +60,8 @@ pub struct Select {
     dragging: bool,
     /// Why this page cannot be selected, `None` = it can.
     why: Option<&'static str>,
+    /// A mark asked in the right click menu, not taken yet (v9.79).
+    ask: Option<MarkKind>,
 }
 
 impl Select {
@@ -71,7 +75,7 @@ impl Select {
         } else {
             None
         };
-        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why }
+        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why, ask: None }
     }
 
     /// Starts reading the words of the page the first time.
@@ -95,6 +99,39 @@ impl Select {
             }
         }
         None
+    }
+
+    /// The page can be selected and marked (no crop, straightening or text edit).
+    pub fn ok(&self) -> bool {
+        self.why.is_none()
+    }
+
+    /// The mark asked in the right click menu since the last call.
+    pub fn take_mark(&mut self) -> Option<MarkKind> {
+        self.ask.take()
+    }
+
+    /// The selection as one box per line (left, top, right, bottom, fractions of the page as stored); empty with no selection.
+    pub fn line_boxes(&self) -> Vec<[f32; 4]> {
+        let Some(chs) = self.text() else { return Vec::new() };
+        let Some((lo, hi)) = self.range(chs.len()) else { return Vec::new() };
+        let mut out: Vec<[f32; 4]> = Vec::new();
+        let mut cur: Option<[f32; 4]> = None;
+        for (k, c) in chs[lo..=hi].iter().enumerate() {
+            if k > 0 && c.sep == Sep::Line {
+                out.extend(cur.take());
+            }
+            if blank(c) {
+                continue;
+            }
+            let r = [c.r[0].min(c.r[2]), c.r[1].min(c.r[3]), c.r[0].max(c.r[2]), c.r[1].max(c.r[3])];
+            cur = Some(match cur {
+                Some(b) => [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])],
+                None => r,
+            });
+        }
+        out.extend(cur);
+        out
     }
 
     pub fn has_text(&self) -> bool {
@@ -181,6 +218,8 @@ impl Select {
         // right click: the menu (s116)
         let have = self.selected(&chs);
         let mut all = false;
+        let mut ask: Option<MarkKind> = None;
+        let markable = self.why.is_none() && have.is_some();
         bg.context_menu(|ui| {
             if ui.add_enabled(have.is_some(), egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
                 if let Some(t) = &have {
@@ -192,7 +231,17 @@ impl Select {
                 all = true;
                 ui.close();
             }
+            ui.separator();
+            for kind in MarkKind::ALL {
+                if ui.add_enabled(markable, egui::Button::new(kind.label())).clicked() {
+                    ask = Some(kind);
+                    ui.close();
+                }
+            }
         });
+        if ask.is_some() {
+            self.ask = ask;
+        }
         if all {
             self.sel = Some((0, chs.len() - 1));
         }
@@ -219,27 +268,25 @@ impl Select {
 
     /// The part of the side panel for the text: what to do, the selection, the Copy and Recognize buttons. `y` = where it
     /// starts.
-    pub fn panel(&mut self, ui: &mut Ui, ctx: &egui::Context, panel: Rect, y: f32, page: &Arc<Page>) {
+    pub fn panel(&mut self, ui: &mut Ui, ctx: &egui::Context, panel: Rect, y: f32, page: &Arc<Page>) -> f32 {
         let painter = ui.painter().clone();
         let mut y = chrome::section(&painter, panel, y, "TEXT");
         if let Some(why) = self.why {
-            chrome::note(&painter, panel, y, why);
-            return;
+            return chrome::note(&painter, panel, y, why);
         }
         if let Some(chs) = self.text() {
             y = chrome::note(&painter, panel, y, "Drag over the text to select it. Double click a word, triple click a line. Ctrl+A selects all, Ctrl+C copies.");
             let have = self.selected(&chs);
             let size = have.as_ref().map_or_else(|| "Nothing yet".to_owned(), |t| format!("{} characters", t.chars().count()));
             y = chrome::row(&painter, panel, y, "Selected", &size, None);
-            let (clicked, _) = chrome::action(ui, panel, y + 4.0, "Copy text", "Copy the selected text (Ctrl+C)", have.is_some());
+            let (clicked, below) = chrome::action(ui, panel, y + 4.0, "Copy text", "Copy the selected text (Ctrl+C)", have.is_some());
             if let (true, Some(t)) = (clicked, have) {
                 ctx.copy_text(t);
             }
-            return;
+            return below;
         }
         if matches!(*lock(&self.found), Job::Running) {
-            chrome::note(&painter, panel, y, "Reading the text of this page\u{2026}");
-            return;
+            return chrome::note(&painter, panel, y, "Reading the text of this page\u{2026}");
         }
         let (running, news) = {
             let g = lock(&self.scan);
@@ -255,14 +302,15 @@ impl Select {
         if let Some(n) = news {
             y = chrome::note(&painter, panel, y, &n);
         }
-        let (go, _) = chrome::action(ui, panel, y, "Recognize text", "Read the words on this page with the OCR reader, so that they can be selected and copied", !running);
+        let (go, below) = chrome::action(ui, panel, y, "Recognize text", "Read the words on this page with the OCR reader, so that they can be selected and copied", !running);
         if go {
             begin_ocr(ctx, page, &self.scan);
         }
+        below
     }
 }
 
-fn point(image: Rect, rot: u16, u: f32, v: f32) -> Pos2 {
+pub(super) fn point(image: Rect, rot: u16, u: f32, v: f32) -> Pos2 {
     // the card turned clockwise by `rot`: fractions of the page as stored to fractions of the page as shown
     let (x, y) = match rot % 360 {
         90 => (1.0 - v, u),

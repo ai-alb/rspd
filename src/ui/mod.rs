@@ -13,6 +13,7 @@ pub mod help;
 pub mod images;
 pub mod look;
 pub mod preview;
+mod pvmarks;
 mod pvselect;
 pub mod shell;
 mod slider;

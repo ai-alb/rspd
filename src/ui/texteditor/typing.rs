@@ -368,7 +368,6 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         }
         edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false, auto });
     }
-}
     if edit.preview != preview {
         edit.preview = preview;
         ctx.request_repaint();

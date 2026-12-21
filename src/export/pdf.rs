@@ -214,6 +214,12 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let covered = page_edits.as_deref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
                 let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
                 annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut form, dropped));
+                // marks made in the preview (v9.79): highlight, underline, strikeout
+                let marks: &[crate::model::mark::Mark] = match &page.marks {
+                    Some(m) => m.as_slice(),
+                    None => &[],
+                };
+                annots.extend(super::marks::write(&mut out, &mut alloc, src_page, id, place.as_ref(), marks));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
                     (Some(t), None) => t.get(page, *own).and_then(|pt| {
