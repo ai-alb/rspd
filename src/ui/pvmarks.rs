@@ -23,15 +23,11 @@ pub enum Act {
     Colour(usize, u8),
 }
 
-/// What a drag on the page does: 0 selects text, 1 draws a rectangle, 2 an oval.
+/// What a drag on the page does: 0 selects text, else 1 + the place in `MarkKind::SHAPES`.
 static TOOL: AtomicU8 = AtomicU8::new(0);
 
 pub fn tool() -> Option<MarkKind> {
-    match TOOL.load(Ordering::Relaxed) {
-        1 => Some(MarkKind::Rectangle),
-        2 => Some(MarkKind::Oval),
-        _ => None,
-    }
+    usize::from(TOOL.load(Ordering::Relaxed)).checked_sub(1).and_then(|n| MarkKind::SHAPES.get(n).copied())
 }
 
 /// Follows a drag that draws a shape; the finished mark when the button is let go.
@@ -45,7 +41,12 @@ pub fn draw_drag(ctx: &Context, bg: &Response, clip: &Painter, kind: MarkKind, i
     let from: Pos2 = ctx.data(|d| d.get_temp(id))?;
     let to = image.clamp(ctx.input(|i| i.pointer.latest_pos())?);
     if ctx.input(|i| i.pointer.primary_down()) {
-        clip.rect_stroke(Rect::from_two_pos(from, to), 0.0, Stroke::new(1.0, theme::ACCENT), StrokeKind::Middle);
+        let stroke = Stroke::new(1.0, theme::ACCENT);
+        if kind.is_line() {
+            clip.line_segment([from, to], stroke);
+        } else {
+            clip.rect_stroke(Rect::from_two_pos(from, to), 0.0, stroke, StrokeKind::Middle);
+        }
         return None;
     }
     ctx.data_mut(|d| d.remove::<Pos2>(id));
@@ -112,6 +113,23 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
                         clip.line_segment([at(i), at(i + 1)], Stroke::new(1.2, colour(m.rgb(), 0xff)));
                     }
                 }
+                MarkKind::Whiteout => {
+                    clip.rect_filled(r, 0.0, Color32::WHITE);
+                }
+                MarkKind::Line | MarkKind::Arrow => {
+                    let (from, to) = (point(image, rot, b[0], b[1]), point(image, rot, b[2], b[3]));
+                    let stroke = Stroke::new(1.5, colour(m.rgb(), 0xff));
+                    clip.line_segment([from, to], stroke);
+                    if m.kind == MarkKind::Arrow {
+                        // about the 10 pt head of the export on an A4 page
+                        let along = (to - from).normalized() * (image.width().min(image.height()) / 60.0).min((to - from).length() / 2.0);
+                        let (sin, cos) = (0.5, 0.866);
+                        for side in [sin, -sin] {
+                            let back = vec2(along.x * cos - along.y * side, along.x * side + along.y * cos);
+                            clip.line_segment([to - back, to], stroke);
+                        }
+                    }
+                }
             }
             if picked == Some(k) {
                 clip.rect_stroke(r.expand(1.5), 0.0, Stroke::new(1.5, Color32::from_rgb(0x25, 0x63, 0xeb)), StrokeKind::Outside);
@@ -122,32 +140,47 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
 
 /// The mark under `p`, the last one added when several lie there.
 pub fn hit(marks: &[Mark], p: Pos2, image: Rect, rot: u16) -> Option<usize> {
-    marks.iter().enumerate().rev().find(|(_, m)| m.boxes.iter().any(|b| rect_of(b, image, rot).expand(2.0).contains(p))).map(|(k, _)| k)
+    let on = |m: &Mark, b: &[f32; 4]| {
+        if !m.kind.is_line() {
+            return rect_of(b, image, rot).expand(2.0).contains(p);
+        }
+        // near the line itself, not anywhere in the box round it
+        let (from, to) = (point(image, rot, b[0], b[1]), point(image, rot, b[2], b[3]));
+        let along = to - from;
+        let t = ((p - from).dot(along) / along.length_sq().max(1.0)).clamp(0.0, 1.0);
+        (from + along * t - p).length() <= 5.0
+    };
+    marks.iter().enumerate().rev().find(|(_, m)| m.boxes.iter().any(|b| on(m, b))).map(|(k, _)| k)
 }
 
 /// The MARKUP part of the side panel, from `y`. `can_add` = text is selected. Returns what the person clicked.
 pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], picked: Option<usize>) -> Option<Act> {
     let painter = ui.painter().clone();
     let mut y = chrome::section(&painter, panel, y + 8.0, "MARKUP");
-    y = chrome::note(&painter, panel, y, "Select text, then mark it. Click a mark to pick it, Delete removes it. Marks are saved in the PDF as annotations.");
+    y = chrome::note(&painter, panel, y, "Select text, then mark it, or pick a shape and drag. Click a mark to pick it, Delete removes it. Marks are saved in the PDF as annotations.");
     let items: Vec<PanelBtn> = MarkKind::TEXT.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: can_add }).collect();
     let (clicked, below) = chrome::row_of(ui, panel, y, &items);
     let mut act = clicked.and_then(|n| MarkKind::TEXT.get(n).copied()).map(Act::Add);
     y = below + 8.0;
     // what a drag on the page does: one button each, the chosen one highlighted
     let now = tool();
-    let tools: Vec<PanelBtn> = [(None, "Select", "Drag selects text"), (Some(MarkKind::Rectangle), MarkKind::Rectangle.label(), MarkKind::Rectangle.tip()), (Some(MarkKind::Oval), MarkKind::Oval.label(), MarkKind::Oval.tip())]
-        .iter()
-        .map(|&(k, label, tip)| PanelBtn { icon: None, label, tip, role: if k == now { Role::Primary } else { Role::Secondary }, enabled: true })
+    let all: Vec<PanelBtn> = std::iter::once((None, "Select", "Drag selects text"))
+        .chain(MarkKind::SHAPES.iter().map(|&k| (Some(k), k.label(), k.tip())))
+        .map(|(k, label, tip)| PanelBtn { icon: None, label, tip, role: if k == now { Role::Primary } else { Role::Secondary }, enabled: true })
         .collect();
-    let (clicked, below) = chrome::row_of(ui, panel, y, &tools);
-    if let Some(n) = clicked {
-        TOOL.store(n as u8, Ordering::Relaxed);
-        ui.ctx().request_repaint();
+    for (line, tools) in all.chunks(3).enumerate() {
+        let (clicked, below) = chrome::row_of(ui, panel, y, tools);
+        if let Some(n) = clicked {
+            TOOL.store((line * 3 + n) as u8, Ordering::Relaxed);
+            ui.ctx().request_repaint();
+        }
+        y = below;
     }
-    y = below + 8.0;
-    // one row of colours for each kind; a click also recolours the picked mark of that kind
-    for (row, kind) in MarkKind::ALL.into_iter().enumerate() {
+    y += 8.0;
+    // rows of colours; a click also recolours the picked mark of that kind
+    // the text kinds, and the one shape that is picked or being drawn: the panel does not scroll
+    let shape = picked.and_then(|k| marks.get(k)).map(|m| m.kind).filter(|k| k.is_shape()).or_else(tool).filter(|k| *k != MarkKind::Whiteout);
+    for (row, kind) in MarkKind::TEXT.into_iter().chain(shape).enumerate() {
         painter.text(Pos2::new(panel.left() + 14.0, y + 9.0), Align2::LEFT_CENTER, kind.label(), FontId::proportional(12.5), theme::MUTED);
         for (c, (name, rgb)) in (0u8..).zip(COLOURS) {
             let at = Pos2::new(panel.right() - 14.0 - f32::from(6 - c) * 22.0, y);
