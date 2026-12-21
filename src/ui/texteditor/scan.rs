@@ -20,8 +20,10 @@ pub(super) fn lock_scan(m: &Mutex<Scan>) -> MutexGuard<'_, Scan> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts reading `plain` with the OCR options the person remembered (Export settings, OCR).
-pub(super) fn begin(ctx: &egui::Context, plain: &Arc<Page>, scan: &Arc<Mutex<Scan>>) {
+/// Starts reading `plain` with the OCR options the person remembered (Export settings, OCR). `have` = the text boxes the
+/// page already has (left, top, right, bottom in points): a line read inside one of them is dropped, its words can be
+/// edited there.
+pub(super) fn begin(ctx: &egui::Context, plain: &Arc<Page>, scan: &Arc<Mutex<Scan>>, have: Vec<[f64; 4]>) {
     let prefs = crate::settings::load();
     let model = if prefs.ocr_medium { ocr::Model::Medium } else { ocr::Model::Small };
     let cfg = match ocr::find(model, !prefs.ocr_cpu) {
@@ -36,7 +38,13 @@ pub(super) fn begin(ctx: &egui::Context, plain: &Arc<Page>, scan: &Arc<Mutex<Sca
     std::thread::spawn(move || {
         let answer = crate::guard::run(|| ocr::read_scan(&cfg, &plain));
         *lock_scan(&scan) = match answer {
-            Ok(Ok(lines)) => Scan::Done(Arc::new(lines)),
+            Ok(Ok(mut lines)) => {
+                lines.retain(|l| {
+                    let (x, y) = (l.at.0 + l.width / 2.0, l.at.1 + l.height / 2.0);
+                    !l.text.trim().is_empty() && !have.iter().any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
+                });
+                Scan::Done(Arc::new(lines))
+            }
             Ok(Err(why)) => Scan::Failed(why),
             Err(e) => Scan::Failed(format!("The OCR reader failed ({e}).")),
         };
@@ -94,6 +102,7 @@ pub(super) fn note(scan: &Scan) -> String {
     match scan {
         Scan::Idle => String::new(),
         Scan::Running => " Reading the scan (the first time loads the models)\u{2026}".to_owned(),
+        Scan::Done(l) if l.is_empty() => " No scanned words to read: text on this page is in the blue boxes.".to_owned(),
         Scan::Done(l) => format!(" {} scanned line{} found: double click one to change its words.", l.len(), if l.len() == 1 { "" } else { "s" }),
         Scan::Failed(why) => format!(" {why}"),
     }

@@ -742,7 +742,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         if !black {
             groups.push(vec![
                 (1, Btn { label: "Add text", icon: Some(Glyph::Text), tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() }),
-                (2, Btn { label: "Read text", icon: Some(Glyph::Read), tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading }),
+                (2, Btn { label: "Read text", icon: Some(Glyph::Read), tip: "OCR, for scans only: reads words that are part of the picture (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading }),
             ]);
         }
         groups.push(vec![
@@ -783,7 +783,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     }
     if clicked == Some(2) {
         edit.error = None;
-        scan::begin(ctx, &plain, &edit.scan);
+        let v = View { fit, w_pt: plain.w, h_pt: plain.h };
+        let have = found.as_ref().map_or_else(Vec::new, |f| f.boxes.iter().filter(|b| !picks::is_pic(b)).map(|b| bounds(b, &v)).collect());
+        scan::begin(ctx, &plain, &edit.scan, have);
     }
     if clicked == Some(ZOUT) {
         edit.zoom_by = 1.0 / STEP;
