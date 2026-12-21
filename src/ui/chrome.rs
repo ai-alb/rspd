@@ -1,0 +1,318 @@
+//! The frame of the preview window and its tools (option A, the Acrobat layout): a top bar, a side panel and a bottom
+//! strip that stay where they are, and the room that is left for the page. Nothing here moves with the page size.
+//! Slice 1 (v9.58) uses it for the preview itself; the tools follow one by one.
+
+use std::sync::Arc;
+
+use eframe::egui::text::{LayoutJob, TextWrapping};
+use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
+
+use super::glyph::{self, Glyph};
+use super::look::{self, Role};
+use super::theme;
+
+/// Height of the top bar.
+pub const TOP_H: f32 = 52.0;
+/// Height of the bottom strip.
+pub const STRIP_H: f32 = 34.0;
+/// Width of the side panel.
+pub const PANEL_W: f32 = 264.0;
+/// Under this window width the panel is left out, so the page keeps its room.
+const PANEL_MIN_SCREEN: f32 = 980.0;
+/// Side of a flat button.
+const BTN: f32 = 34.0;
+/// Width of the title block (name and place) in the top bar.
+const TITLE_W: f32 = 210.0;
+const ICON: f32 = 16.0;
+const GAP: f32 = 7.0;
+const TAB_BOX: f32 = 40.0;
+const TAB_PAD: f32 = 3.0;
+const TAB_GAP: f32 = 2.0;
+const TAB_ICON_W: f32 = 40.0;
+
+/// The four zones of the window.
+pub struct Zones {
+    pub top: Rect,
+    pub strip: Rect,
+    pub panel: Option<Rect>,
+    /// What is left for the page.
+    pub area: Rect,
+}
+
+/// The zones of a window `screen`. `want_panel` = this state has a side panel (it is left out when the window is narrow).
+pub fn zones(screen: Rect, want_panel: bool) -> Zones {
+    let top = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + TOP_H));
+    let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STRIP_H), screen.max);
+    let panel = (want_panel && screen.width() >= PANEL_MIN_SCREEN)
+        .then(|| Rect::from_min_max(pos2(screen.right() - PANEL_W, top.bottom()), pos2(screen.right(), strip.top())));
+    let right = panel.map_or(screen.right(), |p| p.left());
+    let area = Rect::from_min_max(pos2(screen.left(), top.bottom()), pos2(right, strip.top()));
+    Zones { top, strip, panel, area }
+}
+
+/// The fill and the edge lines of the bars and the panel.
+pub fn paint_frame(painter: &Painter, z: &Zones) {
+    let line = Stroke::new(1.0, theme::LINE);
+    painter.rect_filled(z.top, 0.0, theme::SURF);
+    painter.line_segment([z.top.left_bottom(), z.top.right_bottom()], line);
+    painter.rect_filled(z.strip, 0.0, theme::SURF);
+    painter.line_segment([z.strip.left_top(), z.strip.right_top()], line);
+    if let Some(p) = z.panel {
+        painter.rect_filled(p, 0.0, theme::SURF);
+        painter.line_segment([p.left_top(), p.left_bottom()], line);
+    }
+}
+
+/// One line of text that ends in an ellipsis when it is wider than `max_w`.
+fn one_line(painter: &Painter, text: &str, font: FontId, colour: Color32, max_w: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, colour);
+    job.wrap = TextWrapping::truncate_at_width(max_w.max(1.0));
+    painter.layout_job(job)
+}
+
+fn text_w(ui: &Ui, text: &str, font: FontId) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), font, theme::TEXT).size().x
+}
+
+/// Width of a flat button.
+fn ghost_w(ui: &Ui, has_icon: bool, label: &str) -> f32 {
+    if label.is_empty() {
+        return BTN;
+    }
+    text_w(ui, label, theme::regular(13.0)) + 24.0 + if has_icon { ICON + GAP } else { 0.0 }
+}
+
+/// A flat button: no frame at rest, a grey box on hover. Icon and / or label. True when clicked.
+fn ghost(ui: &mut Ui, rect: Rect, icon: Option<Glyph>, label: &str, tip: &str, enabled: bool) -> bool {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("ghost", label, tip)), sense);
+    let hover = enabled && response.hovered();
+    let down = enabled && response.is_pointer_button_down_on();
+    let mut colour = if hover { theme::TEXT } else { theme::mix(theme::TEXT, theme::SURF, 0.85) };
+    if !enabled {
+        colour = theme::fade(colour, 0.4);
+    }
+    let painter = ui.painter();
+    if down {
+        painter.rect_filled(rect, 8.0, theme::mix(Color32::BLACK, theme::SURF3, 0.2));
+    } else if hover {
+        painter.rect_filled(rect, 8.0, theme::SURF3);
+    }
+    let lead = if icon.is_some() && !label.is_empty() { ICON + GAP } else { 0.0 };
+    let shown = painter.text(pos2(rect.center().x + lead / 2.0, rect.center().y), Align2::CENTER_CENTER, label, theme::regular(13.0), colour);
+    if let Some(icon) = icon {
+        let x = if label.is_empty() { rect.center().x } else { shown.left() - GAP - ICON / 2.0 };
+        glyph::draw(painter, Rect::from_center_size(pos2(x, rect.center().y), vec2(ICON, ICON)), icon, colour);
+    }
+    let clicked = response.clicked() && enabled;
+    let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    if !tip.is_empty() {
+        response.on_hover_text(tip);
+    }
+    clicked
+}
+
+/// One tool of the tab group in the top bar.
+pub struct Tab<'a> {
+    pub icon: Glyph,
+    pub label: &'a str,
+    /// What the tool does; when the tab is off, why it is off.
+    pub tip: &'a str,
+    pub enabled: bool,
+    /// The tool that is open now.
+    pub on: bool,
+}
+
+/// What the top bar shows.
+pub struct Top<'a> {
+    /// File name.
+    pub title: &'a str,
+    /// Where the page is: `Page 3 of 12`.
+    pub place: String,
+    pub can_prev: bool,
+    pub can_next: bool,
+    pub can_save: bool,
+    pub tabs: &'a [Tab<'a>],
+}
+
+/// What the person clicked in the top bar.
+pub enum TopAct {
+    Close,
+    Prev,
+    Next,
+    Save,
+    /// The tab with this index.
+    Tab(usize),
+}
+
+fn tab_w(ui: &Ui, t: &Tab, labels: bool) -> f32 {
+    if labels {
+        text_w(ui, t.label, theme::semibold(13.0)) + 28.0 + ICON + GAP
+    } else {
+        TAB_ICON_W
+    }
+}
+
+fn group_w(ui: &Ui, tabs: &[Tab], labels: bool) -> f32 {
+    tabs.iter().map(|t| tab_w(ui, t, labels)).sum::<f32>() + TAB_GAP * tabs.len().saturating_sub(1) as f32 + 2.0 * TAB_PAD
+}
+
+/// One tab: the open tool is blue, the others grey, a tool that is off is dimmed. True when clicked.
+fn tab(ui: &mut Ui, rect: Rect, t: &Tab, labels: bool) -> bool {
+    let sense = if t.enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id(("tab", t.label)), sense);
+    let hover = t.enabled && response.hovered();
+    let painter = ui.painter();
+    if t.on {
+        painter.rect(rect, 7.0, theme::mix(theme::ACCENT, theme::SURF2, 0.6), Stroke::new(1.0, theme::mix(theme::ACCENT_TEXT, theme::SURF2, 0.55)), StrokeKind::Inside);
+    } else if hover {
+        painter.rect_filled(rect, 7.0, theme::SURF3);
+    }
+    let mut colour = if t.on { Color32::WHITE } else if hover { theme::TEXT } else { theme::MUTED };
+    if !t.enabled {
+        colour = theme::fade(colour, 0.4);
+    }
+    if labels {
+        let shown = painter.text(pos2(rect.center().x + (ICON + GAP) / 2.0, rect.center().y), Align2::CENTER_CENTER, t.label, theme::semibold(13.0), colour);
+        glyph::draw(painter, Rect::from_center_size(pos2(shown.left() - GAP - ICON / 2.0, rect.center().y), vec2(ICON, ICON)), t.icon, colour);
+    } else {
+        glyph::draw(painter, Rect::from_center_size(rect.center(), vec2(ICON, ICON)), t.icon, colour);
+    }
+    let clicked = response.clicked() && t.enabled;
+    let response = if t.enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    response.on_hover_text(t.tip);
+    clicked
+}
+
+/// The top bar: Close, file name and place with the page arrows at the left (always at the same x), the tool tabs in the
+/// middle, Save image at the right. Tabs lose their labels when the window is too narrow for them.
+pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
+    let bar = z.top;
+    let cy = bar.center().y;
+    let mut out = None;
+
+    let x0 = bar.left() + 12.0;
+    let cw = ghost_w(ui, true, "Close");
+    if ghost(ui, Rect::from_center_size(pos2(x0 + cw / 2.0, cy), vec2(cw, BTN)), Some(Glyph::X), "Close", "Close the preview (Esc)", true) {
+        out = Some(TopAct::Close);
+    }
+    let div = x0 + cw + 10.0;
+    ui.painter().line_segment([pos2(div, cy - 12.0), pos2(div, cy + 12.0)], Stroke::new(1.0, theme::LINE2));
+    let tx = div + 12.0;
+    {
+        let painter = ui.painter();
+        let name = one_line(painter, top.title, theme::semibold(14.0), theme::TEXT, TITLE_W);
+        painter.galley(pos2(tx, cy - 17.0), name, theme::TEXT);
+        let place = one_line(painter, &top.place, theme::regular(12.0), theme::MUTED, TITLE_W);
+        painter.galley(pos2(tx, cy + 2.0), place, theme::MUTED);
+    }
+    let px = tx + TITLE_W + 6.0;
+    if ghost(ui, Rect::from_min_size(pos2(px, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Prev), "", "Previous page (Left arrow)", top.can_prev) {
+        out = Some(TopAct::Prev);
+    }
+    if ghost(ui, Rect::from_min_size(pos2(px + BTN + 2.0, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Next), "", "Next page (Right arrow)", top.can_next) {
+        out = Some(TopAct::Next);
+    }
+    let left_end = px + 2.0 * BTN + 2.0;
+
+    let sw = look::width(ui, true, "Save image");
+    let save = Rect::from_min_size(pos2(bar.right() - 12.0 - sw, cy - look::HEIGHT / 2.0), vec2(sw, look::HEIGHT));
+    if look::button(ui, save, Role::Secondary, Some(Glyph::Download), "Save image", "Save this page as an image (Export settings format and sharpness)", top.can_save) {
+        out = Some(TopAct::Save);
+    }
+
+    let mut labels = true;
+    let mut total = group_w(ui, top.tabs, true);
+    let mut x = (bar.center().x - total / 2.0).max(left_end + 24.0);
+    if x + total > save.left() - 24.0 {
+        labels = false;
+        total = group_w(ui, top.tabs, false);
+        x = (bar.center().x - total / 2.0).max(left_end + 12.0);
+    }
+    let boxr = Rect::from_min_size(pos2(x, cy - TAB_BOX / 2.0), vec2(total, TAB_BOX));
+    ui.painter().rect(boxr, 10.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    let mut tx = boxr.left() + TAB_PAD;
+    for (i, t) in top.tabs.iter().enumerate() {
+        let w = tab_w(ui, t, labels);
+        let r = Rect::from_min_size(pos2(tx, boxr.top() + TAB_PAD), vec2(w, TAB_BOX - 2.0 * TAB_PAD));
+        if tab(ui, r, t, labels) && !t.on {
+            out = Some(TopAct::Tab(i));
+        }
+        tx += w + TAB_GAP;
+    }
+    out
+}
+
+/// What the bottom strip shows.
+pub struct Strip<'a> {
+    /// One short line: what the person can do now.
+    pub hint: &'a str,
+    pub percent: String,
+    pub can_out: bool,
+    pub can_in: bool,
+    pub can_fit: bool,
+}
+
+/// What the person clicked in the bottom strip.
+pub enum StripAct {
+    Out,
+    In,
+    Fit,
+}
+
+/// The bottom strip: the hint at the left, `- 100% + Fit` at the right.
+pub fn strip(ui: &mut Ui, z: &Zones, s: &Strip) -> Option<StripAct> {
+    const SMALL_W: f32 = 30.0;
+    const SMALL_H: f32 = 26.0;
+    const PCT_W: f32 = 52.0;
+    let bar = z.strip;
+    let cy = bar.center().y;
+    let mut out = None;
+    let fw = ghost_w(ui, true, "Fit");
+    let fit_x = bar.right() - 12.0 - fw;
+    let plus_x = fit_x - 6.0 - SMALL_W;
+    let pct_x = plus_x - 4.0 - PCT_W;
+    let minus_x = pct_x - 4.0 - SMALL_W;
+    let at = |x: f32, w: f32| Rect::from_min_size(pos2(x, cy - SMALL_H / 2.0), vec2(w, SMALL_H));
+    if ghost(ui, at(minus_x, SMALL_W), Some(Glyph::Minus), "", "Zoom out (- key, or the mouse wheel over the page)", s.can_out) {
+        out = Some(StripAct::Out);
+    }
+    ui.painter().text(pos2(pct_x + PCT_W / 2.0, cy), Align2::CENTER_CENTER, &s.percent, theme::semibold(12.5), theme::TEXT);
+    if ghost(ui, at(plus_x, SMALL_W), Some(Glyph::Plus), "", "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", s.can_in) {
+        out = Some(StripAct::In);
+    }
+    if ghost(ui, at(fit_x, fw), Some(Glyph::Fit), "Fit", "Fit the page to the window (0 key)", s.can_fit) {
+        out = Some(StripAct::Fit);
+    }
+    let painter = ui.painter();
+    let hint = one_line(painter, s.hint, theme::regular(12.5), theme::MUTED, minus_x - 24.0 - (bar.left() + 16.0));
+    painter.galley(pos2(bar.left() + 16.0, cy - hint.size().y / 2.0), hint, theme::MUTED);
+    out
+}
+
+/// Title and one line under it, at the top of the side panel. Returns the y where the contents start.
+pub fn panel_head(painter: &Painter, panel: Rect, title: &str, sub: &str) -> f32 {
+    let x = panel.left() + 16.0;
+    painter.text(pos2(x, panel.top() + 16.0), Align2::LEFT_TOP, title, theme::semibold(16.0), theme::TEXT);
+    let g = painter.layout(sub.to_owned(), theme::regular(12.5), theme::MUTED, panel.width() - 32.0);
+    let y = panel.top() + 42.0;
+    let below = y + g.size().y + 14.0;
+    painter.galley(pos2(x, y), g, theme::MUTED);
+    painter.line_segment([pos2(panel.left() + 16.0, below), pos2(panel.right() - 16.0, below)], Stroke::new(1.0, theme::LINE));
+    below + 10.0
+}
+
+/// A small heading over a group of rows. Returns the next y.
+pub fn section(painter: &Painter, panel: Rect, y: f32, title: &str) -> f32 {
+    painter.text(pos2(panel.left() + 16.0, y + 6.0), Align2::LEFT_TOP, title, theme::semibold(11.0), theme::MUTED);
+    y + 28.0
+}
+
+/// A row: the name at the left, the value at the right (`colour` = the value's colour, `None` = normal). Returns the next y.
+pub fn row(painter: &Painter, panel: Rect, y: f32, name: &str, value: &str, colour: Option<Color32>) -> f32 {
+    let colour = colour.unwrap_or(theme::TEXT);
+    painter.text(pos2(panel.left() + 16.0, y), Align2::LEFT_TOP, name, theme::regular(13.0), theme::MUTED);
+    let g = one_line(painter, value, theme::regular(13.0), colour, panel.width() - 32.0 - 80.0);
+    painter.galley(pos2(panel.right() - 16.0 - g.size().x, y), g, colour);
+    y + 26.0
+}

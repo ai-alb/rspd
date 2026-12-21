@@ -1,4 +1,5 @@
 pub mod busy;
+pub mod chrome;
 pub mod cropper;
 pub mod splitter;
 pub mod stage;

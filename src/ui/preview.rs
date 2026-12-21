@@ -1,16 +1,16 @@
-//! The page preview: one big page over a dark layer, caption, Save image / Prev / Next / Close
-//! (html `dialog.pv`, 849-882, CSS 217-219). Esc and a click beside the page close it, Left and Right step.
+//! The page preview: one big page over a dark layer between a top bar (Close, name, page arrows, tool tabs, Save image), a
+//! side panel (facts of the page) and a bottom strip (hint, zoom): `chrome.rs`. Esc and a click beside the
+//! page close it, Left and Right step. (html `dialog.pv`, 849-882, CSS 217-219.)
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+use super::chrome::{self, StripAct, TopAct};
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
 use super::straightener::{self, StraightenEdit};
 use super::texteditor::{self, TextEdit};
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
-use super::look::Role;
-use super::stage::{self, Btn};
 use super::theme;
 use crate::model::crop::Crop;
 use crate::model::keep::Keep;
@@ -43,8 +43,6 @@ impl Default for PvView {
 const ZOOM_MAX: f32 = 4.0;
 /// One key press or button click.
 const STEP: f32 = 1.25;
-/// Gap between the zoomed page and the caption.
-const VIEW_GAP: f32 = 8.0;
 
 /// What the person did this frame.
 pub enum Answer {
@@ -69,24 +67,45 @@ pub enum Answer {
     Text(Option<std::sync::Arc<crate::textedit::TextEdits>>),
 }
 
-const CAPTION_H: f32 = 20.0;
-const BUTTON_H: f32 = 30.0;
-const GAP: f32 = 12.0;
+/// Empty room between the page and the bars / the panel.
+const MARGIN: f32 = 28.0;
 
-/// What a button of the row does.
-#[derive(Clone, Copy)]
-enum Act {
-    Save,
-    Step(i64),
-    Close,
-    ZoomOut,
-    ZoomIn,
-    Fit,
-    Crop,
-    Split,
-    Straighten,
-    Text,
-    Black,
+/// What the side panel shows while no tool is open: the facts of the page and what was changed on it.
+fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) {
+    let page = &item.page;
+    let mut y = chrome::panel_head(painter, panel, "This page", "Pick a tool at the top to change it. Its options appear here.");
+    y = chrome::section(painter, panel, y, "DETAILS");
+    let kind = match &page.src {
+        PageSrc::Pdf { .. } => "PDF page",
+        PageSrc::Image { .. } => "Picture",
+        PageSrc::Blank { .. } => "Blank page",
+    };
+    y = chrome::row(painter, panel, y, "File", page.name(), None);
+    y = chrome::row(painter, panel, y, "Kind", kind, None);
+    let unit = if matches!(page.src, PageSrc::Image { .. }) { "px" } else { "pt" };
+    y = chrome::row(painter, panel, y, "Size", &format!("{:.0} \u{d7} {:.0} {}", pw, ph, unit), None);
+    y = chrome::section(painter, panel, y + 8.0, "CHANGES");
+    let blue = Some(theme::ACCENT_TEXT);
+    let mut any = false;
+    if page.crop.is_some() || page.keep.is_some() {
+        y = chrome::row(painter, panel, y, "Crop", "Set", blue);
+        any = true;
+    }
+    if page.skew != 0 {
+        y = chrome::row(painter, panel, y, "Straighten", &format!("{:.2}\u{b0}", page.skew_deg()), blue);
+        any = true;
+    }
+    if page.edits.is_some() {
+        y = chrome::row(painter, panel, y, "Text", "Edited", blue);
+        any = true;
+    }
+    if item.rot != 0 {
+        y = chrome::row(painter, panel, y, "Turn", &format!("{}\u{b0}", item.rot), blue);
+        any = true;
+    }
+    if !any {
+        chrome::row(painter, panel, y, "None yet", "", None);
+    }
 }
 
 /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
@@ -186,22 +205,19 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     }
     let screen = ctx.content_rect();
     let page = &item.page;
-    let caption = match page.pdf_page_no() {
-        Some(n) => format!("{} \u{b7} p.{}  ({} of {})", page.name(), n, index + 1, total),
-        None => format!("{}  ({} of {})", page.name(), index + 1, total),
+    let place = match page.pdf_page_no() {
+        Some(n) => format!("Page {} of {} \u{b7} PDF p.{}", index + 1, total, n),
+        None => format!("Page {} of {}", index + 1, total),
     };
-    // the page as turned, as large as fits above the caption and the buttons (html: 92 % x 78 % of the window)
+    // top bar, bottom strip and side panel keep their place; the page takes the room between them
+    let zones = chrome::zones(screen, true);
+    let area = zones.area;
     let turned = item.rot % 180 == 90;
     let (pw, ph) = if turned { (page.h, page.w) } else { (page.w, page.h) };
-    let avail = super::stage::avail(screen);
+    let avail = vec2((area.width() - 2.0 * MARGIN).max(1.0), (area.height() - 2.0 * MARGIN).max(1.0));
     let k = (avail.x / pw.max(1.0)).min(avail.y / ph.max(1.0));
     let size = vec2((pw * k).max(1.0), (ph * k).max(1.0));
-    let block = size.y + GAP + CAPTION_H + GAP + BUTTON_H;
-    let top = (screen.center().y - block / 2.0).max(screen.top() + 4.0);
-    let fit = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, top), size);
-    let cap_y = fit.bottom() + GAP;
-    // where the zoomed page shows: everything above the caption
-    let area = Rect::from_min_max(screen.min, pos2(screen.right(), cap_y - VIEW_GAP));
+    let fit = Rect::from_center_size(area.center(), size);
 
     // zoom from the wheel and pinch (over the page only) and the keys + - 0
     let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
@@ -260,65 +276,61 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
             None => {}
         }
-        painter.text(pos2(screen.center().x, cap_y), Align2::CENTER_TOP, caption, theme::regular(14.0), Color32::WHITE);
+        chrome::paint_frame(&painter, &zones);
 
         // the page can be dragged while it is zoomed
         if zoom_now > 1.0 && over.is_some() {
             ui.ctx().set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
         }
-        if bg.dragged() && zoom_now > 1.0 {
+        if bg.dragged() && zoom_now > 1.0 && bg.interact_pointer_pos().is_some_and(|p| area.contains(p)) {
             dragged = bg.drag_delta();
         }
 
-        // html order: Save image, Prev, Next, then the zoom buttons (new), Close
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
         let is_picture = matches!(page.src, PageSrc::Image { .. });
         let is_pdf = matches!(page.src, PageSrc::Pdf { .. });
-        let row: [(&str, Option<Glyph>, &str, bool, Act); 12] = [
-            ("Save image", Some(Glyph::Download), "Save this page as an image (Export settings format and sharpness)", !saving, Act::Save),
-            ("", Some(Glyph::Prev), "Previous page (Left arrow)", index > 0, Act::Step(-1)),
-            ("", Some(Glyph::Next), "Next page (Right arrow)", index + 1 < total, Act::Step(1)),
-            ("", Some(Glyph::Minus), "Zoom out (- key, or the mouse wheel over the page)", zoomed, Act::ZoomOut),
-            (percent.as_str(), None, "Fit the page to the window (0 key)", zoomed, Act::Fit),
-            ("", Some(Glyph::Plus), "Zoom in (+ key, or the mouse wheel over the page). Drag the page to move it", zoom_now < ZOOM_MAX - 1e-4, Act::ZoomIn),
-            ("Crop", Some(Glyph::Crop), "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Crop),
-            ("Split", Some(Glyph::Cols), "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode (not for a page with text edits)", (is_picture || (is_pdf && page.edits.is_none())) && !saving, Act::Split),
-            ("Straighten", Some(Glyph::Level), "Turn a tilted scan straight: set the angle by hand or let the program find it", !matches!(page.src, PageSrc::Blank { .. }) && !saving, Act::Straighten),
-            ("Edit text", Some(Glyph::Text), "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Text),
-            ("Black box", Some(Glyph::Redact), "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file (not on a cropped PDF page: take the crop off first)", matches!(page.src, PageSrc::Pdf { .. }) && page.keep.is_none() && !saving, Act::Black),
-            ("Close", Some(Glyph::X), "Close the preview (Esc)", true, Act::Close),
+        let cut_ok = (is_picture || (is_pdf && page.edits.is_none())) && !saving;
+        let busy = "A job is running. Wait until it is done.";
+        let cut_off = if saving { busy } else if is_pdf { "Not for a PDF page with text edits." } else { "Not for a blank page." };
+        let text_ok = is_pdf && page.keep.is_none() && !saving;
+        let text_off = if saving { busy } else if is_pdf { "This PDF page is cropped: take the crop off first." } else { "Only for PDF pages." };
+        let tabs = [
+            chrome::Tab { icon: Glyph::Expand, label: "View", tip: "Look at the page. Pick a tool to change it", enabled: true, on: true },
+            chrome::Tab { icon: Glyph::Crop, label: "Crop", tip: if cut_ok { "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file" } else { cut_off }, enabled: cut_ok, on: false },
+            chrome::Tab { icon: Glyph::Cols, label: "Split", tip: if cut_ok { "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode" } else { cut_off }, enabled: cut_ok, on: false },
+            chrome::Tab { icon: Glyph::Level, label: "Straighten", tip: if !matches!(page.src, PageSrc::Blank { .. }) && !saving { "Turn a tilted scan straight: set the angle by hand or let the program find it" } else if saving { busy } else { "Not for a blank page." }, enabled: !matches!(page.src, PageSrc::Blank { .. }) && !saving, on: false },
+            chrome::Tab { icon: Glyph::Text, label: "Edit text", tip: if text_ok { "Move, turn, scale, delete or change the text boxes of this PDF page, or add new text" } else { text_off }, enabled: text_ok, on: false },
+            chrome::Tab { icon: Glyph::Redact, label: "Black box", tip: if text_ok { "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file" } else { text_off }, enabled: text_ok, on: false },
         ];
-        let y = cap_y + CAPTION_H + GAP;
-        // groups: save | pages | zoom | page tools | content tools | close
-        let mut rest = row.into_iter();
-        let (mut groups, mut acts): (Vec<Vec<Btn>>, Vec<Act>) = (Vec::new(), Vec::new());
-        for count in [1, 2, 3, 3, 2, 1] {
-            groups.push(rest.by_ref().take(count).map(|(label, icon, tip, enabled, act)| {
-                acts.push(act);
-                Btn { label, icon, tip, role: Role::Secondary, enabled }
-            }).collect());
+        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs };
+        match chrome::top_bar(ui, &zones, &top) {
+            Some(TopAct::Close) => answer = Answer::Close,
+            Some(TopAct::Prev) => answer = Answer::Step(-1),
+            Some(TopAct::Next) => answer = Answer::Step(1),
+            Some(TopAct::Save) => answer = Answer::Save,
+            Some(TopAct::Tab(1)) => open_crop = true,
+            Some(TopAct::Tab(2)) => open_split = true,
+            Some(TopAct::Tab(3)) => open_straighten = true,
+            Some(TopAct::Tab(4)) => open_text = true,
+            Some(TopAct::Tab(5)) => open_black = true,
+            Some(TopAct::Tab(_)) | None => {}
         }
-        let refs: Vec<&[Btn]> = groups.iter().map(Vec::as_slice).collect();
-        if let Some(act) = stage::button_groups(ui, screen, cap_y, &refs).and_then(|k| acts.into_iter().nth(k)) {
-            match act {
-                Act::Save => answer = Answer::Save,
-                Act::Step(d) => answer = Answer::Step(d),
-                Act::Close => answer = Answer::Close,
-                Act::ZoomOut => button_zoom = 1.0 / STEP,
-                Act::ZoomIn => button_zoom = STEP,
-                Act::Fit => fit_again = true,
-                Act::Crop => open_crop = true,
-                Act::Split => open_split = true,
-                Act::Straighten => open_straighten = true,
-                Act::Text => open_text = true,
-                Act::Black => open_black = true,
-            }
+        let hint = if zoomed { "Drag the page to move it. Wheel or + / - zooms, 0 fits the page." } else { "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes." };
+        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed };
+        match chrome::strip(ui, &zones, &strip) {
+            Some(StripAct::Out) => button_zoom = 1.0 / STEP,
+            Some(StripAct::In) => button_zoom = STEP,
+            Some(StripAct::Fit) => fit_again = true,
+            None => {}
         }
-        // a click beside the page and the buttons closes (html: the click must hit the dialog itself)
+        if let Some(panel) = zones.panel {
+            page_panel(&painter, panel, item, pw, ph);
+        }
+        // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
         if bg.clicked() && matches!(answer, Answer::Waiting) {
             if let Some(p) = bg.interact_pointer_pos() {
-                if !image.contains(p) && p.y < y {
+                if area.contains(p) && !image.contains(p) {
                     answer = Answer::Close;
                 }
             }
