@@ -141,8 +141,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // hidden letters must wrap where the shown ones do: at the export's width, not at the field's
     let wrap_at = b.filter(|_| hidden).map(|b| {
         let r = bounds(b, &v);
-        let pt = r[2] - r[0] + if align == Align::Left { 0.0 } else { 0.25 * f64::from(size) };
-        (pt * f64::from(px / size.max(0.1))) as f32 + 0.35 * px
+        let pt = r[2] - r[0] + if align == Align::Left { 0.25 * f64::from(size) } else { 0.0 };
+        (pt * f64::from(px / size.max(0.1))) as f32 + 1.0
     });
     let mut field_id = None;
     let mut shown_rows = 1;
@@ -175,6 +175,21 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 // the line step of the export
                 for section in &mut job.sections {
                     section.format.line_height = Some(px * 1.2);
+                }
+                // the export places letters by their own widths, without kerning. egui shapes one section at a time, so one
+                // section per letter gives the same places: the caret, the selection and the wraps then fit the drawn words
+                if hidden && !text.as_str().is_empty() {
+                    if let Some(format) = job.sections.first().map(|s| s.format.clone()) {
+                        let mut apart = egui::text::LayoutJob::default();
+                        apart.wrap = job.wrap.clone();
+                        for (n, c) in text.as_str().chars().enumerate() {
+                            let mut format = format.clone();
+                            // unseen (no background): only keeps neighbours from being joined into one section
+                            format.expand_bg = 1.0 + (n % 2) as f32 * 0.01;
+                            apart.append(c.encode_utf8(&mut [0; 4]), 0.0, format);
+                        }
+                        job = apart;
+                    }
                 }
                 job.halign = place.x();
                 ui.ctx().fonts_mut(|f| f.layout_job(job))
