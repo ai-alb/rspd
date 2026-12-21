@@ -165,8 +165,15 @@ impl TextEdit {
         self.typing = None;
         self.ghosts.clear();
         self.ghost_new.clear();
+        self.pend.clear();
         self.error = None;
     }
+}
+
+/// The plain page with `edits` (a state of the tool) as a page of its own, for a picture only the ghost uses.
+pub(super) fn page_with(plain: &Arc<Page>, edits: &[BoxEdit], added: &[NewBox], reds: &[Redact]) -> Option<Arc<Page>> {
+    let key = LIVE_KEY | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    plain.with_edits(key, super::result(edits, added, reds)).map(Arc::new)
 }
 
 /// The picture of the page with the edits made so far.
@@ -215,10 +222,17 @@ impl Live {
 
     /// The picture to draw, whether there is none at all, and whether the edits could not be drawn (the older picture is
     /// shown then).
-    pub fn want(&mut self, ctx: &egui::Context, thumbs: &mut Thumbs, fit: Rect) -> (Option<Thumb>, bool, bool) {
+    /// `extra` = pages made only for a ghost (`ghost.rs`), `keep` = pictures it still needs.
+    pub fn want(&mut self, ctx: &egui::Context, thumbs: &mut Thumbs, fit: Rect, extra: &[Arc<Page>], keep: &[u64]) -> (Option<Thumb>, bool, bool) {
         let key = self.page.key;
-        thumbs.keep_two(key, self.good);
-        thumbs.want(&[(self.page.clone(), bucket(fit.width() * ctx.pixels_per_point()))]);
+        let mut keys = vec![key, self.good];
+        keys.extend(extra.iter().map(|p| p.key));
+        keys.extend_from_slice(keep);
+        thumbs.keep_many(&keys);
+        let width = bucket(fit.width() * ctx.pixels_per_point());
+        let mut wanted = vec![(self.page.clone(), width)];
+        wanted.extend(extra.iter().map(|p| (p.clone(), width)));
+        thumbs.want(&wanted);
         if let Some(t) = thumbs.get(key) {
             self.good = key;
             return (Some(t), false, false);

@@ -179,10 +179,10 @@ impl Thumbs {
         self.pixels.retain(|k, _| *k == id);
     }
 
-    /// Drops every texture but the ones of pages `a` and `b` (the text tool keeps the old picture until the new one is ready).
-    pub fn keep_two(&mut self, a: u64, b: u64) {
-        self.entries.retain(|k, _| *k == a || *k == b);
-        self.pixels.retain(|k, _| *k == a || *k == b);
+    /// Drops every texture but the ones of the pages in `keys` (the text tool keeps more than two while a ghost is made).
+    pub fn keep_many(&mut self, keys: &[u64]) {
+        self.entries.retain(|k, _| keys.contains(k));
+        self.pixels.retain(|k, _| keys.contains(k));
     }
 
     /// The pages wanted now with the width each needs, nearest to the view first. Replaces the queue.

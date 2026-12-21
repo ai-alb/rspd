@@ -25,6 +25,19 @@ pub(super) struct Ghost {
     pub i: usize,
     pub t0: Mat,
     cut: Cut,
+    /// Made from the page with and without the box (`cut_diff`): no background is copied or whited out.
+    exact: bool,
+}
+
+/// An exact ghost on its way (v9.33): the page without the box is being rendered (`b`); `a` = the picture on the screen.
+#[derive(Clone)]
+pub(super) struct Pend {
+    pub i: usize,
+    pub a: u64,
+    pub b: Arc<Page>,
+    t0: Mat,
+    /// The box with its padding under `t0`, page points.
+    quad: [(f64, f64); 4],
 }
 
 impl TextEdit {
@@ -41,7 +54,7 @@ impl TextEdit {
             let Some(p) = b.calls.first().and_then(|c| found.pics.iter().find(|p| p.n + super::picks::BASE == *c)) else { return };
             let foot = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|u| textedit::map(&t0, textedit::map(&p.dev, u)));
             if let Some(cut) = px.and_then(|px| cut_solid(ctx, px, foot, v)) {
-                self.ghosts.push(Ghost { i, t0, cut });
+                self.ghosts.push(Ghost { i, t0, cut, exact: false });
             }
             return;
         }
@@ -56,9 +69,119 @@ impl TextEdit {
             .map(|g| [(g.rect[0], g.rect[1]), (g.rect[2], g.rect[1]), (g.rect[2], g.rect[3]), (g.rect[0], g.rect[3])].map(|p| textedit::map(&t0, p)))
             .collect();
         if let Some(cut) = px.and_then(|px| cut_out(ctx, px, local.map(|p| textedit::map(&t0, p)), &mask, v)) {
-            self.ghosts.push(Ghost { i, t0, cut });
+            self.ghosts.push(Ghost { i, t0, cut, exact: false });
         }
     }
+}
+
+impl TextEdit {
+    /// Asks for the page without box `b` (everything else as now). When it is rendered, `upgrade` cuts the box out as the
+    /// difference of the two pictures: exactly its pixels (text or picture object), and the old place is painted with what the
+    /// page showed there without it (lines, fills, pictures stay). `a` = key of the picture on the screen.
+    pub(super) fn prepare(&mut self, plain: &Arc<Page>, b: &TextBox, i: usize, t0: Mat, v: &View) {
+        if self.pend.iter().any(|p| p.i == i) || self.ghosts.iter().any(|g| g.i == i && g.exact) {
+            return;
+        }
+        let mut edits = self.edits.clone();
+        super::remove_box(&mut edits, &b.calls);
+        let Some(page) = super::history::page_with(plain, &edits, &self.added, &self.reds.list) else { return };
+        let (r, pad) = (bounds(b, v), v.pad());
+        let local = [(r[0] - pad, r[1] - pad), (r[2] + pad, r[1] - pad), (r[2] + pad, r[3] + pad), (r[0] - pad, r[3] + pad)];
+        self.pend.push(Pend { i, a: self.live.good_key(), b: page, t0, quad: local.map(|p| textedit::map(&t0, p)) });
+    }
+
+    /// Makes the exact ghosts whose two pictures are ready. A page that failed to render is given up (the quick ghost stays).
+    pub(super) fn upgrade(&mut self, ctx: &egui::Context, thumbs: &Thumbs, v: &View) {
+        for p in std::mem::take(&mut self.pend) {
+            if thumbs.failed(p.b.key) {
+                continue;
+            }
+            match (thumbs.pixels(p.a), thumbs.pixels(p.b.key)) {
+                (Some(a), Some(b)) => {
+                    if let Some(cut) = cut_diff(ctx, &a, &b, p.quad, v) {
+                        self.ghosts.retain(|g| g.i != p.i);
+                        self.ghosts.push(Ghost { i: p.i, t0: p.t0, cut, exact: true });
+                    }
+                }
+                _ => self.pend.push(p),
+            }
+        }
+    }
+}
+
+/// The pixels that differ between picture `a` (with the box) and `b` (without it) inside `quad` (page points): the box as
+/// `text` (opaque), and the `b` pixels around them (2 px wider) as `erase`, to paint over the old place. `None` when the two
+/// differ in size or nothing differs.
+fn cut_diff(ctx: &egui::Context, a: &Pixels, b: &Pixels, quad: [(f64, f64); 4], v: &View) -> Option<Cut> {
+    if (a.w, a.h) != (b.w, b.h) {
+        return None;
+    }
+    let (w, h) = (a.w as usize, a.h as usize);
+    if w == 0 || h == 0 || a.rgba.len() != w * h * 4 || b.rgba.len() != w * h * 4 {
+        return None;
+    }
+    let (sx, sy) = (w as f64 / f64::from(v.w_pt.max(1.0)), h as f64 / f64::from(v.h_pt.max(1.0)));
+    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for p in quad {
+        if !(p.0.is_finite() && p.1.is_finite()) {
+            return None;
+        }
+        lo = (lo.0.min(p.0 * sx), lo.1.min(p.1 * sy));
+        hi = (hi.0.max(p.0 * sx), hi.1.max(p.1 * sy));
+    }
+    let x0 = lo.0.floor().clamp(0.0, w as f64) as usize;
+    let y0 = lo.1.floor().clamp(0.0, h as f64) as usize;
+    let x1 = hi.0.ceil().clamp(0.0, w as f64) as usize;
+    let y1 = hi.1.ceil().clamp(0.0, h as f64) as usize;
+    if x1 <= x0 + 1 || y1 <= y0 + 1 || ((x1 - x0) * (y1 - y0)) as u64 > MAX_AREA {
+        return None;
+    }
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut mask = vec![false; cw * ch];
+    let mut any = false;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = (y * w + x) * 4;
+            let d = (0..3).map(|c| (i32::from(a.rgba[k + c]) - i32::from(b.rgba[k + c])).abs()).max().unwrap_or(0);
+            if d >= 3 {
+                mask[(y - y0) * cw + (x - x0)] = true;
+                any = true;
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+    // 2 px wider for the paint-over: the soft edge of the old glyphs is gone too
+    let mut wide = mask.clone();
+    for _ in 0..2 {
+        let prev = wide.clone();
+        for y in 0..ch {
+            for x in 0..cw {
+                let on = |xx: usize, yy: usize| prev[yy * cw + xx];
+                wide[y * cw + x] = prev[y * cw + x] || (x > 0 && on(x - 1, y)) || (x + 1 < cw && on(x + 1, y)) || (y > 0 && on(x, y - 1)) || (y + 1 < ch && on(x, y + 1));
+            }
+        }
+    }
+    let (mut text, mut erase) = (Vec::with_capacity(cw * ch * 4), Vec::with_capacity(cw * ch * 4));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = (y * w + x) * 4;
+            let i = (y - y0) * cw + (x - x0);
+            if mask[i] {
+                text.extend_from_slice(&[a.rgba[k], a.rgba[k + 1], a.rgba[k + 2], 255]);
+            } else {
+                text.extend_from_slice(&[0, 0, 0, 0]);
+            }
+            if wide[i] {
+                erase.extend_from_slice(&[b.rgba[k], b.rgba[k + 1], b.rgba[k + 2], 255]);
+            } else {
+                erase.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    let make = |name: &str, rgba: &[u8]| ctx.load_texture(name, ColorImage::from_rgba_unmultiplied([cw, ch], rgba), TextureOptions::LINEAR);
+    Some(Cut { rect: [x0 as f64 / sx, y0 as f64 / sy, x1 as f64 / sx, y1 as f64 / sy], text: make("ghost diff text", &text), erase: make("ghost diff erase", &erase) })
 }
 
 /// A ghost cuts the glyphs of a text box out of the old picture; a picture object has its footprint copied (`cut_solid`).

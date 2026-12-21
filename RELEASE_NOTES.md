@@ -1,2 +1,3 @@
-# v9.32
+# v9.33
 - Edit text: a picture object (purple box) that is moved, scaled or turned now shows its own pixels at the new place at once, with no lag behind its box. The old place shows the old picture until you let go. A text box that lies over a picture still waits for the new page picture.
+- Edit text: while a text box or picture object is moved, scaled or turned, what it leaves behind is now the real page without it (lines, fills, patterns and pictures stay), and it carries only its own pixels, so no background is copied along and no white patch appears. This needs one extra picture of the page made when you pick the box, so the very first moment of a drag can still show the old quick ghost.
