@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pdf_writer::{Content, Filter, Finish, Name, Rect, Ref, Str, TextStr};
 
+use super::forms::Forms;
 use super::copier::{Alloc, Copier, Edit, Layer};
 use super::editfont;
 use super::imgpage::{self, Img};
@@ -121,12 +122,13 @@ pub const CANCELLED: &str = "Cancelled";
 
 /// Writes the PDF to `w` as it is made (R8: the file is never whole in memory) and returns its size.
 /// `progress(done, total)` is called before each page; return false to stop. On `Err` what `w` got is garbage.
-/// What an export left out (shown in its note): links (I2), bookmarks (R6a), comments and drawings (R81).
+/// What an export left out (shown in its note): links (I2), bookmarks (R6a), comments, drawings and form widgets; signatures kept as pictures (R81).
 #[derive(Default)]
 pub struct Left {
     pub links: usize,
     pub marks: usize,
     pub notes: usize,
+    pub signs: usize,
 }
 
 /// `dropped` is increased by the number of links left out (I2: not allowed, or their page is not in the file).
@@ -158,6 +160,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     // every output page gets its number first, so a link can point to a page that comes later (I2)
     let kids: Vec<Ref> = list.iter().map(|_| alloc.next()).collect();
     let mut targets = Targets::new();
+    let mut form = Forms::default();
     // the one font object of all text layers, made with the first layer
     let mut font: Option<Ref> = None;
     // sources of PDF pages in the order of first use
@@ -210,7 +213,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let page_edits = super::keepcut::edits_of(page);
                 let covered = page_edits.as_deref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
                 let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
-                annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut dropped.notes));
+                annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut form, dropped));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
                     (Some(t), None) => t.get(page, *own).and_then(|pt| {
@@ -315,6 +318,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         d.pair(Name(b"Type"), Name(b"Font")).pair(Name(b"Subtype"), Name(b"Type1")).pair(Name(b"BaseFont"), Name(b"Helvetica")).pair(Name(b"Encoding"), Name(b"WinAnsiEncoding"));
         d.finish();
     }
+    // the form fields of all files (before `finish`, which writes the objects their values point to)
+    let fields = form.write(&mut out, &mut alloc, &mut copiers);
     // in order of first use: the same list gives the same file every time (R53)
     for sid in &order {
         if let Some(copier) = copiers.get_mut(sid) {
@@ -337,6 +342,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     {
         let mut cat = out.catalog(catalog);
         cat.pages(tree);
+        if let Some(f) = fields {
+            cat.insert(Name(b"AcroForm")).primitive(f);
+        }
         if let Some(r) = outlines {
             cat.outlines(r);
         }

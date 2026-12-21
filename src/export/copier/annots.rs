@@ -1,7 +1,8 @@
 //! Comments and drawings of a source page (R81): every annotation that is not a link (`Copier::links` has those) is
 //! carried to the output page. On a page that is resized, straightened or cropped it moves with the page. An export with
 //! a black box carries none of them (a note can quote the words that are cut), and says how many were left out.
-//! Media annotations (sound, film, 3D) are not carried and are counted. Form fields (`Widget`) are not carried yet.
+//! Media annotations (sound, film, 3D) are not carried and are counted. Form widgets go to `forms`; a signed signature
+//! stays as a picture (`Stamp`), because a rewritten file cannot keep it valid.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,6 +11,8 @@ use hayro_syntax::page::Page;
 use pdf_writer::{Name, Ref};
 
 use super::{Copier, MAX_ANNOTS, MAX_QUADS};
+use crate::export::forms::{self, Forms};
+use crate::export::pdf::Left;
 use crate::export::place::Place;
 use crate::export::sink::Sink;
 
@@ -18,6 +21,13 @@ const NOTES: [&[u8]; 18] = [
     b"Text", b"FreeText", b"Line", b"Square", b"Circle", b"Polygon", b"PolyLine", b"Highlight", b"Underline", b"Squiggly",
     b"StrikeOut", b"Stamp", b"Caret", b"Ink", b"Popup", b"FileAttachment", b"Watermark", b"Redact",
 ];
+
+/// Entries of a form widget that are carried. The first `SHARED` are the only ones when the widget's dictionary is
+/// also the field: the rest is then written with the field.
+const WIDGET: [&[u8]; 12] = [b"Type", b"Subtype", b"Rect", b"F", b"AP", b"AS", b"MK", b"BS", b"Border", b"H", b"OC", b"Contents"];
+
+/// What a signed signature keeps.
+const SIGNED: [&[u8]; 6] = [b"Type", b"Rect", b"F", b"AP", b"AS", b"OC"];
 
 /// Entries of an annotation that are lists of points.
 const POINTS: [&[u8]; 4] = [b"QuadPoints", b"Vertices", b"L", b"CL"];
@@ -38,10 +48,11 @@ struct Note<'d> {
 
 impl<'a> Copier<'a> {
     /// Writes the comments and drawings of `page` (output page `page_id`) and returns their object numbers. Each one left
-    /// out adds 1 to `left`. Must run BEFORE the page is written (the page writer holds `out`).
-    pub fn notes(&mut self, out: &mut Sink<'_>, alloc: &mut super::Alloc, page: &Page<'_>, page_id: Ref, place: Option<&Place>, left: &mut usize) -> Vec<Ref> {
+    /// out adds 1 to `left.notes`. Form widgets are written too and noted in `form`. Must run BEFORE the page is written (the page writer holds `out`).
+    pub fn notes(&mut self, out: &mut Sink<'_>, alloc: &mut super::Alloc, page: &Page<'_>, page_id: Ref, place: Option<&Place>, form: &mut Forms, left: &mut Left) -> Vec<Ref> {
         let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return Vec::new() };
         let mut notes: Vec<Note<'_>> = Vec::new();
+        let mut widgets: Vec<((u32, i32), Dict<'_>)> = Vec::new();
         let mut seen: HashSet<(u32, i32)> = HashSet::new();
         for item in annots.raw_iter().take(MAX_ANNOTS) {
             let (from, dict) = match item {
@@ -57,11 +68,19 @@ impl<'a> Copier<'a> {
                 MaybeRef::NotRef(_) => continue,
             };
             let Some(kind) = dict.get::<SrcName<'_>>(b"Subtype") else { continue };
-            if &*kind == b"Link" || &*kind == b"Widget" {
+            if &*kind == b"Link" {
+                continue;
+            }
+            if &*kind == b"Widget" {
+                match from {
+                    Some(f) => widgets.push((f, dict)),
+                    // a widget that is no object of its own cannot be part of a field
+                    None => left.notes += 1,
+                }
                 continue;
             }
             if !NOTES.iter().any(|n| *n == &*kind) {
-                *left += 1;
+                left.notes += 1;
                 continue;
             }
             let popup = &*kind == b"Popup";
@@ -71,7 +90,7 @@ impl<'a> Copier<'a> {
         let owners: HashSet<(u32, i32)> = notes.iter().filter(|n| !n.popup).filter_map(|n| n.from).collect();
         notes.retain(|n| !n.popup || target(&n.dict, b"Parent").map_or(!n.dict.contains_key(b"Parent"), |p| owners.contains(&p)));
         if self.scrub {
-            *left += notes.iter().filter(|n| !n.popup).count();
+            left.notes += notes.iter().filter(|n| !n.popup).count() + widgets.len();
             return Vec::new();
         }
         // every note has its number first: they point to each other (`Popup`, `Parent`, `IRT`)
@@ -80,7 +99,91 @@ impl<'a> Copier<'a> {
         for (note, &id) in notes.iter().zip(&ids) {
             self.note(out, alloc, &note.dict, id, page_id, &new, place);
         }
+        let mut ids = ids;
+        for (from, dict) in &widgets {
+            let id = alloc.next();
+            if forms::signed(self.pdf, dict) {
+                left.signs += 1;
+                self.widget(out, alloc, dict, id, page_id, None, form, place);
+            } else {
+                match form.attach(self.source_id, self.pdf, *from, dict, id, alloc) {
+                    Some(field) => self.widget(out, alloc, dict, id, page_id, Some(field), form, place),
+                    None => {
+                        left.notes += 1;
+                        continue;
+                    }
+                }
+            }
+            ids.push(id);
+        }
         ids
+    }
+
+    /// Writes one widget of the field `field`; `None` = a signed signature, written as a picture of itself.
+    #[allow(clippy::too_many_arguments)]
+    fn widget(&mut self, out: &mut Sink<'_>, alloc: &mut super::Alloc, d: &Dict<'_>, id: Ref, page_id: Ref, field: Option<Ref>, form: &Forms, place: Option<&Place>) {
+        let looks = place.filter(|pl| turned(&pl.m)).and_then(|pl| d.get::<Dict<'_>>(b"AP").map(|ap| self.looks(out, alloc, &ap, &pl.m)));
+        let hide = place.is_some_and(|pl| outside(d, pl.bx));
+        // quarter turns of the page: a viewer that draws the widget again must turn it too
+        let quarter = place.map_or(0, |pl| quarter_turn(&pl.m));
+        let mut w = out.indirect(id).dict();
+        w.pair(Name(b"P"), page_id);
+        match field {
+            Some(f) => {
+                w.pair(Name(b"Parent"), f);
+            }
+            None => {
+                w.pair(Name(b"Subtype"), Name(b"Stamp"));
+            }
+        }
+        let keys: &[&[u8]] = if field.is_some() { &WIDGET } else { &SIGNED };
+        for &k in keys {
+            if k == b"F" && hide {
+                continue;
+            }
+            if k == b"AP" {
+                if let Some(looks) = &looks {
+                    write_looks(w.insert(Name(k)).dict(), looks);
+                    continue;
+                }
+            }
+            if let Some(pl) = place.filter(|_| k == b"Rect") {
+                if let Some(nums) = super::moved(d, k, pl) {
+                    w.insert(Name(k)).array().items(nums);
+                }
+                continue;
+            }
+            if k == b"MK" && quarter != 0 {
+                let mk = d.get::<Dict<'_>>(b"MK");
+                let old = mk.as_ref().and_then(|m| m.get::<i32>(b"R")).unwrap_or(0);
+                let mut new = w.insert(Name(k)).dict();
+                if let Some(mk) = &mk {
+                    for (key, value) in mk.entries() {
+                        if &*key != b"R" {
+                            self.value(value, new.insert(Name(&key)), alloc, 1);
+                        }
+                    }
+                }
+                // `R` counts against the clock, the page turn with it
+                new.pair(Name(b"R"), (i64::from(old) - i64::from(quarter)).rem_euclid(360) as i32);
+                continue;
+            }
+            if let Some(value) = d.get_raw::<Object<'_>>(k) {
+                self.value(value, w.insert(Name(k)), alloc, 1);
+            }
+        }
+        // a widget under a parent field may have its own text settings
+        if field.is_some() && !d.contains_key(b"T") && d.contains_key(b"Parent") {
+            if let Some(da) = d.get::<hayro_syntax::object::String<'_>>(b"DA") {
+                w.pair(Name(b"DA"), pdf_writer::Str(&form.appearance(self.source_id, da.as_bytes())));
+            }
+            if let Some(q) = d.get::<i32>(b"Q") {
+                w.pair(Name(b"Q"), q);
+            }
+        }
+        if hide {
+            w.pair(Name(b"F"), (d.get::<u32>(b"F").unwrap_or(0) | 2) as i32);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -110,20 +213,7 @@ impl<'a> Copier<'a> {
                 _ => {}
             }
             if let Some(looks) = looks.as_ref().filter(|_| k == b"AP") {
-                let mut ap = w.insert(Name(b"AP")).dict();
-                for (name, look) in looks {
-                    match look {
-                        Look::One(r) => {
-                            ap.pair(Name(name), *r);
-                        }
-                        Look::States(states) => {
-                            let mut s = ap.insert(Name(name)).dict();
-                            for (state, r) in states {
-                                s.pair(Name(state), *r);
-                            }
-                        }
-                    }
-                }
+                write_looks(w.insert(Name(b"AP")).dict(), looks);
                 continue;
             }
             if let Some(pl) = place {
@@ -205,6 +295,28 @@ impl<'a> Copier<'a> {
         w.insert(Name(b"Matrix")).array().items(behind(own, m).map(|n| n as f32));
         id
     }
+}
+
+/// The `AP` dictionary of looks that were written again.
+fn write_looks(mut ap: pdf_writer::Dict<'_>, looks: &Looks) {
+    for (name, look) in looks {
+        match look {
+            Look::One(r) => {
+                ap.pair(Name(name), *r);
+            }
+            Look::States(states) => {
+                let mut s = ap.insert(Name(name)).dict();
+                for (state, r) in states {
+                    s.pair(Name(state), *r);
+                }
+            }
+        }
+    }
+}
+
+/// The clockwise turn of the page matrix to the nearest quarter (0, 90, 180, 270).
+fn quarter_turn(m: &[f64; 6]) -> i32 {
+    (((-m[1]).atan2(m[0]).to_degrees() / 90.0).round() as i32 * 90).rem_euclid(360)
 }
 
 /// The object `key` of `d` points to.

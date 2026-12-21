@@ -41,7 +41,7 @@ pub enum Made {
 
 /// How a job ended.
 pub enum Outcome {
-    Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made, dropped: usize, marks: usize, notes: usize },
+    Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made, dropped: usize, marks: usize, notes: usize, signs: usize },
     /// An image export ended (done, or cancelled with some files already saved).
     Images(super::imgjob::Saved),
     Cancelled,
@@ -251,7 +251,7 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
         if let Target::Pdf(path) = target {
             let pages = base + part.list.len();
             return match build_to_file(path, &part.list, &options, &mut dropped, &mut progress) {
-                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf, dropped: dropped.links, marks: dropped.marks, notes: dropped.notes },
+                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf, dropped: dropped.links, marks: dropped.marks, notes: dropped.notes, signs: dropped.signs },
                 Err(e) if e == pdf::CANCELLED => Outcome::Cancelled,
                 Err(e) => Outcome::Failed(e),
             };
@@ -301,13 +301,13 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
     }
     match (target, zipw.take()) {
         (Target::Zip(path), Some(w)) => match w.finish() {
-            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip, dropped: dropped.links, marks: dropped.marks, notes: dropped.notes },
+            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip, dropped: dropped.links, marks: dropped.marks, notes: dropped.notes, signs: dropped.signs },
             Err(e) => {
                 let _ = std::fs::remove_file(path);
                 Outcome::Failed(save_error(path, &e))
             }
         },
-        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder, dropped: dropped.links, marks: dropped.marks, notes: dropped.notes },
+        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder, dropped: dropped.links, marks: dropped.marks, notes: dropped.notes, signs: dropped.signs },
         (Target::Pdf(_), _) => Outcome::Failed("There is nothing to save.".into()),
     }
 }

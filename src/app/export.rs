@@ -183,13 +183,9 @@ impl App {
 
     fn export_done(&mut self, outcome: Outcome, hidden: usize) {
         match outcome {
-            Outcome::Saved { path, pages, files, bytes, made, dropped, marks, notes } => {
+            Outcome::Saved { path, pages, files, bytes, made, dropped, marks, notes, signs } => {
                 let s = if pages == 1 { "" } else { "s" };
-                let mut note = if self.items.iter().any(|item| item.page.pdf_page_no().is_some()) {
-                    " Form fields of the source PDFs are not carried over.".to_owned()
-                } else {
-                    String::new()
-                };
+                let mut note = String::new();
                 // I12: a crop of a PDF page in hide mode only hides: the rest of the page is still in the saved file
                 if hidden > 0 {
                     note.push_str(&format!(" Cropped area is still in the file on {hidden} page{}: it is only hidden. Crop with mode Remove or Picture to get rid of it.", if hidden == 1 { "" } else { "s" }));
@@ -199,7 +195,10 @@ impl App {
                 }
                 // R81: comments and drawings that are not in the saved file
                 if notes > 0 {
-                    note.push_str(&format!(" {notes} comment{} or drawing{} left out (the export has a black box, or it is sound, video or 3D).", if notes == 1 { "" } else { "s" }, if notes == 1 { "" } else { "s" }));
+                    note.push_str(&format!(" {notes} comment{s2}, drawing{s2} or form field{s2} left out (the export has a black box, or it cannot be carried).", s2 = if notes == 1 { "" } else { "s" }));
+                }
+                if signs > 0 {
+                    note.push_str(&format!(" {signs} signature{} kept as a picture only: no longer valid in this file.", if signs == 1 { "" } else { "s" }));
                 }
                 // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
                 if dropped > 0 {
