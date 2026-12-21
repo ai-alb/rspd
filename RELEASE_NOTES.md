@@ -1,3 +1,3 @@
-# v9.35
-- Edit text, Add text: the field now uses the font you chose (Arial, Segoe UI, Calibri, Times New Roman, Courier New, or Auto), at the size it will have, so the letters are sharp and look like the page. Bold and italic show at once, no need to press Done.
-- Edit text, Add text: a new box is only as wide as its words and grows while you type, up to the page edge. Drag the handle on its right edge to fix the width; then it wraps. A box you change again keeps its width.
+# v9.36
+- Edit text: a box, picture or new text box now follows the pointer at once while you move, scale or turn it. A moment after you press, the box is lifted off the page and drawn over it, without drawing the whole page again for every step.
+- While you drag, the box lies on top of everything. Anything that covers it covers it again when you let go; a part that was hidden at the start stays hidden until then.

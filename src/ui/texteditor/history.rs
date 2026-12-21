@@ -3,6 +3,7 @@
 
 use std::sync::Weak;
 
+use super::layers::Layers;
 use super::*;
 use crate::textedit::Redact;
 use crate::thumbs::{bucket, Thumb};
@@ -161,7 +162,27 @@ impl TextEdit {
         self.grip = None;
         self.typing = None;
         self.error = None;
+        self.layers = None;
     }
+}
+
+/// The page in state `now`, under a new key when it has edits.
+pub(super) fn page_of(plain: &Arc<Page>, now: &Snap) -> Arc<Page> {
+    match super::result(&now.edits, &now.added, &now.reds) {
+        None => plain.clone(),
+        Some(edits) => {
+            let key = LIVE_KEY | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            plain.with_edits(key, Some(edits)).map_or_else(|| plain.clone(), Arc::new)
+        }
+    }
+}
+
+/// The page in state `now` under a key never used before, with or without edits: its picture is made again, so its
+/// pixels arrive (`Thumbs::hold_pixels`).
+pub(super) fn fresh_page(plain: &Arc<Page>, now: &Snap) -> Arc<Page> {
+    let key = LIVE_KEY | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let edits = super::result(&now.edits, &now.added, &now.reds);
+    plain.with_edits(key, edits).map_or_else(|| plain.clone(), Arc::new)
 }
 
 /// The picture of the page with the edits made so far.
@@ -193,22 +214,32 @@ impl Live {
             return;
         }
         self.asked = now.clone();
-        self.page = match super::result(&now.edits, &now.added, &now.reds) {
-            None => plain.clone(),
-            Some(edits) => {
-                let key = LIVE_KEY | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                plain.with_edits(key, Some(edits)).map_or_else(|| plain.clone(), Arc::new)
-            }
-        };
+        self.page = page_of(plain, now);
+    }
+
+    /// The picture asked for shows the state `now` (or cannot be made).
+    pub fn settled(&self, now: &Snap, thumbs: &Thumbs) -> bool {
+        *now == self.asked && (self.good == self.page.key || thumbs.failed(self.page.key))
     }
 
     /// The picture to draw, whether there is none at all, and whether the edits could not be drawn (the older picture is
     /// shown then).
-    pub fn want(&mut self, ctx: &egui::Context, thumbs: &mut Thumbs, fit: Rect) -> (Option<Thumb>, bool, bool) {
+    pub fn want(&mut self, ctx: &egui::Context, thumbs: &mut Thumbs, fit: Rect, layers: Option<&mut Layers>) -> (Option<Thumb>, bool, bool) {
         let key = self.page.key;
-        thumbs.keep_two(key, self.good);
         let width = bucket(fit.width() * ctx.pixels_per_point());
-        thumbs.want(&[(self.page.clone(), width)]);
+        let mut pages = vec![(self.page.clone(), width)];
+        let mut keep = vec![key, self.good];
+        let mut pixels = Vec::new();
+        if let Some(l) = layers {
+            let more = l.pages(width);
+            keep.extend(more.iter().map(|(p, _)| p.key));
+            keep.push(l.back_key());
+            pages.extend(more);
+            pixels = l.pixel_keys();
+        }
+        thumbs.keep_many(&keep);
+        thumbs.hold_pixels(&pixels);
+        thumbs.want(&pages);
         if let Some(t) = thumbs.get(key) {
             self.good = key;
             return (Some(t), false, false);

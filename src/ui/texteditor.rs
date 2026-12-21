@@ -18,12 +18,15 @@ use crate::thumbs::Thumbs;
 
 mod cursor;
 mod history;
+mod layers;
 mod picks;
 mod redact;
 mod scan;
 mod typing;
+mod unmix;
 mod zoom;
 use history::{Hist, Live};
+use layers::Layers;
 use redact::Reds;
 use scan::{lock_scan, Scan};
 use typing::{typing_ui, Typing};
@@ -70,6 +73,8 @@ pub struct TextEdit {
     /// Undo and redo, and the picture of the page with the edits made so far (v6.9).
     hist: Hist,
     live: Live,
+    /// The box in hand, cut out of the page (v9.36).
+    layers: Option<Layers>,
     /// A zoom step asked for by a button, done at the start of the next frame.
     zoom_by: f32,
     /// Zoom and pan of the page (v7.0).
@@ -97,7 +102,7 @@ impl TextEdit {
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, black };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, black };
         let kept = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) };
         me.hist = kept.unwrap_or_else(|| Hist::new(me.snap())).with_floor();
         Some(me)
@@ -376,9 +381,25 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.reds.drawing();
     let now = edit.snap();
     edit.hist.track(&now, busy);
-    // while a box is moved the page itself is drawn again, as fast as the pictures come (v9.34)
-    edit.live.update(&plain, &now, thumbs);
-    let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
+    // a box in hand is drawn from its layer (v9.36); until the layer is there the page is drawn again (v9.34)
+    let moving = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some();
+    if edit.layers.as_ref().is_some_and(|l| !l.fits(&now)) {
+        edit.layers = None;
+    }
+    if !(moving && edit.layers.as_ref().is_some_and(Layers::ready)) {
+        edit.live.update(&plain, &now, thumbs);
+    }
+    let (mut thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit, edit.layers.as_mut());
+    if let Some(l) = edit.layers.as_mut() {
+        l.build(ctx, thumbs, plain.w, plain.h);
+    }
+    // let go: the layer stays until the picture of the result is there
+    if !moving && edit.layers.as_ref().is_some_and(|l| !l.ready() || edit.live.settled(&now, thumbs)) {
+        edit.layers = None;
+    }
+    if let Some(back) = edit.layers.as_ref().and_then(|l| l.back(thumbs)) {
+        thumb = Some(back);
+    }
     if matches!(*lock(&edit.load), Load::Idle) {
         begin(ctx, &plain, &edit.load);
     }
@@ -468,6 +489,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         }
                         edit.pan = edit.drag.is_none() && edit.zoom.zoomed() && !edit.adding;
                     }
+                    edit.lift(&plain, found, &v);
                 }
             }
             if bg.dragged() && plain_mode && edit.pan {
@@ -539,6 +561,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             if bg.drag_stopped() {
+                // one more frame: the picture of the result is asked for then
+                ctx.request_repaint();
                 edit.pan = false;
                 edit.drag_new = None;
                 edit.drag = None;
@@ -563,6 +587,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
             if edit.adding {
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
+            }
+            if let Some(l) = &edit.layers {
+                l.draw(&clip, &edit.snap(), &v);
             }
             if let Some(ls) = lines.as_ref().filter(|_| !edit.black) {
                 scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
