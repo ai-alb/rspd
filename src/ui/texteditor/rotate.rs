@@ -80,12 +80,12 @@ pub(super) fn draw(painter: &egui::Painter, over: &egui::Painter, n: &NewBox, on
 impl TextEdit {
     /// Is `p` on the rotate handle of the picked added box?
     pub(super) fn on_turn(&self, v: &View, p: Pos2) -> bool {
-        !self.black && !self.reds.on && self.pick_new.and_then(|k| self.added.get(k)).is_some_and(|n| handle(n, v).0.distance(p) <= GRAB)
+        self.typing.is_none() && !self.black && !self.reds.on && self.pick_new.and_then(|k| self.added.get(k)).is_some_and(|n| handle(n, v).0.distance(p) <= GRAB)
     }
 
     /// The corner handle of the picked added box at `p`.
     pub(super) fn on_corner(&self, v: &View, p: Pos2) -> Option<usize> {
-        let n = self.pick_new.and_then(|k| self.added.get(k)).filter(|_| !self.black && !self.reds.on)?;
+        let n = self.pick_new.and_then(|k| self.added.get(k)).filter(|_| self.typing.is_none() && !self.black && !self.reds.on)?;
         let q = quad(n, v);
         (0..4).filter(|&c| q[c].distance(p) <= GRAB).min_by(|a, b| q[*a].distance(p).total_cmp(&q[*b].distance(p)))
     }

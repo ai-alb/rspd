@@ -76,6 +76,8 @@ pub struct NewBox {
     pub size: f64,
     /// Width in points: the text wraps there.
     pub width: f64,
+    /// The width was set by hand (the right handle). Otherwise it fits the words again when they are retyped.
+    pub fixed: bool,
     /// Lines the words field showed, wrapped ones too (v9.40). For the outline on the screen only.
     pub rows: usize,
     /// Radians about `at`, clockwise on the screen (v9.37).
@@ -100,6 +102,10 @@ impl TextEdits {
     }
 }
 
+/// First baseline of an added box below its top, in sizes: where the words field puts it (Arial in a 1.2 line), so the
+/// letters sit in the middle of the outline and do not jump when the typing ends.
+const ADDED_BASELINE: f64 = 0.93;
+
 /// The job of an added box. `init` = the page's initial transform (from the finder).
 pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
     let init_inv = inv(init).ok_or("The page has no usable size.")?;
@@ -110,6 +116,7 @@ pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
         colour: n.rgb.map(rg).unwrap_or_default(),
         m: mul(&init_inv, &turned),
         at: n.at,
+        drop: (ADDED_BASELINE - super::typeset::BASELINE) * n.size,
         width: n.width,
         align: n.align,
         style: n.family.min(5) * 4 + u8::from(n.bold) + 2 * u8::from(n.italic),
@@ -165,6 +172,8 @@ pub struct Job {
     /// Initial transform inverse x box transform: device space to the page's user space.
     pub m: Mat,
     pub at: (f64, f64),
+    /// The first baseline lies this much lower than usual, points (added boxes).
+    pub drop: f64,
     pub width: f64,
     pub align: Align,
     /// Font key: family x 4 + style (0 regular, 1 bold, 2 italic, 3 bold italic).
@@ -221,7 +230,7 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
             if let Some(c) = e.rgb {
                 colour = rg(c);
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic), cover: None });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, drop: 0.0, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic), cover: None });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
@@ -328,7 +337,7 @@ mod tests {
 
     #[test]
     fn added_box_job() {
-        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, rows: 1, turn: 0.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
+        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, fixed: false, rows: 1, turn: 0.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
         let j = new_job(&n, &INIT).unwrap();
         assert_eq!(j.style, 17);
         assert_eq!(j.colour, b"1 0 0 rg\n");

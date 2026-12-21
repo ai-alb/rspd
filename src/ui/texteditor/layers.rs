@@ -7,7 +7,7 @@ use eframe::egui::{ColorImage, TextureHandle, TextureOptions};
 
 use super::history::{fresh_page, Snap};
 use super::turnbox;
-use super::unmix::unmix;
+use super::unmix::{unmix, Layer};
 use super::*;
 use crate::thumbs::Thumb;
 
@@ -42,6 +42,10 @@ pub(super) struct Layers {
     /// Letter size of an added box at the press.
     size0: f64,
     cut: Option<Cut>,
+    /// The whole page, when added boxes lie on a page object that is moved: they are left out of `with` and `without`
+    /// (their letters cannot be cut out of the object) and drawn on top from this.
+    top: Option<Arc<Page>>,
+    over: Option<Cut>,
     /// Where the box can be, page points (left, top, right, bottom); `None` = anywhere. The two pictures are made by two
     /// routes when the page had no edits, so a stray pixel far away must not move with the box.
     region: Option<[f64; 4]>,
@@ -74,6 +78,25 @@ fn shape(s: &Snap, target: &Target) -> Snap {
     s
 }
 
+/// The cut pixels as a texture, with their corners in page points (`scale` = points per pixel).
+fn texture(ctx: &egui::Context, name: &str, l: &Layer, scale: (f64, f64)) -> Cut {
+    let [x, y, cw, ch] = l.at;
+    let tex = ctx.load_texture(name, ColorImage::from_rgba_unmultiplied([cw, ch], &l.rgba), TextureOptions::LINEAR);
+    let (x0, y0, x1, y1) = (x as f64 * scale.0, y as f64 * scale.1, (x + cw) as f64 * scale.0, (y + ch) as f64 * scale.1);
+    Cut { tex, quad: [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] }
+}
+
+/// Draws `cut` with each corner put on the screen by `at`.
+fn paint(painter: &egui::Painter, cut: &Cut, at: impl Fn((f64, f64)) -> Pos2) {
+    let mut mesh = egui::Mesh::with_texture(cut.tex.id());
+    for (k, p) in cut.quad.into_iter().enumerate() {
+        let uv = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)][k];
+        mesh.vertices.push(egui::epaint::Vertex { pos: at(p), uv, color: Color32::WHITE });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(Shape::mesh(mesh));
+}
+
 impl Layers {
     /// The pictures still to be made.
     pub fn pages(&mut self, width: u32) -> Vec<(Arc<Page>, u32)> {
@@ -81,7 +104,7 @@ impl Layers {
             return Vec::new();
         }
         let width = *self.width.get_or_insert(width);
-        vec![(self.with.clone(), width), (self.without.clone(), width)]
+        [Some(&self.with), Some(&self.without), self.top.as_ref()].into_iter().flatten().map(|p| (p.clone(), width)).collect()
     }
 
     /// Keys of the pictures whose pixels are needed.
@@ -89,7 +112,7 @@ impl Layers {
         if self.cut.is_some() || self.dead {
             Vec::new()
         } else {
-            vec![self.with.key, self.without.key]
+            [Some(&self.with), Some(&self.without), self.top.as_ref()].into_iter().flatten().map(|p| p.key).collect()
         }
     }
 
@@ -112,7 +135,7 @@ impl Layers {
         if self.cut.is_some() || self.dead {
             return;
         }
-        if thumbs.failed(self.with.key) || thumbs.failed(self.without.key) {
+        if thumbs.failed(self.with.key) || thumbs.failed(self.without.key) || self.top.as_ref().is_some_and(|t| thumbs.failed(t.key)) {
             self.dead = true;
             return;
         }
@@ -123,11 +146,17 @@ impl Layers {
             self.dead = true;
             return;
         };
-        let [x, y, cw, ch] = l.at;
-        let tex = ctx.load_texture("drag layer", ColorImage::from_rgba_unmultiplied([cw, ch], &l.rgba), TextureOptions::LINEAR);
-        let (sx, sy) = (f64::from(w_pt) / f64::from(a.w), f64::from(h_pt) / f64::from(a.h));
-        let (x0, y0, x1, y1) = (x as f64 * sx, y as f64 * sy, (x + cw) as f64 * sx, (y + ch) as f64 * sy);
-        self.cut = Some(Cut { tex, quad: [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] });
+        let (pw, ph) = (f64::from(w_pt), f64::from(h_pt));
+        let over = match &self.top {
+            None => None,
+            Some(t) => {
+                let Some(t) = thumbs.pixels(t.key) else { return };
+                // nothing differs = the added boxes do not show at all
+                unmix(&t.rgba, &a.rgba, a.w as usize, a.h as usize, [0, 0, a.w as usize, a.h as usize]).filter(|_| (t.w, t.h) == (a.w, a.h)).map(|o| texture(ctx, "drag top", &o, (pw / f64::from(a.w), ph / f64::from(a.h))))
+            }
+        };
+        self.over = over;
+        self.cut = Some(texture(ctx, "drag layer", &l, (pw / f64::from(a.w), ph / f64::from(a.h))));
     }
 
     /// The box at the pose it has in `now`.
@@ -141,13 +170,10 @@ impl Layers {
                 (n.at.0 + (q.0 - self.at0.0) * s, n.at.1 + (q.1 - self.at0.1) * s)
             }),
         };
-        let mut mesh = egui::Mesh::with_texture(cut.tex.id());
-        for (k, p) in cut.quad.into_iter().enumerate() {
-            let uv = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)][k];
-            mesh.vertices.push(egui::epaint::Vertex { pos: v.screen(moved(p)), uv, color: Color32::WHITE });
+        paint(painter, cut, |p| v.screen(moved(p)));
+        if let Some(over) = &self.over {
+            paint(painter, over, |p| v.screen(p));
         }
-        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-        painter.add(Shape::mesh(mesh));
     }
 
     /// False when something other than the place of the box has changed.
@@ -198,6 +224,13 @@ impl TextEdit {
             }
         }
         let shape = shape(&now, &target);
-        self.layers = Some(Layers { target, shape, with: fresh_page(plain, &now), without: fresh_page(plain, &rest), width: None, t0, at0, turn0, size0, cut: None, region, dead: false });
+        let mut with = now.clone();
+        let mut top = None;
+        if matches!(target, Target::Found(_)) && !now.added.is_empty() {
+            top = Some(fresh_page(plain, &now));
+            with.added.clear();
+            rest.added.clear();
+        }
+        self.layers = Some(Layers { top, over: None, target, shape, with: fresh_page(plain, &with), without: fresh_page(plain, &rest), width: None, t0, at0, turn0, size0, cut: None, region, dead: false });
     }
 }

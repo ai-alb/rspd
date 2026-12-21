@@ -207,6 +207,11 @@ pub fn edit_font(ctx: &egui::Context, key: u8, size: f32) -> FontId {
     FontId::proportional(size)
 }
 
+/// The file of the words field's font `key`, once `edit_font` has read it.
+pub fn edit_bytes(key: u8) -> Option<Arc<Vec<u8>>> {
+    EDIT.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(k, _)| *k == key).and_then(|(_, b)| b.clone())
+}
+
 /// A cheap check of a TrueType / OpenType file, or of the first font of a collection (`ttcf`): known start, and every
 /// table the directory lists lies inside the file.
 fn sfnt_ok(b: &[u8]) -> bool {

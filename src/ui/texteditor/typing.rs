@@ -50,12 +50,15 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let k = fit.width() / plain.w.max(1.0);
     let px = (size * k).clamp(6.0, 240.0);
     // the font that is chosen, for real (v9.35): the Windows file the export embeds, bold and italic at once
-    let font = theme::edit_font(ctx, family.min(5) * 4 + u8::from(bold) + 2 * u8::from(italic), px);
-    // a new box fits its words: the widest line (or the hint while empty) and a little room for the caret, up to the page edge
-    let auto_px = |left: f32, buf: &str| {
+    let key = family.min(5) * 4 + u8::from(bold) + 2 * u8::from(italic);
+    let font = theme::edit_font(ctx, key, px);
+    // a new box fits its words (or the hint while empty), up to the page edge: width in points from the export's own
+    // advances, the screen font stands in until the file is read
+    let auto_pt = |x: f64, buf: &str, size: f32| {
         let sample = if buf.is_empty() { "Type here" } else { buf };
-        let w = ctx.fonts_mut(|f| f.layout_no_wrap(sample.to_owned(), font.clone(), Color32::WHITE).rect.width());
-        (w + 8.0).clamp(40.0 * k, (fit.right() - left - 4.0).max(40.0 * k))
+        let em = theme::edit_bytes(key).and_then(|f| textedit::text_width(&f, sample));
+        let words = em.map_or_else(|| ctx.fonts_mut(|f| f.layout_no_wrap(sample.to_owned(), font.clone(), Color32::WHITE).rect.width()) / k.max(1e-3), |em| em as f32 * size);
+        (words + 0.1 * size).clamp(size, (plain.w - x as f32).max(size))
     };
     let (left, top, width_px, rows) = match (b, at) {
         (Some(b), _) => {
@@ -68,7 +71,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         (None, Some(p)) => {
             let s = v.screen(p);
             if auto {
-                wide = auto_px(s.x, &buf) / k.max(1e-3);
+                wide = auto_pt(p.0, &buf, size);
             }
             (s.x, s.y, wide * k, 1)
         }
@@ -96,6 +99,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                 let wrap = if auto { f32::INFINITY } else { wrap };
                 let mut job = egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), text_colour, wrap);
+                // the line step of the export
+                for section in &mut job.sections {
+                    section.format.line_height = Some(px * 1.2);
+                }
                 job.halign = place.x();
                 ui.ctx().fonts_mut(|f| f.layout_job(job))
             };
@@ -223,14 +230,19 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         // a new box (E5): empty words add nothing
         let text = buf.replace("\r\n", "\n");
         if let (Some(p), false) = (at, text.trim().is_empty()) {
+            // the words may have changed since the width was taken
+            if auto {
+                wide = auto_pt(p.0, &text, size);
+            }
+            let fixed = !auto;
             let (size, rgb, width, cover) = (f64::from(size), own.then_some(rgb), f64::from(wide), cover.then_some(cover_rgb));
             let erase = erase.and_then(|(r, on)| on.then_some(r));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
                 // retyped: the place stays
-                *old = NewBox { text, at: old.at, size, width, rows: shown_rows, turn: old.turn, align, rgb, bold, italic, family, cover, erase };
+                *old = NewBox { text, at: old.at, size, width, fixed, rows: shown_rows, turn: old.turn, align, rgb, bold, italic, family, cover, erase };
                 edit.pick_new = which;
             } else {
-                edit.added.push(NewBox { text, at: p, size, width, rows: shown_rows, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
+                edit.added.push(NewBox { text, at: p, size, width, fixed, rows: shown_rows, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
             // one box is picked at a time: a click that ended the typing may have picked a box of the page

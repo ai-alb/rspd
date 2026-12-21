@@ -37,7 +37,7 @@ pub use redfont::FontCut;
 pub use redimg::{do_names, new_name, stencil_bits, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
-pub use fontembed::{system_font, EditFont, FAMILY_NAMES};
+pub use fontembed::{system_font, text_width, EditFont, FAMILY_NAMES};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
 pub use find::{find, Found};

@@ -68,6 +68,18 @@ pub fn system_font(key: u8) -> Result<Vec<u8>, String> {
     })
 }
 
+/// Width of the longest line of `text` in `font`, in sizes: the same advances the export lays the lines out with.
+pub fn text_width(font: &[u8], text: &str) -> Option<f64> {
+    let font = FontRef::new(font).ok()?;
+    let upem = f64::from(font.metrics(Size::unscaled(), LocationRef::default()).units_per_em);
+    if upem <= 0.0 {
+        return None;
+    }
+    let (charmap, metrics) = (font.charmap(), font.glyph_metrics(Size::unscaled(), LocationRef::default()));
+    let advance = |c: char| charmap.map(if c == '\t' { ' ' } else { c }).and_then(|g| metrics.advance_width(g)).map_or(0.0, f64::from);
+    Some(text.lines().map(|l| l.chars().map(advance).sum::<f64>()).fold(0.0, f64::max) / upem)
+}
+
 /// One style while the jobs are laid out: its font file and what the glyphs asked for.
 struct Used {
     data: Vec<u8>,
@@ -102,7 +114,7 @@ pub fn embed_all(jobs: &[Job]) -> Result<(Vec<u8>, Vec<EditFont>), String> {
         let charmap = font.charmap();
         let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
         let remap = &mut u.remap;
-        let laid = typeset::layout(&job.text, job.size, &job.colour, &job.m, job.at, job.width, job.align, style, |ch| {
+        let laid = typeset::layout(&job.text, job.size, &job.colour, &job.m, (job.at.0, job.at.1 + job.drop), job.width, job.align, style, |ch| {
             let gid = charmap.map(ch).filter(|g| g.to_u32() != 0)?;
             let old = u16::try_from(gid.to_u32()).ok()?;
             let adv = f64::from(metrics.advance_width(gid)?) * per;

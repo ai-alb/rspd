@@ -391,7 +391,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         edit.layers = None;
     }
     if !(moving && edit.layers.as_ref().is_some_and(Layers::ready)) {
-        edit.live.update(&plain, &now, thumbs);
+        // the box being typed is in the words field: the page shows spaces for it (its cover and erased patch stay)
+        let mut shown = now.clone();
+        if let Some(n) = edit.typing.as_ref().and_then(|t| t.which).and_then(|k| shown.added.get_mut(k)) {
+            n.text = vec![" "; n.text.split('\n').count()].join("\n");
+        }
+        edit.live.update(&plain, &shown, thumbs);
     }
     let (mut thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit, edit.layers.as_mut());
     if let Some(l) = edit.layers.as_mut() {
@@ -565,7 +570,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.picked = None;
                 edit.error = None;
                 let (own, rgb) = n.rgb.map_or((false, [0, 0, 0]), |c| (true, c));
-                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), erase: n.erase.map(|r| (r, true)), fresh: true, auto: false });
+                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), erase: n.erase.map(|r| (r, true)), fresh: true, auto: !n.fixed });
             } else if let (true, true, Some(l)) = (bg.double_clicked() && plain_mode, edit.typing.is_none(), dbl_line.and_then(|k| lines.as_ref().and_then(|ls| ls.get(k)))) {
                 // E6b2: change the words of a line the OCR reader found (a text box of the page under it comes first)
                 edit.picked = None;
@@ -620,7 +625,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             if let Some(ls) = lines.as_ref().filter(|_| !edit.black) {
                 scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
             }
-            for (k, n) in edit.added.iter().enumerate() {
+            let typed = edit.typing.as_ref().and_then(|t| t.which);
+            for (k, n) in edit.added.iter().enumerate().filter(|(k, _)| Some(*k) != typed) {
                 rotate::draw(&clip, &over_area, n, edit.pick_new == Some(k), !edit.black && !edit.reds.on, &v);
             }
             for (i, b) in found.boxes.iter().enumerate().filter(|_| !edit.black) {
