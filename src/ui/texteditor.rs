@@ -717,24 +717,25 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let mut groups: Vec<Vec<(usize, Btn)>> = vec![vec![(0, Btn { label: "Apply", icon: Some(Glyph::Check), tip: apply_tip, role: Role::Primary, enabled: true })]];
         if !black {
             groups.push(vec![
-                (1, Btn { label: "Add text", icon: None, tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() }),
-                (2, Btn { label: "Read text", icon: None, tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading }),
+                (1, Btn { label: "Add text", icon: Some(Glyph::Text), tip: "Click the page where a new text box goes, then type its words", role: Role::Secondary, enabled: found.is_some() }),
+                (2, Btn { label: "Read text", icon: Some(Glyph::Read), tip: "Read the words of a scanned page with the OCR reader (the OCR files: Export settings, OCR). Then double click a line to change its words.", role: Role::Secondary, enabled: found.is_some() && !reading }),
             ]);
         }
-        let mut edit_group = vec![(3, delete)];
+        groups.push(vec![
+            (UNDO, Btn { label: "", icon: Some(Glyph::Undo), tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) }),
+            (REDO, Btn { label: "", icon: Some(Glyph::Redo), tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() }),
+        ]);
+        groups.push(vec![
+            (ZOUT, Btn { label: "", icon: Some(Glyph::Minus), tip: "Zoom out (- key, or the mouse wheel over the page). Smaller than the window shows the handles of a box at the page edge", role: Role::Secondary, enabled: edit.zoom.k > ZOOM_MIN + 1e-4 }),
+            (ZFIT, Btn { label: "", icon: Some(Glyph::Fit), tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.changed() }),
+            (ZIN, Btn { label: "", icon: Some(Glyph::Plus), tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 }),
+        ]);
+        let mut edit_group = Vec::new();
         if !black {
-            edit_group.push((4, Btn { label: "Reset box", icon: None, tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit }));
+            edit_group.push((4, Btn { label: "", icon: Some(Glyph::Reset), tip: "Put the picked box back where it was, at its size and turn", role: Role::Secondary, enabled: has_edit }));
         }
+        edit_group.push((3, delete));
         groups.push(edit_group);
-        groups.push(vec![
-            (UNDO, Btn { label: "Undo", icon: Some(Glyph::Undo), tip: "Take back the last change (Ctrl+Z)", role: Role::Secondary, enabled: edit.hist.can_undo(&now) }),
-            (REDO, Btn { label: "Redo", icon: Some(Glyph::Redo), tip: "Do the change again that was taken back (Ctrl+Y or Ctrl+Shift+Z)", role: Role::Secondary, enabled: edit.hist.can_redo() }),
-        ]);
-        groups.push(vec![
-            (ZOUT, Btn { label: "-", icon: None, tip: "Zoom out (- key, or the mouse wheel over the page). Smaller than the window shows the handles of a box at the page edge", role: Role::Secondary, enabled: edit.zoom.k > ZOOM_MIN + 1e-4 }),
-            (ZFIT, Btn { label: "Fit", icon: None, tip: "Fit the page to the window (0 key)", role: Role::Secondary, enabled: edit.zoom.changed() }),
-            (ZIN, Btn { label: "+", icon: None, tip: "Zoom in (+ key, or the mouse wheel over the page). Drag the empty page to move it", role: Role::Secondary, enabled: edit.zoom.k < ZOOM_MAX - 1e-4 }),
-        ]);
         groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
         let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
         let buttons: Vec<Vec<Btn>> = groups.into_iter().map(|g| g.into_iter().map(|(_, b)| b).collect()).collect();

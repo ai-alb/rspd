@@ -50,7 +50,8 @@ fn colours(role: Role, state: State) -> (Color32, Color32, Color32) {
 pub fn width(ui: &egui::Ui, icon: bool, text: &str) -> f32 {
     let font = theme::regular(12.04);
     let text = ui.painter().layout_no_wrap(text.to_owned(), font, theme::TEXT).size().x;
-    text + 24.0 + if icon { ICON + GAP } else { 0.0 }
+    // an icon alone needs no gap to words (v9.39)
+    text + 24.0 + match (icon, text > 0.0) { (true, true) => ICON + GAP, (true, false) => ICON, (false, _) => 0.0 }
 }
 
 /// A button placed by the layout: allocates its box, draws it, returns true when clicked.
@@ -84,10 +85,11 @@ pub fn button(ui: &mut egui::Ui, rect: Rect, role: Role, icon: Option<glyph::Gly
     let painter = ui.painter();
     painter.rect(rect, 8.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
     let font = if role == Role::Primary { theme::semibold(12.04) } else { theme::regular(12.04) };
-    let lead = if icon.is_some() { ICON + GAP } else { 0.0 };
+    let lead = if icon.is_some() && !text.is_empty() { ICON + GAP } else { 0.0 };
     let shown = painter.text(pos2(rect.center().x + lead / 2.0, rect.center().y), Align2::CENTER_CENTER, text, font, colour);
     if let Some(icon) = icon {
-        let place = Rect::from_center_size(pos2(shown.left() - GAP - ICON / 2.0, rect.center().y), vec2(ICON, ICON));
+        let x = if text.is_empty() { rect.center().x } else { shown.left() - GAP - ICON / 2.0 };
+        let place = Rect::from_center_size(pos2(x, rect.center().y), vec2(ICON, ICON));
         glyph::draw(painter, place, icon, colour);
     }
     let response = if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
