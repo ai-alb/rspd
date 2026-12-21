@@ -159,8 +159,8 @@ pub(super) fn show(ui: &mut Ui, panel: Rect, top: f32, mut w: Words) -> Out {
     let y = panel.bottom() - 16.0 - 38.0;
     let cancel = Rect::from_min_size(pos2(inner.left(), y), vec2(half, 38.0));
     let done = cancel.translate(vec2(half + 8.0, 0.0));
-    out.cancel = look::button(ui, cancel, Role::Secondary, Some(Glyph::X), "Cancel", "Drop the change (Esc)", true);
-    out.done = look::button(ui, done, Role::Primary, Some(Glyph::Check), "Done", "Keep these words and this look (Ctrl+Enter, or click outside the box)", true);
+    out.cancel = look::button(ui, cancel, Role::Secondary, Some(Glyph::X), "Cancel", "Drop the change", true);
+    out.done = look::button(ui, done, Role::Primary, Some(Glyph::Check), "Done", "Keep these words and this look (Esc, Ctrl+Enter, or click outside the box)", true);
     out
 }
 

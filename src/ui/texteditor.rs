@@ -442,7 +442,7 @@ const FIND: usize = usize::MAX - 1;
 const MATCH: usize = usize::MAX - 2;
 const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
     ("Mouse", &[("Drag", "Move a box (Shift: straight)"), ("Corner", "Scale"), ("Round handle", "Turn (Shift: 15\u{b0} steps)"), ("Double click", "Change words, or new text on bare page"), ("Wheel", "Zoom"), ("Ctrl while dragging", "No snapping"), ("Space + drag, middle button", "Move the page")]),
-    ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Cancel")]),
+    ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Keep words, or leave the tool")]),
 ];
 
 fn help_id() -> egui::Id {

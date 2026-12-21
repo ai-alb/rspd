@@ -39,7 +39,7 @@ pub(super) struct Typing {
 
 /// The words typed on the page itself (v8.2, design.md "v8.2"): a box at the place and width of the text, the letters at the
 /// size they will have, and the looks in the panel at the right (v9.38). No dialog. Ctrl+Enter, `Done` or a
-/// click outside keeps the words, Esc or `Cancel` drops them. The words are kept in the box's edit with its place and size
+/// click outside or Esc keeps the words, `Cancel` drops them. The words are kept in the box's edit with its place and size
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
 /// `panel` = (the side panel, the y under its head): the looks of the words stand there.
@@ -203,7 +203,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     } else {
         format!("In the PDF: {pdf_font}{}", if named == 0 { " (not installed)" } else { "" })
     };
-    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left(), panel.1)).show(ctx, |ui| {
+    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left(), panel.1)).constrain(false).show(ctx, |ui| {
         ui.set_min_size(vec2(panel.0.width(), (panel.0.bottom() - panel.1).max(0.0)));
         let words = format::Words {
             families: &all.families,
@@ -230,12 +230,14 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             ctx.memory_mut(|m| m.request_focus(id));
         }
     }
-    // a click outside the box and the bar keeps the words (not while a list of the panel is open, and not in the frame that opened the field)
+    // a click outside the box and the panel keeps the words (not while a list of the panel is open, and not in the frame that opened the field)
     let outside = !fresh
         && !egui::Popup::is_any_open(ctx)
-        && ctx.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| !box_rect.expand(8.0).contains(p) && !bar.response.rect.contains(p)));
+        && ctx.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| !box_rect.expand(8.0).contains(p) && !panel.0.contains(p)));
     ok |= outside;
+    // Esc keeps the words too (user, v9.69): only Cancel drops them
     let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape) && !listing));
+    ok |= esc;
     if (ok || set) && b.is_none() {
         // a new box (E5): empty words add nothing
         let text = buf.replace("\r\n", "\n");
@@ -259,6 +261,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             }
             // one box is picked at a time: a click that ended the typing may have picked a box of the page
             edit.picked = None;
+        } else if let Some(k) = which.filter(|k| *k < edit.added.len()) {
+            // an added box whose words were all taken out is gone (Undo brings it back)
+            edit.added.remove(k);
+            edit.pick_new = None;
         }
     } else if let (true, Some(b)) = (ok || set, b) {
         let text = buf.replace("\r\n", "\n");
@@ -294,7 +300,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 }
             }
         }
-    } else if !(cancel || esc) {
+    } else if !cancel {
         edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false, auto });
     }
 }
