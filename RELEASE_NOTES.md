@@ -1,3 +1,3 @@
-# v9.41
-- Edit text, Add text: a new text box can be resized by dragging its corners. The letters grow and shrink with it.
-- Edit text, Add text: a new text box can no longer be dragged, turned or resized off the page.
+# v9.42
+- Edit text: the arrow keys move the picked box by 1 point, with Shift by 10.
+- Edit text: hold Shift while dragging a box to move it straight across or straight down.
