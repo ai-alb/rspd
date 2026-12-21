@@ -350,13 +350,17 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
     });
 }
 
+/// The id of the help button: its tooltip is all it does.
+const HELP: usize = usize::MAX;
+const HELP_TIP: &str = "Mouse\n  Drag: move a box (Shift: straight)\n  Corner: scale\n  Round handle: turn (Shift: steps of 15\u{b0})\n  Double click: change the words\n  Wheel: zoom\n  Space + drag, or middle button: move the page\n\nKeys\n  Arrows: move 1 pt (Shift: 10)\n  Delete: remove the box\n  Ctrl+Z / Ctrl+Y: undo / redo\n  Enter: apply, Esc: cancel\n\nBlue boxes are text, purple boxes pictures and drawings.";
+
 /// One line of the caption about the picked box.
 fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) -> String {
     let Some(b) = picked.and_then(|i| found.boxes.get(i)) else {
-        return format!("Edit text: {} text boxes found. Click one to see it, double click to change its words, drag it to move it, a corner to scale it, the round handle to turn it (Shift: steps of 15\u{b0}). Delete removes it. Arrow keys move it by 1 pt (Shift: 10). Shift while dragging moves it straight. Purple boxes are pictures and drawings: drag, scale, turn or delete them the same way. The wheel zooms. Space + drag (or the middle button) moves a zoomed page.", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
+        return format!("{} text boxes. Click one to pick it, double click to change its words.", found.boxes.iter().filter(|b| !picks::is_pic(b)).count());
     };
     if picks::is_pic(b) {
-        return "Picture or drawing. Drag it to move it, a corner to scale it, the round handle to turn it. Delete removes it.".to_owned();
+        return "Picture or drawing. Drag to move, a corner to scale, the round handle to turn.".to_owned();
     }
     // the words the box has now: the changed ones when the person changed them
     let words = slot(edits, &b.calls).and_then(|k| edits[k].text.as_deref()).unwrap_or(&b.text);
@@ -695,7 +699,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             if found.hidden > 0 {
-                caption.push_str(&format!(" {} runs of hidden text (a scan's text layer) are not shown.", found.hidden));
+                caption.push_str(&format!(" {} hidden text runs not shown.", found.hidden));
             }
             if found.truncated {
                 caption.push_str(" This page has more text than is read: some boxes are missing.");
@@ -756,6 +760,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         }
         edit_group.push((3, delete));
         groups.push(edit_group);
+        groups.push(vec![(HELP, Btn { label: "", icon: Some(Glyph::Help), tip: HELP_TIP, role: Role::Secondary, enabled: true })]);
         groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
         let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
         let buttons: Vec<Vec<Btn>> = groups.into_iter().map(|g| g.into_iter().map(|(_, b)| b).collect()).collect();

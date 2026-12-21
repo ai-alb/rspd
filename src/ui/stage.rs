@@ -1,6 +1,7 @@
 //! What the crop tool and the split tool share (R41): the place of the picture in the window, the picture with its
 //! backdrop, the dimmed part outside a rectangle and the row of buttons under the caption.
 
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Painter, Rect, Stroke, StrokeKind, Ui};
@@ -121,7 +122,11 @@ pub struct Btn<'a> {
 
 /// The caption line, centred at `cap_y`.
 pub fn caption(painter: &Painter, screen: Rect, cap_y: f32, text: String) {
-    painter.text(pos2(screen.center().x, cap_y), Align2::CENTER_TOP, text, theme::regular(14.0), Color32::WHITE);
+    // one line that never runs past the window: a text too long ends in an ellipsis
+    let mut job = LayoutJob::simple_singleline(text, theme::regular(14.0), Color32::WHITE);
+    job.wrap = TextWrapping::truncate_at_width((screen.width() - 32.0).max(1.0));
+    let galley = painter.layout_job(job);
+    painter.galley(pos2(screen.center().x - galley.size().x / 2.0, cap_y), galley, Color32::WHITE);
 }
 
 /// The buttons centred under the caption. Returns the index of the one clicked.
