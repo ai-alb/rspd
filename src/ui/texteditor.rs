@@ -350,9 +350,21 @@ fn begin(ctx: &egui::Context, page: &Page, load: &Arc<Mutex<Load>>) {
     });
 }
 
+impl TextEdit {
+    /// Opens the words field for a new box with its top left at `at` (page points).
+    fn new_box_at(&mut self, at: (f64, f64), page_h: f32) {
+        self.adding = false;
+        self.picked = None;
+        self.pick_new = None;
+        self.error = None;
+        let size = 12.0_f32.min(page_h * 0.5);
+        self.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(at), which: None, wide: 40.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: true });
+    }
+}
+
 /// The id of the help button: its tooltip is all it does.
 const HELP: usize = usize::MAX;
-const HELP_TIP: &str = "Mouse\n  Drag: move a box (Shift: straight)\n  Corner: scale\n  Round handle: turn (Shift: steps of 15\u{b0})\n  Double click: change the words\n  Wheel: zoom\n  Space + drag, or middle button: move the page\n\nKeys\n  Arrows: move 1 pt (Shift: 10)\n  Delete: remove the box\n  Ctrl+Z / Ctrl+Y: undo / redo\n  Enter: apply, Esc: cancel\n\nBlue boxes are text, purple boxes pictures and drawings.";
+const HELP_TIP: &str = "Mouse\n  Drag: move a box (Shift: straight)\n  Corner: scale\n  Round handle: turn (Shift: steps of 15\u{b0})\n  Double click: change the words; on bare page: new text\n  Wheel: zoom\n  Space + drag, or middle button: move the page\n\nKeys\n  T: new text under the pointer\n  Arrows: move 1 pt (Shift: 10)\n  Delete: remove the box\n  Ctrl+Z / Ctrl+Y: undo / redo\n  Enter: apply, Esc: cancel\n\nBlue boxes are text, purple boxes pictures and drawings.";
 
 /// One line of the caption about the picked box.
 fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) -> String {
@@ -592,6 +604,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let (bold, italic, family) = old.map_or((false, false, 0), |e| (e.bold, e.italic, e.family));
                     edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, wide: 0.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: false });
                     edit.error = None;
+                } else if let Some(p) = ctx.input(|i| i.pointer.interact_pos()).filter(|p| vis.contains(*p)) {
+                    // a double click on bare page or on a picture: a new box there (v9.49)
+                    if at.and_then(|i| found.boxes.get(i)).is_none_or(|b| picks::is_pic(b)) {
+                        edit.new_box_at(v.point(p), plain.h);
+                    }
                 }
             }
             if bg.drag_stopped() {
@@ -607,11 +624,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 let at = ctx.input(|i| i.pointer.interact_pos()).filter(|p| vis.contains(*p));
                 if let (true, Some(p), true) = (edit.adding, at, edit.typing.is_none()) {
                     // E5: the click puts a new box here and opens the words field
-                    edit.adding = false;
-                    edit.picked = None;
-                    edit.error = None;
-                    let size = 12.0_f32.min(plain.h * 0.5);
-                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), which: None, wide: 40.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: true });
+                    edit.new_box_at(v.point(p), plain.h);
                 } else if edit.adding {
                     // a click outside the page keeps waiting
                 } else {
@@ -774,6 +787,17 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     }
     if let (Some(found), false) = (&found, typing) {
         edit.nudge(ctx, found, &View { fit, w_pt: plain.w, h_pt: plain.h });
+    }
+    // T: a new box under the pointer (v9.49); off the page it waits for a click, as the button does
+    let free = !typing && !edit.black && !edit.reds.on && edit.drag.is_none() && edit.drag_new.is_none() && edit.grip.is_none() && edit.spin.is_none();
+    if found.is_some() && free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::T)) {
+        // the letter itself must not end up in the field
+        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(s) if s.eq_ignore_ascii_case("t"))));
+        match ctx.input(|i| i.pointer.hover_pos()).filter(|p| vis.contains(*p)) {
+            Some(p) => edit.new_box_at(View { fit, w_pt: plain.w, h_pt: plain.h }.point(p), plain.h),
+            None => edit.adding = true,
+        }
+        ctx.request_repaint();
     }
     let (enter, del, esc) = ctx.input(|i| (i.key_pressed(Key::Enter) && !typing, i.key_pressed(Key::Delete) && !typing, i.key_pressed(Key::Escape) && !typing));
     let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));

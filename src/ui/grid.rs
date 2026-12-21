@@ -338,6 +338,10 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
         *action = Some(Action::Click { index, ctrl, shift });
     }
+    // right click: the page in the preview window (v9.49)
+    if response.secondary_clicked() {
+        *action = Some(Action::Preview(index));
+    }
     let mut painter = ui.painter().clone();
     if cell.faded {
         painter.multiply_opacity(drag::DRAG_OPACITY);
