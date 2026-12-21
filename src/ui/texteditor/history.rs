@@ -2,7 +2,6 @@
 //! edits made so far, and Ctrl+Z / Ctrl+Y (and the buttons) step back and forth through what was done.
 
 use std::sync::Weak;
-use std::time::{Duration, Instant};
 
 use super::*;
 use crate::textedit::Redact;
@@ -13,8 +12,6 @@ const LIVE_KEY: u64 = 1 << 61;
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Steps kept.
 const DEPTH: usize = 200;
-/// While a drag goes on, the picture is asked for again at most this often.
-const EVERY: Duration = Duration::from_millis(250);
 
 /// Everything the person can change in the tool.
 #[derive(Clone, Default, PartialEq)]
@@ -163,17 +160,8 @@ impl TextEdit {
         self.drag_new = None;
         self.grip = None;
         self.typing = None;
-        self.ghosts.clear();
-        self.ghost_new.clear();
-        self.pend.clear();
         self.error = None;
     }
-}
-
-/// The plain page with `edits` (a state of the tool) as a page of its own, for a picture only the ghost uses.
-pub(super) fn page_with(plain: &Arc<Page>, edits: &[BoxEdit], added: &[NewBox], reds: &[Redact]) -> Option<Arc<Page>> {
-    let key = LIVE_KEY | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    plain.with_edits(key, super::result(edits, added, reds)).map(Arc::new)
 }
 
 /// The picture of the page with the edits made so far.
@@ -185,22 +173,26 @@ pub(super) struct Live {
     asked: Snap,
     /// Key of the last picture that was ready: it stays on the screen until the next one is.
     good: u64,
-    at: Instant,
 }
 
 impl Live {
     pub fn new(plain: &Arc<Page>) -> Self {
-        Self { page: plain.clone(), asked: Snap::default(), good: plain.key, at: Instant::now() }
+        Self { page: plain.clone(), asked: Snap::default(), good: plain.key }
     }
 
-    /// Asks for a new picture when the state changed (during a drag: not more often than `EVERY`).
-    /// `frozen` = a box is in hand: no new picture (its text is drawn from the old one, `ghost.rs`).
-    pub fn update(&mut self, plain: &Arc<Page>, now: &Snap, busy: bool, frozen: bool) {
-        if *now == self.asked || frozen || (busy && self.at.elapsed() < EVERY) {
+    /// Asks for a new picture when the state changed. One picture is made at a time: while it is on its way the state may
+    /// change many times, and only the newest one is asked for next. (A new page on every change would replace the one
+    /// being made, and during a drag no picture would ever be shown.)
+    pub fn update(&mut self, plain: &Arc<Page>, now: &Snap, thumbs: &mut Thumbs) {
+        // taken note of here, before `page` is replaced, so the picture that has just arrived is the one kept and shown
+        if thumbs.get(self.page.key).is_some() {
+            self.good = self.page.key;
+        }
+        let coming = self.good != self.page.key && !thumbs.failed(self.page.key);
+        if coming || *now == self.asked {
             return;
         }
         self.asked = now.clone();
-        self.at = Instant::now();
         self.page = match super::result(&now.edits, &now.added, &now.reds) {
             None => plain.clone(),
             Some(edits) => {
@@ -210,29 +202,13 @@ impl Live {
         };
     }
 
-    /// Key of the last picture that was ready (the one on the screen).
-    pub fn good_key(&self) -> u64 {
-        self.good
-    }
-
-    /// True when the picture on the screen is the one of the state asked for.
-    pub fn ready(&self) -> bool {
-        self.good == self.page.key
-    }
-
     /// The picture to draw, whether there is none at all, and whether the edits could not be drawn (the older picture is
     /// shown then).
-    /// `extra` = pages made only for a ghost (`ghost.rs`), `keep` = pictures it still needs.
-    pub fn want(&mut self, ctx: &egui::Context, thumbs: &mut Thumbs, fit: Rect, extra: &[Arc<Page>], keep: &[u64]) -> (Option<Thumb>, bool, bool) {
+    pub fn want(&mut self, ctx: &egui::Context, thumbs: &mut Thumbs, fit: Rect) -> (Option<Thumb>, bool, bool) {
         let key = self.page.key;
-        let mut keys = vec![key, self.good];
-        keys.extend(extra.iter().map(|p| p.key));
-        keys.extend_from_slice(keep);
-        thumbs.keep_many(&keys);
+        thumbs.keep_two(key, self.good);
         let width = bucket(fit.width() * ctx.pixels_per_point());
-        let mut wanted = vec![(self.page.clone(), width)];
-        wanted.extend(extra.iter().map(|p| (p.clone(), width)));
-        thumbs.want(&wanted);
+        thumbs.want(&[(self.page.clone(), width)]);
         if let Some(t) = thumbs.get(key) {
             self.good = key;
             return (Some(t), false, false);

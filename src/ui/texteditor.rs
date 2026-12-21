@@ -17,14 +17,12 @@ use crate::textedit::{self, Align, BoxEdit, Found, Mat, NewBox, Pose, TextBox, T
 use crate::thumbs::Thumbs;
 
 mod cursor;
-mod ghost;
 mod history;
 mod picks;
 mod redact;
 mod scan;
 mod typing;
 mod zoom;
-use ghost::{Ghost, GhostNew, Pend};
 use history::{Hist, Live};
 use redact::Reds;
 use scan::{lock_scan, Scan};
@@ -76,12 +74,6 @@ pub struct TextEdit {
     zoom_by: f32,
     /// Zoom and pan of the page (v7.0).
     zoom: Zoom,
-    /// Boxes whose text is drawn from the old picture while the new one is made (v7.2).
-    ghosts: Vec<Ghost>,
-    /// Added boxes being moved, drawn from the old picture too (v8.2).
-    ghost_new: Vec<GhostNew>,
-    /// Exact ghosts being made: the page without the box is rendered first (v9.33).
-    pend: Vec<Pend>,
     /// The Black box tool (v7.2): only black boxes can be drawn, picked and deleted; the text boxes are not shown.
     black: bool,
 }
@@ -105,7 +97,7 @@ impl TextEdit {
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, ghosts: Vec::new(), ghost_new: Vec::new(), pend: Vec::new(), black };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, zoom: Zoom::default(), zoom_by: 1.0, black };
         let kept = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) };
         me.hist = kept.unwrap_or_else(|| Hist::new(me.snap())).with_floor();
         Some(me)
@@ -384,21 +376,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.reds.drawing();
     let now = edit.snap();
     edit.hist.track(&now, busy);
-    // a box in hand: the picture is not asked for again, its text is drawn from the old one (ghost.rs)
-    let in_hand = edit.grip.map(|g| g.i).or(edit.drag).is_some_and(|i| edit.ghosts.iter().any(|g| g.i == i)) || edit.drag_new.is_some_and(|k| edit.ghost_new.iter().any(|g| g.k == k));
-    // the ghost cuts glyphs out of the pixels of the picture on the screen (ghost.rs)
-    thumbs.keep_pixels(true);
-    edit.live.update(&plain, &now, busy, in_hand);
-    let extra: Vec<Arc<Page>> = edit.pend.iter().map(|p| p.b.clone()).collect();
-    let keep: Vec<u64> = edit.pend.iter().map(|p| p.a).collect();
-    let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit, &extra, &keep);
-    let px = thumbs.pixels(edit.live.good_key());
-    if !in_hand && (edit.live.ready() || undrawn) {
-        edit.ghosts.clear();
-        edit.ghost_new.clear();
-        edit.pend.clear();
-    }
-
+    // while a box is moved the page itself is drawn again, as fast as the pictures come (v9.34)
+    edit.live.update(&plain, &now, thumbs);
+    let (thumb, failed, undrawn) = edit.live.want(ctx, thumbs, fit);
     if matches!(*lock(&edit.load), Load::Idle) {
         begin(ctx, &plain, &edit.load);
     }
@@ -471,26 +451,18 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let (rx, ry) = (q.0 - (c.0 + from.dx), q.1 - (c.1 + from.dy));
                         let start = if handle == Handle::Turn { ry.atan2(rx) } else { rx.hypot(ry) };
                         let corner = handles.as_ref().map_or(0, |g| cursor::nearest(g, p));
-                        let t0 = matrix_of(&edit.edits, &b.calls);
-                        edit.hold(ctx, px.as_deref(), found, b, i, t0, ghost::ghostable(found, b), &v);
-                        edit.prepare(&plain, b, i, t0, &v);
                         edit.grip = Some(Grip { handle, i, from, start, corner });
                         edit.error = None;
                     } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
                         // an added box moves with the pointer (E5)
                         edit.drag_new = Some(k);
-                        let at = edit.added[k].at;
-                        edit.hold_new(ctx, px.as_deref(), k, at, &v);
                         edit.pick_new = Some(k);
                         edit.picked = None;
                         edit.error = None;
                     } else {
                         let at = hit(found, &edit.edits, p, &v);
                         edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
-                        if let Some((i, b)) = edit.drag.and_then(|i| found.boxes.get(i).map(|b| (i, b))) {
-                            let t0 = matrix_of(&edit.edits, &b.calls);
-                            edit.hold(ctx, px.as_deref(), found, b, i, t0, ghost::ghostable(found, b), &v);
-                        edit.prepare(&plain, b, i, t0, &v);
+                        if edit.drag.is_some() {
                             edit.picked = edit.drag;
                             edit.error = None;
                         }
@@ -591,19 +563,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             }
             if edit.adding {
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
-            }
-            if thumb.is_some() {
-                edit.upgrade(ctx, thumbs, &v);
-                for g in &edit.ghosts {
-                    if let Some(b) = found.boxes.get(g.i).filter(|b| !deleted(&edit.edits, &b.calls)) {
-                        ghost::draw(&clip, g, &matrix_of(&edit.edits, &b.calls), &v);
-                    }
-                }
-                for g in &edit.ghost_new {
-                    if let Some(n) = edit.added.get(g.k) {
-                        ghost::draw_new(&clip, n, g, &v);
-                    }
-                }
             }
             if let Some(ls) = lines.as_ref().filter(|_| !edit.black) {
                 scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);

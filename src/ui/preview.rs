@@ -175,12 +175,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             texteditor::Outcome::Stay => Answer::Waiting,
             texteditor::Outcome::Close => {
                 view.text = None;
-                thumbs.keep_pixels(false);
                 Answer::Waiting
             }
             texteditor::Outcome::Apply(edits) => {
                 view.text = None;
-                thumbs.keep_pixels(false);
                 Answer::Text(edits)
             }
         };
