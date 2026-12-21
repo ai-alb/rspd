@@ -49,7 +49,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
     // screen pixels in one point of the page
     let k = fit.width() / plain.w.max(1.0);
-    let px = (size * k).clamp(6.0, 240.0);
+    let px = (size * k).clamp(6.0, 1000.0);
     // words kept in the PDF's own font open as "as PDF" again
     if embedded::is(family) {
         family = 0;

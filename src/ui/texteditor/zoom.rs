@@ -4,8 +4,8 @@
 
 use super::*;
 
-/// Largest zoom: the render of a page has no side over 4096 px (`thumbs.rs`).
-pub(super) const ZOOM_MAX: f32 = 4.0;
+/// Largest zoom. The render of a page has no side over 4096 px (`thumbs.rs`): beyond that the picture is scaled up.
+pub(super) const ZOOM_MAX: f32 = 10.0;
 /// Smallest zoom: the page smaller than the window leaves room round it for the handles of a box at its edge (v7.9).
 pub(super) const ZOOM_MIN: f32 = 0.4;
 /// One step of a key or a button.

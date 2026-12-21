@@ -54,8 +54,8 @@ fn reset_view(view: &mut PvView) {
     view.mark = mark;
 }
 
-/// Largest zoom: the render of a page has no side over 4096 px (`thumbs.rs`).
-const ZOOM_MAX: f32 = 4.0;
+/// Largest zoom. The render of a page has no side over 4096 px (`thumbs.rs`): beyond that the picture is scaled up.
+const ZOOM_MAX: f32 = 10.0;
 /// One key press or button click.
 const STEP: f32 = 1.25;
 
