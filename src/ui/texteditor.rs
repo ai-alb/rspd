@@ -19,6 +19,7 @@ use crate::thumbs::Thumbs;
 mod cursor;
 mod history;
 mod layers;
+mod panel;
 mod picks;
 mod redact;
 mod rotate;
@@ -367,8 +368,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let plain = edit.plain.clone();
     let screen = ctx.content_rect();
     let (fit0, cap_y) = stage::layout(ctx, plain.w, plain.h);
+    // the panel of looks stands at the right (v9.38): the page stays clear of it, zoomed too
+    let side = !edit.black;
+    let fit0 = if side { panel::clear_of(fit0, screen) } else { fit0 };
     // where the zoomed page shows: everything above the caption
-    let area = Rect::from_min_max(screen.min, pos2(screen.right(), cap_y - 8.0));
+    let area = Rect::from_min_max(screen.min, pos2(if side { panel::edge(screen) } else { screen.right() }, cap_y - 8.0));
     let keys_free = edit.typing.is_none();
     let by = std::mem::replace(&mut edit.zoom_by, 1.0);
     edit.zoom.input(ctx, fit0, area, keys_free, by);
@@ -696,6 +700,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             caption = why.clone();
         }
         stage::caption(&painter, screen, cap_y, caption);
+        if side && edit.typing.is_none() {
+            panel::idle(&painter, screen);
+        }
         let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
         let can_edit = pick.is_some_and(|b| editable(b, &edit.edits));
         let has_edit = pick.is_some_and(|b| slot(&edit.edits, &b.calls).is_some());

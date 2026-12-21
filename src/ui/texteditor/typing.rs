@@ -2,6 +2,7 @@
 
 use eframe::egui::RichText;
 
+use super::panel;
 use super::*;
 
 /// The words being typed in a box (double click).
@@ -37,7 +38,7 @@ pub(super) struct Typing {
 }
 
 /// The words typed on the page itself (v8.2, design.md "v8.2"): a box at the place and width of the text, the letters at the
-/// size they will have, and a bar of looks above it (below when there is no room above). No dialog. Ctrl+Enter, `Done` or a
+/// size they will have, and the looks in the panel at the right (v9.38). No dialog. Ctrl+Enter, `Done` or a
 /// click outside keeps the words, Esc or `Cancel` drops them. The words are kept in the box's edit with its place and size
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
@@ -130,33 +131,38 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         r
     });
     let box_rect = editor.inner;
-    // the bar of looks: above the box, below it when the window has no room above
-    let bar_h = 40.0;
+    // the looks of the words: in the panel at the right (v9.38, as Acrobat)
     let screen = ctx.content_rect();
-    let above = box_rect.top() - bar_h - 8.0 >= screen.top() + 4.0;
-    let bar_pos = pos2(box_rect.left().max(screen.left() + 4.0), if above { box_rect.top() - bar_h - 6.0 } else { box_rect.bottom() + 8.0 });
     let mut bar_changed = false;
-    let bar = egui::Area::new(Id::unique("text edit bar")).order(Order::Foreground).fixed_pos(bar_pos).constrain(true).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(panel::corner(screen)).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            ui.set_width(panel::WIDTH);
+            ui.label(RichText::new("Format text").strong());
+            ui.add_space(6.0);
+            ui.label("Font");
+            let name = textedit::FAMILY_NAMES.get(usize::from(family)).copied().unwrap_or("Auto");
+            egui::ComboBox::from_id_salt("text edit family").selected_text(name).width(panel::WIDTH).show_ui(ui, |ui| {
+                for (k, name) in textedit::FAMILY_NAMES.iter().enumerate() {
+                    let tip = if k == 0 { "Auto: the first of Arial, Segoe UI, Calibri that has the style" } else { "Use this Windows font; the letters used are stored in the file. Refused if it has no bold or italic when you ask for one." };
+                    bar_changed |= ui.selectable_value(&mut family, k as u8, *name).on_hover_text(tip).changed();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label("Size");
             ui.horizontal(|ui| {
-                let name = textedit::FAMILY_NAMES.get(usize::from(family)).copied().unwrap_or("Auto");
-                egui::ComboBox::from_id_salt("text edit family").selected_text(name).width(110.0).show_ui(ui, |ui| {
-                    for (k, name) in textedit::FAMILY_NAMES.iter().enumerate() {
-                        let tip = if k == 0 { "Auto: the first of Arial, Segoe UI, Calibri that has the style" } else { "Use this Windows font; the letters used are stored in the file. Refused if it has no bold or italic when you ask for one." };
-                        bar_changed |= ui.selectable_value(&mut family, k as u8, *name).on_hover_text(tip).changed();
-                    }
-                });
-                ui.separator();
-                if ui.small_button("\u{2212}").on_hover_text("Smaller letters").clicked() {
+                if ui.button("\u{2212}").on_hover_text("Smaller letters").clicked() {
                     size = (size - 1.0).max(4.0);
                     bar_changed = true;
                 }
                 bar_changed |= ui.add(egui::DragValue::new(&mut size).range(4.0..=400.0).speed(0.2).suffix(" pt")).on_hover_text("Letter size in points. Drag or type.").changed();
-                if ui.small_button("+").on_hover_text("Larger letters").clicked() {
+                if ui.button("+").on_hover_text("Larger letters").clicked() {
                     size = (size + 1.0).min(400.0);
                     bar_changed = true;
                 }
-                ui.separator();
+            });
+            ui.add_space(6.0);
+            ui.label("Style and alignment");
+            ui.horizontal(|ui| {
                 bar_changed |= ui.toggle_value(&mut bold, RichText::new("B").strong()).on_hover_text("Bold").changed();
                 bar_changed |= ui.toggle_value(&mut italic, RichText::new("I").italics()).on_hover_text("Italic").changed();
                 ui.separator();
@@ -166,9 +172,12 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                         bar_changed = true;
                     }
                 }
-                ui.separator();
-                let auto = ui.selectable_label(!own, "Auto").on_hover_text("The colour the text has now (black for new text)");
-                if auto.clicked() {
+            });
+            ui.add_space(6.0);
+            ui.label("Colour");
+            ui.horizontal_wrapped(|ui| {
+                let as_is = ui.selectable_label(!own, "Auto").on_hover_text("The colour the text has now (black for new text)");
+                if as_is.clicked() {
                     own = false;
                     bar_changed = true;
                 }
@@ -176,20 +185,24 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                     own = true;
                     bar_changed = true;
                 }
-                if at.is_some() {
-                    ui.separator();
-                    bar_changed |= ui.toggle_value(&mut cover, "Cover").on_hover_text("Paints a rectangle under the text first, so old text or a scan under it is hidden (not removed from the file).").changed();
+            });
+            if at.is_some() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    bar_changed |= ui.checkbox(&mut cover, "Cover").on_hover_text("Paints a rectangle under the text first, so old text or a scan under it is hidden (not removed from the file).").changed();
                     if cover {
                         bar_changed |= ui.color_edit_button_srgb(&mut cover_rgb).on_hover_text("Colour of the rectangle").changed();
                     }
-                    if let Some((_, on)) = erase.as_mut() {
-                        bar_changed |= ui.toggle_value(on, "Erase old picture").on_hover_text("Replaces the old picture of the line with the paper round it, in the page picture, so no old pixels stay under the new words. Text hidden under the line (an OCR layer) stays.").changed();
-                    }
+                });
+                if let Some((_, on)) = erase.as_mut() {
+                    bar_changed |= ui.checkbox(on, "Erase old picture").on_hover_text("Replaces the old picture of the line with the paper round it, in the page picture, so no old pixels stay under the new words. Text hidden under the line (an OCR layer) stays.").changed();
                 }
-                ui.separator();
-                cancel = ui.button("Cancel").on_hover_text("Drop the change (Esc)").clicked();
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
                 let set = egui::Button::new(RichText::new("Done").color(Color32::WHITE)).fill(theme::ACCENT);
                 ok = ui.add(set).on_hover_text("Keep these words and this look (Ctrl+Enter, or click outside the box)").clicked();
+                cancel = ui.button("Cancel").on_hover_text("Drop the change (Esc)").clicked();
             });
         });
     });
@@ -198,7 +211,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             ctx.memory_mut(|m| m.request_focus(id));
         }
     }
-    // a click outside the box and the bar keeps the words (not while a list of the bar is open, and not in the frame that opened the field)
+    // a click outside the box and the bar keeps the words (not while a list of the panel is open, and not in the frame that opened the field)
     let outside = !fresh
         && !egui::Popup::is_any_open(ctx)
         && ctx.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| !box_rect.expand(8.0).contains(p) && !bar.response.rect.contains(p)));
