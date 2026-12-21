@@ -205,6 +205,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     };
     let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left(), panel.1)).constrain(false).show(ctx, |ui| {
         ui.set_min_size(vec2(panel.0.width(), (panel.0.bottom() - panel.1).max(0.0)));
+        let name = |id: u16| all.family_name(id).unwrap_or_default().to_owned();
+        let before = style::Style { family: name(family), size, bold, italic, align, rgb: own.then_some(rgb) };
         let words = format::Words {
             families: &all.families,
             auto: &auto_name,
@@ -219,7 +221,9 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             cover: at.is_some().then_some((&mut cover, &mut cover_rgb)),
             erase: erase.as_mut().map(|e| &mut e.1),
         };
-        format::show(ui, panel.0, panel.1, words)
+        let out = format::show(ui, panel.0, panel.1, words);
+        style::note(&before, &style::Style { family: name(family), size, bold, italic, align, rgb: own.then_some(rgb) });
+        out
     });
     let (mut bar_changed, done, dropped) = (bar.inner.changed, bar.inner.done, bar.inner.cancel);
     ok |= done;

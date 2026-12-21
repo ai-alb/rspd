@@ -30,6 +30,7 @@ mod picks;
 mod redact;
 mod rotate;
 mod scan;
+pub mod style;
 mod turnbox;
 mod typing;
 mod unmix;
@@ -389,8 +390,11 @@ impl TextEdit {
         self.picked = None;
         self.pick_new = None;
         self.error = None;
-        let size = 12.0_f32.min(page_h * 0.5);
-        self.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(at), which: None, wide: 40.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: true });
+        // the looks the person chose last (v9.70)
+        let last = style::last();
+        let size = last.size.min(page_h * 0.5);
+        let family = textedit::catalog::get().family_id(&last.family).unwrap_or(0);
+        self.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: last.align, own: last.rgb.is_some(), rgb: last.rgb.unwrap_or([0, 0, 0]), bold: last.bold, italic: last.italic, family, at: Some(at), which: None, wide: 40.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: true });
     }
 }
 
@@ -513,6 +517,7 @@ fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) 
 /// Draws the tool over the whole window for `item` (a PDF page) and handles it.
 pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut TextEdit) -> Outcome {
     let plain = edit.plain.clone();
+    style::flush(ctx);
     let screen = ctx.content_rect();
     // the frame of every tool (v9.63): bars and panel stay where they are, the page lives in the room that is left, zoomed too
     let (fit0, zones) = chrome::tool_layout(ctx, plain.w, plain.h);
