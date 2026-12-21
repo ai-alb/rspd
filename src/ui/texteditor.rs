@@ -561,6 +561,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             if bg.drag_stopped() {
+                // one more frame: the picture of the result is asked for there
+                ctx.request_repaint();
                 // one more frame: the picture of the result is asked for then
                 ctx.request_repaint();
                 edit.pan = false;
