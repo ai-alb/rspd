@@ -1,5 +1,5 @@
 //! The pages panel at the left of the preview (v9.93, like Acrobat): every card as a small page. A click opens it, a drag
-//! moves it, the buttons on the page under the pointer turn or delete it, the button at the foot adds a blank page.
+//! moves it, the buttons on the page under the pointer turn or delete it, the plus between two pages adds a blank one.
 //! The changes themselves are made by the app (`app/preview.rs`), one undo step each.
 
 use eframe::egui::scroll_area::{ScrollArea, ScrollSource};
@@ -7,6 +7,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Rect, Sens
 
 use super::glyph::Glyph;
 use super::grid::draw_thumb;
+use super::inserter;
 use super::look::{self, Role};
 use super::theme;
 use crate::model::page::{Item, PageSrc};
@@ -17,8 +18,6 @@ const ROW_H: f32 = 172.0;
 /// The box the page is fitted in.
 const BOX_W: f32 = 112.0;
 const BOX_H: f32 = 140.0;
-/// Height of the strip with the Add button.
-const FOOT_H: f32 = 52.0;
 /// Side of a button on a page.
 const BTN: f32 = 30.0;
 /// A drag this close to the top or bottom of the list scrolls it.
@@ -33,8 +32,8 @@ pub enum Act {
     /// Card `.0` turns by `.1` quarter turns clockwise.
     Rotate(usize, u16),
     Delete(usize),
-    /// A blank page after the open one.
-    AddBlank,
+    /// A blank page at this position.
+    Insert(usize),
 }
 
 fn drag_id() -> Id {
@@ -67,7 +66,7 @@ fn page_rect(item: &Item, area: Rect) -> Rect {
 /// Draws the panel. `open` = the card the preview shows.
 pub fn show(ui: &mut Ui, panel: Rect, thumbs: &mut Thumbs, items: &[Item], open: usize) -> Option<Act> {
     let mut out = None;
-    let list = Rect::from_min_max(panel.min, pos2(panel.right() - 1.0, panel.bottom() - FOOT_H));
+    let list = Rect::from_min_max(panel.min, pos2(panel.right() - 1.0, panel.bottom()));
     let drag_id = drag_id();
     let seen_id = Id::unique("preview pages open");
     let dragging: Option<usize> = ui.data(|d| d.get_temp::<usize>(drag_id)).filter(|i| *i < items.len());
@@ -97,6 +96,7 @@ pub fn show(ui: &mut Ui, panel: Rect, thumbs: &mut Thumbs, items: &[Item], open:
             if follow && open < items.len() {
                 ui.scroll_to_rect(row(open), None);
             }
+            let (first, last) = (rows.start, rows.end.min(items.len()));
             for i in rows {
                 let (item, r) = (&items[i], row(i));
                 let area = Rect::from_min_size(pos2(r.center().x - BOX_W / 2.0, r.top() + 8.0), vec2(BOX_W, BOX_H));
@@ -140,6 +140,15 @@ pub fn show(ui: &mut Ui, panel: Rect, thumbs: &mut Thumbs, items: &[Item], open:
                     });
                 }
             }
+            if dragging.is_none() {
+                for slot in first..=last {
+                    let y = (top + slot as f32 * ROW_H + 1.0).max(list.top() + inserter::R);
+                    let (a, b) = (pos2(left + 8.0, y), pos2(left + list.width() - 14.0, y));
+                    if inserter::gap(ui, ui.painter(), a, b, ("side", slot, false)) {
+                        out = Some(Act::Insert(slot));
+                    }
+                }
+            }
             let Some(from) = dragging else { return };
             let Some(p) = pointer else { return };
             let inside = p.x >= list.left() && p.x <= list.right();
@@ -164,11 +173,5 @@ pub fn show(ui: &mut Ui, panel: Rect, thumbs: &mut Thumbs, items: &[Item], open:
     }
     thumbs.want(&wanted);
 
-    let foot = Rect::from_min_max(pos2(panel.left(), list.bottom()), panel.max);
-    ui.painter().line_segment([foot.left_top(), foot.right_top()], Stroke::new(1.0, theme::LINE));
-    let add = Rect::from_center_size(foot.center(), vec2(panel.width() - 16.0, look::HEIGHT));
-    if look::button(ui, add, Role::Secondary, Some(Glyph::Plus), "Add blank page", "A blank page after the open one", true) {
-        out = Some(Act::AddBlank);
-    }
     out
 }

@@ -518,7 +518,7 @@ fn describe(found: &Found, edits: &[BoxEdit], picked: Option<usize>, h_pt: f32) 
 }
 
 /// Draws the tool over the whole window for `item` (a PDF page) and handles it.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut TextEdit) -> Outcome {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut TextEdit) -> Outcome {
     let plain = edit.plain.clone();
     style::flush(ctx);
     let screen = ctx.content_rect();
@@ -797,6 +797,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             if let Some(l) = &edit.layers {
                 l.draw(&clip, &edit.snap(), &v);
             }
+            // the highlights and shapes of the page, as the preview and the export show them
+            super::pvmarks::draw(&clip, super::pvmarks::list(&item.page), None, fit, 0);
             if let Some(ls) = lines.as_ref().filter(|_| !edit.black) {
                 scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
             }

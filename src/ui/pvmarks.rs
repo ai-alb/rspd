@@ -24,12 +24,15 @@ pub enum Act {
     /// One step back or forward, as in the main window.
     Undo,
     Redo,
-    /// Give the picked mark another colour (place in `COLOURS`).
-    Colour(usize, u8),
+    /// Give the picked mark another colour.
+    Colour(usize, [u8; 3]),
 }
 
 /// What a drag on the page does: 0 selects text, else 1 + the place in `MarkKind::SHAPES`.
 static TOOL: AtomicU8 = AtomicU8::new(0);
+
+/// The text mark whose colours are shown: 0 = none, else 1 + the place in `MarkKind::TEXT`.
+static TEXT_ON: AtomicU8 = AtomicU8::new(0);
 
 pub fn tool() -> Option<MarkKind> {
     usize::from(TOOL.load(Ordering::Relaxed)).checked_sub(1).and_then(|n| MarkKind::SHAPES.get(n).copied())
@@ -45,7 +48,7 @@ pub fn erasing() -> bool {
 }
 
 /// Screen place to page fractions: along the two edges of the page as it is turned.
-fn fraction(p: Pos2, image: Rect, rot: u16) -> (f32, f32) {
+pub(super) fn fraction(p: Pos2, image: Rect, rot: u16) -> (f32, f32) {
     let o = point(image, rot, 0.0, 0.0);
     let (x, y) = (point(image, rot, 1.0, 0.0) - o, point(image, rot, 0.0, 1.0) - o);
     ((p - o).dot(x) / x.length_sq().max(1.0), (p - o).dot(y) / y.length_sq().max(1.0))
@@ -83,9 +86,9 @@ fn freehand(ctx: &Context, bg: &Response, clip: &Painter, image: Rect, rot: u16)
         path.push(ctx.input(|i| i.pointer.press_origin()).filter(|p| image.contains(*p))?);
     }
     follow(ctx, &mut path, image, 1.5);
-    let [r, g, b] = COLOURS.get(usize::from(mark::chosen(MarkKind::Draw))).unwrap_or(&COLOURS[0]).1;
+    let [r, g, b] = mark::chosen(MarkKind::Draw);
     for w in path.windows(2) {
-        clip.line_segment([w[0], w[1]], Stroke::new(1.5, colour([r, g, b], 0xff)));
+        clip.line_segment([w[0], w[1]], Stroke::new(1.5, Color32::from_rgb(r, g, b)));
     }
     if ctx.input(|i| i.pointer.primary_down()) {
         ctx.data_mut(|d| d.insert_temp(id, path));
@@ -123,6 +126,9 @@ fn rubbed(page: &Page, path: &[Pos2], image: Rect, rot: u16) -> Option<Option<ma
 /// The marks to draw: while the eraser is down, what it touched is gone already.
 pub fn shown(ctx: &Context, page: &Page, image: Rect, rot: u16) -> Option<mark::Marks> {
     let path: Option<Vec<Pos2>> = ctx.data(|d| d.get_temp(eraser_id()));
+    if let Some(marks) = super::pvshape::moving(ctx, page, image, rot) {
+        return Some(marks);
+    }
     path.and_then(|p| rubbed(page, &p, image, rot)).unwrap_or_else(|| page.marks.clone())
 }
 
@@ -290,9 +296,16 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
     let painter = ui.painter().clone();
     let mut y = chrome::section(&painter, panel, y + 8.0, "MARKUP");
     y = chrome::note(&painter, panel, y, "Select text or pick a shape and drag. Remove mark: the clicked mark and those under the selection. Saved in the PDF.");
-    let items: Vec<PanelBtn> = MarkKind::TEXT.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: can_add }).collect();
+    let items: Vec<PanelBtn> = MarkKind::TEXT.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: true }).collect();
+    let on = usize::from(TEXT_ON.load(Ordering::Relaxed));
+    let items: Vec<PanelBtn> = items.into_iter().enumerate().map(|(n, b)| PanelBtn { role: if n + 1 == on { Role::Primary } else { Role::Secondary }, ..b }).collect();
     let (clicked, below) = chrome::row_of(ui, panel, y, &items);
-    let mut act = clicked.and_then(|n| MarkKind::TEXT.get(n).copied()).map(Act::Add);
+    if let Some(n) = clicked {
+        TEXT_ON.store(n as u8 + 1, Ordering::Relaxed);
+        TOOL.store(0, Ordering::Relaxed);
+        ui.ctx().request_repaint();
+    }
+    let mut act = clicked.filter(|_| can_add).and_then(|n| MarkKind::TEXT.get(n).copied()).map(Act::Add);
     y = below + 8.0;
     // what a drag on the page does: one button each, the chosen one highlighted
     let now = usize::from(TOOL.load(Ordering::Relaxed));
@@ -306,6 +319,7 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
         let (clicked, below) = chrome::row_of(ui, panel, y, tools);
         if let Some(n) = clicked {
             TOOL.store((line * 3 + n) as u8, Ordering::Relaxed);
+            TEXT_ON.store(0, Ordering::Relaxed);
             ui.ctx().request_repaint();
         }
         y = below;
@@ -332,26 +346,40 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
         None => act,
     };
     y = below + 8.0;
-    // rows of colours; a click also recolours the picked mark of that kind
-    // the text kinds, and the one shape that is picked or being drawn: the panel does not scroll
-    let shape = picked.and_then(|k| marks.get(k)).map(|m| m.kind).filter(|k| k.is_shape()).or_else(tool).filter(|k| *k != MarkKind::Whiteout);
-    for (row, kind) in MarkKind::TEXT.into_iter().chain(shape).enumerate() {
-        painter.text(Pos2::new(panel.left() + 14.0, y + 9.0), Align2::LEFT_CENTER, kind.label(), FontId::proportional(12.5), theme::MUTED);
-        for (c, (name, rgb)) in (0u8..).zip(COLOURS) {
-            let at = Pos2::new(panel.right() - 14.0 - f32::from(6 - c) * 22.0, y);
-            let cell = Rect::from_min_size(at, vec2(18.0, 18.0));
-            let hit = ui.interact(cell, ui.make_persistent_id(("mark colour", row, c)), Sense::click()).on_hover_text(format!("{name} {}", kind.label()));
-            painter.rect_filled(cell, 4.0, colour(rgb, 0xff));
-            if mark::chosen(kind) == c {
-                painter.rect_stroke(cell.expand(2.0), 5.0, Stroke::new(2.0, theme::ACCENT), StrokeKind::Outside);
+    // one row of colours, only for the mark in use: the picked one, else the chosen tool or text mark
+    let text_on = usize::from(TEXT_ON.load(Ordering::Relaxed)).checked_sub(1).and_then(|n| MarkKind::TEXT.get(n).copied());
+    let used = picked.and_then(|k| marks.get(k)).map(|m| m.kind).or_else(tool).or(text_on).filter(|k| *k != MarkKind::Whiteout);
+    if let Some(kind) = used {
+        painter.text(Pos2::new(panel.left() + 14.0, y + 9.0), Align2::LEFT_CENTER, "Colour", FontId::proportional(12.5), theme::MUTED);
+        let cell = |c: u8| Rect::from_min_size(Pos2::new(panel.right() - 14.0 - f32::from(7 - c) * 22.0, y), vec2(18.0, 18.0));
+        let mine = picked.filter(|k| marks.get(*k).is_some_and(|m| m.kind == kind));
+        for (c, (name, [r, g, b])) in (0u8..).zip(COLOURS) {
+            let hit = ui.interact(cell(c), ui.make_persistent_id(("mark colour", c)), Sense::click()).on_hover_text(name);
+            painter.rect_filled(cell(c), 4.0, Color32::from_rgb(r, g, b));
+            if mark::chosen(kind) == [r, g, b] {
+                painter.rect_stroke(cell(c).expand(2.0), 5.0, Stroke::new(2.0, theme::ACCENT), StrokeKind::Outside);
             }
             if hit.clicked() {
-                mark::choose(kind, c);
-                if let Some(k) = picked.filter(|k| marks.get(*k).is_some_and(|m| m.kind == kind)) {
-                    act = Some(Act::Colour(k, c));
-                }
+                mark::choose(kind, [r, g, b]);
+                act = mine.map(|k| Act::Colour(k, [r, g, b])).or(act);
                 ui.ctx().request_repaint();
             }
+        }
+        // any other colour; the picked mark takes it when the pointer is let go, so one undo step
+        let mut own = mark::chosen(kind);
+        let picker = ui.put(cell(6), |ui: &mut Ui| {
+            ui.spacing_mut().interact_size = vec2(18.0, 18.0);
+            eframe::egui::color_picker::color_edit_button_srgb(ui, &mut own)
+        });
+        let waiting = Id::unique("mark own colour");
+        if picker.changed() {
+            mark::choose(kind, own);
+            ui.data_mut(|d| d.insert_temp(waiting, true));
+        }
+        picker.on_hover_text("Pick any colour");
+        if ui.data(|d| d.get_temp::<bool>(waiting)).is_some() && !ui.input(|i| i.pointer.any_down()) {
+            ui.data_mut(|d| d.remove::<bool>(waiting));
+            act = mine.map(|k| Act::Colour(k, mark::chosen(kind))).or(act);
         }
         y += 26.0;
     }

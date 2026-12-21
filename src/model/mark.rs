@@ -2,7 +2,7 @@
 //! the selected text, as fractions of the page as stored (left, top, right, bottom; 0 to 1, from the top left, before the
 //! own turn of the card), so it does not depend on the zoom or on a crop. The export writes each mark as a PDF annotation.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 /// Marks of one page at most (a page is not a canvas).
@@ -29,7 +29,7 @@ impl Mark {
         if self.kind == MarkKind::Whiteout {
             return [1.0, 1.0, 1.0];
         }
-        COLOURS.get(usize::from(self.colour)).unwrap_or(&COLOURS[0]).1
+        self.colour.map(|v| f32::from(v) / 255.0)
     }
 }
 
@@ -64,7 +64,7 @@ impl MarkKind {
             MarkKind::Oval => "Oval",
             MarkKind::Line => "Line",
             MarkKind::Arrow => "Arrow",
-            MarkKind::Whiteout => "Whiteout box",
+            MarkKind::Whiteout => "Whiteout",
             MarkKind::Draw => "Draw",
         }
     }
@@ -101,29 +101,88 @@ impl MarkKind {
 
 }
 
-/// The colours a mark can have (names for the tips, then red, green, blue).
-pub const COLOURS: [(&str, [f32; 3]); 6] = [
-    ("Yellow", [1.0, 0.92, 0.0]),
-    ("Green", [0.0, 0.65, 0.15]),
-    ("Blue", [0.15, 0.45, 0.95]),
-    ("Pink", [1.0, 0.35, 0.7]),
-    ("Red", [0.9, 0.1, 0.1]),
-    ("Orange", [1.0, 0.55, 0.0]),
+/// The ready colours of a mark (names for the tips, then red, green, blue). Any other one comes from the picker.
+pub const COLOURS: [(&str, [u8; 3]); 6] = [
+    ("Yellow", [255, 235, 0]),
+    ("Green", [0, 166, 38]),
+    ("Blue", [38, 115, 242]),
+    ("Pink", [255, 89, 179]),
+    ("Red", [230, 26, 26]),
+    ("Orange", [255, 140, 0]),
 ];
 
-/// The colour chosen for each kind, in the order of the `MarkKind` variants. Kept until the program closes.
-static CHOSEN: [AtomicU8; 10] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(0), AtomicU8::new(4)];
+const YELLOW: u32 = 0xff_eb_00;
+const GREEN: u32 = 0x00_a6_26;
+const RED: u32 = 0xe6_1a_1a;
 
-pub fn chosen(kind: MarkKind) -> u8 {
-    CHOSEN[kind as usize].load(Ordering::Relaxed)
+/// The colour chosen for each kind (0xRRGGBB), in the order of the `MarkKind` variants. Kept until the program closes.
+static CHOSEN: [AtomicU32; 10] = [AtomicU32::new(YELLOW), AtomicU32::new(GREEN), AtomicU32::new(RED), AtomicU32::new(GREEN), AtomicU32::new(RED), AtomicU32::new(RED), AtomicU32::new(RED), AtomicU32::new(RED), AtomicU32::new(YELLOW), AtomicU32::new(RED)];
+
+pub fn chosen(kind: MarkKind) -> [u8; 3] {
+    let [_, r, g, b] = CHOSEN[kind as usize].load(Ordering::Relaxed).to_be_bytes();
+    [r, g, b]
 }
 
-pub fn choose(kind: MarkKind, colour: u8) {
-    CHOSEN[kind as usize].store(colour, Ordering::Relaxed);
+pub fn choose(kind: MarkKind, [r, g, b]: [u8; 3]) {
+    CHOSEN[kind as usize].store(u32::from_be_bytes([0, r, g, b]), Ordering::Relaxed);
+}
+
+/// The handle that moves the whole shape. A box has handles 0..9 (row * 3 + column, 4 unused), a line 0 = start, 1 = end.
+pub const MOVE: u8 = 9;
+
+/// The box round all of a mark: left, top, right, bottom.
+pub fn bounds(m: &Mark) -> [f32; 4] {
+    m.boxes.iter().fold([1.0, 1.0, 0.0, 0.0], |a: [f32; 4], b| {
+        [a[0].min(b[0]).min(b[2]), a[1].min(b[1]).min(b[3]), a[2].max(b[0]).max(b[2]), a[3].max(b[1]).max(b[3])]
+    })
+}
+
+/// The mark after its handle `handle` was dragged by `d` (page fractions). It stays on the page.
+pub fn reshaped(m: &Mark, handle: u8, d: (f32, f32)) -> Mark {
+    let mut out = m.clone();
+    let unit = |v: f32| v.clamp(0.0, 1.0);
+    if m.kind.is_line() && handle != MOVE {
+        if let Some(b) = out.boxes.first_mut() {
+            let k = usize::from(handle.min(1)) * 2;
+            b[k] = unit(b[k] + d.0);
+            b[k + 1] = unit(b[k + 1] + d.1);
+        }
+        return out;
+    }
+    let old = bounds(m);
+    let mut new = old;
+    if handle == MOVE {
+        let dx = d.0.clamp(-old[0], (1.0 - old[2]).max(-old[0]));
+        let dy = d.1.clamp(-old[1], (1.0 - old[3]).max(-old[1]));
+        new = [old[0] + dx, old[1] + dy, old[2] + dx, old[3] + dy];
+    } else {
+        match handle % 3 {
+            0 => new[0] = unit(old[0] + d.0),
+            2 => new[2] = unit(old[2] + d.0),
+            _ => {}
+        }
+        match handle / 3 {
+            0 => new[1] = unit(old[1] + d.1),
+            2 => new[3] = unit(old[3] + d.1),
+            _ => {}
+        }
+    }
+    let map = |v: f32, o0: f32, o1: f32, n0: f32, n1: f32| if o1 - o0 > 1e-6 { n0 + (v - o0) / (o1 - o0) * (n1 - n0) } else { v + n0 - o0 };
+    for b in &mut out.boxes {
+        for (i, v) in b.iter_mut().enumerate() {
+            let a = i % 2;
+            *v = unit(map(*v, old[a], old[a + 2], new[a], new[a + 2]));
+        }
+        // a box dragged past its other side is turned the right way again
+        if !m.kind.keeps_order() {
+            *b = [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])];
+        }
+    }
+    out
 }
 
 /// The list with mark `k` in another colour; `None` when there is no such mark or it has that colour already.
-pub fn recoloured(old: &Option<Marks>, k: usize, colour: u8) -> Option<Option<Marks>> {
+pub fn recoloured(old: &Option<Marks>, k: usize, colour: [u8; 3]) -> Option<Option<Marks>> {
     let mut list: Vec<Mark> = (**old.as_ref()?).clone();
     let mark = list.get_mut(k).filter(|m| m.colour != colour)?;
     mark.colour = colour;
@@ -133,8 +192,8 @@ pub fn recoloured(old: &Option<Marks>, k: usize, colour: u8) -> Option<Option<Ma
 #[derive(Clone, PartialEq, Debug)]
 pub struct Mark {
     pub kind: MarkKind,
-    /// Place in `COLOURS`.
-    pub colour: u8,
+    /// Red, green, blue.
+    pub colour: [u8; 3],
     /// One box per line: left, top, right, bottom, fractions of the page as stored.
     pub boxes: Vec<[f32; 4]>,
 }
@@ -245,7 +304,7 @@ mod tests {
     use super::*;
 
     fn one(kind: MarkKind) -> Mark {
-        Mark { kind, colour: 0, boxes: vec![[0.5, 0.2, 0.1, 0.1]] }
+        Mark { kind, colour: [0; 3], boxes: vec![[0.5, 0.2, 0.1, 0.1]] }
     }
 
     #[test]
@@ -255,14 +314,21 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_moves_and_resizes_on_the_page() {
+        let m = Mark { kind: MarkKind::Rectangle, colour: [0; 3], boxes: vec![[0.25, 0.25, 0.5, 0.5]] };
+        assert_eq!(reshaped(&m, MOVE, (1.0, 0.0)).boxes[0], [0.75, 0.25, 1.0, 0.5]);
+        assert_eq!(reshaped(&m, 8, (0.25, 0.25)).boxes[0], [0.25, 0.25, 0.75, 0.75]);
+    }
+
+    #[test]
     fn add_refuses_an_empty_box() {
-        let flat = Mark { kind: MarkKind::Underline, colour: 0, boxes: vec![[0.2, 0.2, 0.2, 0.4], [f32::NAN, 0.0, 1.0, 1.0]] };
+        let flat = Mark { kind: MarkKind::Underline, colour: [0; 3], boxes: vec![[0.2, 0.2, 0.2, 0.4], [f32::NAN, 0.0, 1.0, 1.0]] };
         assert!(added(&None, flat).is_none());
     }
 
     #[test]
     fn a_level_line_keeps_its_direction() {
-        let line = Mark { kind: MarkKind::Arrow, colour: 0, boxes: vec![[0.5, 0.2, 0.1, 0.2]] };
+        let line = Mark { kind: MarkKind::Arrow, colour: [0; 3], boxes: vec![[0.5, 0.2, 0.1, 0.2]] };
         let list = added(&None, line).and_then(|l| l).unwrap();
         assert_eq!(list[0].boxes[0], [0.5, 0.2, 0.1, 0.2]);
     }
@@ -278,7 +344,7 @@ mod tests {
 
     #[test]
     fn the_eraser_cuts_drawings_only() {
-        let draw = Mark { kind: MarkKind::Draw, colour: 0, boxes: stroke(&[(0.1, 0.1), (0.2, 0.1)]) };
+        let draw = Mark { kind: MarkKind::Draw, colour: [0; 3], boxes: stroke(&[(0.1, 0.1), (0.2, 0.1)]) };
         let list = added(&added(&None, one(MarkKind::Highlight)).unwrap(), draw).unwrap();
         assert!(erased(&list, |_| false).is_none());
         let left = erased(&list, |_| true).unwrap().unwrap();
@@ -300,7 +366,7 @@ mod tests {
 
     #[test]
     fn touching_takes_the_marks_under_the_selected_lines_only() {
-        let mark = |kind, b| Mark { kind, colour: 0, boxes: vec![b] };
+        let mark = |kind, b| Mark { kind, colour: [0; 3], boxes: vec![b] };
         let marks = [
             mark(MarkKind::Highlight, [0.1, 0.10, 0.5, 0.13]),
             // the next line, its box reaching a little into the first

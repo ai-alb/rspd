@@ -163,7 +163,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         let frame = egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.5, theme::ACCENT)).inner_margin(egui::Margin::same(2));
         let shown = frame.show(ui, |ui| {
             ui.set_width(width_px);
-            let hint = RichText::new("Type here").color(Color32::from_gray(150));
+            // the hint sets the height of the empty box, and the caret is cut to it: the words' own font
+            let hint = RichText::new("Type here").font(font.clone()).color(Color32::from_gray(150));
             let place = match align {
                 Align::Left => egui::Align2::LEFT_TOP,
                 Align::Centre => egui::Align2::CENTER_TOP,

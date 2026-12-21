@@ -113,10 +113,9 @@ impl App {
                 edit::remove(&mut self.items, at);
                 self.say(format!("Deleted page {}. Ctrl+Z brings it back.", at + 1), false);
             }
-            pvpages::Act::AddBlank => {
+            pvpages::Act::Insert(at) => {
                 self.history.record(&self.items);
-                edit::insert_blank(&mut self.items, open + 1, &mut self.next_page_id);
-                go = Some(open + 1);
+                go = Some(edit::insert_blank(&mut self.items, at, &mut self.next_page_id));
             }
             _ => return,
         }

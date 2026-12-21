@@ -13,6 +13,7 @@ use super::straightener::{self, StraightenEdit};
 use super::texteditor::{self, Start, TextEdit};
 use super::glyph::Glyph;
 use super::pvmarks::{self, Act};
+use super::pvshape;
 use super::pvpages;
 use super::pvselect::Select;
 use super::grid::draw_thumb;
@@ -304,6 +305,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         let painter = ui.painter().clone();
+        let popup = egui::Popup::is_any_open(ui.ctx());
         painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(5, 7, 10, 250));
         let clipped = painter.with_clip_rect(area);
         clipped.rect(image, 0.0, Color32::WHITE, Stroke::new(1.0, theme::LINE2), StrokeKind::Outside);
@@ -319,18 +321,30 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
         }
         if marks_on {
             let marks = pvmarks::shown(ui.ctx(), page, image, item.rot);
-            pvmarks::draw(&clipped, marks.as_ref().map_or(&[][..], |m| m.as_slice()), picked, image, item.rot);
+            let marks = marks.as_ref().map_or(&[][..], |m| m.as_slice());
+            pvmarks::draw(&clipped, marks, picked, image, item.rot);
+            pvshape::draw_handles(&clipped, marks, picked, image, item.rot);
         }
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
         // while a shape tool is chosen a drag draws: no text selection, no panning
         let shape = pvmarks::tool().filter(|_| marks_on);
         let erasing = marks_on && pvmarks::erasing();
+        // a shape is taken by its body or a handle before anything else gets the drag
+        let mut held = false;
+        if marks_on && !erasing && shape != Some(mark::MarkKind::Draw) {
+            let (busy, new) = pvshape::drag(ui.ctx(), &bg, page, &mut picked, image, item.rot, shape.is_some());
+            held = busy;
+            if let (Some(all), true) = (new, matches!(answer, Answer::Waiting)) {
+                answer = Answer::Marks(all);
+            }
+        }
         let (selecting, on_text) = match shape {
+            _ if held => (true, false),
             Some(kind) => {
                 if let Some(made) = pvmarks::draw_drag(ui.ctx(), &bg, &clipped, kind, image, item.rot) {
                     if let (Some(all), true) = (mark::added(&page.marks, made), matches!(answer, Answer::Waiting)) {
                         answer = Answer::Marks(all);
-                        picked = None;
+                        picked = Some(marks_len);
                     }
                 }
                 (true, false)
@@ -406,9 +420,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             chrome::Tab { icon: Glyph::Text, label: "Edit text", tip: if text_ok { "E: move, turn, scale, delete or change the text boxes of this PDF page, or add new text" } else { text_off }, enabled: text_ok, on: false },
             chrome::Tab { icon: Glyph::Redact, label: "Black box", tip: if text_ok { "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file" } else { text_off }, enabled: text_ok, on: false },
         ];
-        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs, tool: false };
+        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs, tool: false, hide: Some(*hide) };
         match chrome::top_bar(ui, &zones, &top) {
             Some(TopAct::Close) => answer = Answer::Close,
+            Some(TopAct::Hide(on)) => {
+                *hide = on;
+                ui.ctx().request_repaint();
+            }
             Some(TopAct::Prev) => answer = Answer::Step(-1),
             Some(TopAct::Next) => answer = Answer::Step(1),
             Some(TopAct::Save) => answer = Answer::Save,
@@ -433,11 +451,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             None => {}
         }
         if let Some(panel) = zones.panel {
-            let kinds = [("Show panels", "The panels stay beside the page"), ("Auto-hide", "A panel opens when the pointer is at its edge of the window")];
-            if let (Some(n), _) = chrome::choice(ui, panel, panel.bottom() - 44.0, &kinds, usize::from(*hide)) {
-                *hide = n == 1;
-                ui.ctx().request_repaint();
-            }
             let below = page_panel(&painter, panel, item, pw, ph);
             let under = select.panel(ui, ctx, panel, below + 8.0, page);
             if marks_on {
@@ -486,7 +499,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             open_text = true;
         }
         // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
-        if bg.clicked() && matches!(answer, Answer::Waiting) {
+        if bg.clicked() && !popup && matches!(answer, Answer::Waiting) {
             if let Some(p) = bg.interact_pointer_pos() {
                 if area.contains(p) && !image.contains(p) {
                     answer = Answer::Close;

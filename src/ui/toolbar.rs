@@ -1,5 +1,5 @@
 //! The bar at the top, always shown (dimmed controls until there are pages). Html `.bar` (CSS 110-114, 253-260, markup 336-366):
-//! left page count, Select menu, undo / redo, blank page, sort menu, thumbnail size; right the buttons for
+//! left page count, Select menu, undo / redo, sort menu, thumbnail size; right the buttons for
 //! the selected pages (only while something is selected).
 
 use eframe::egui::{self, vec2, Align, Layout, Margin, PopupCloseBehavior, RichText, Sense, Stroke};
@@ -40,7 +40,6 @@ pub struct BarAction {
     pub odd: bool,
     pub even: bool,
     pub range: bool,
-    pub blank: bool,
     /// `Select blank pages` in the Select menu.
     pub scan_blank: bool,
     /// `Select duplicate pages` in the Select menu.
@@ -80,7 +79,6 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             a.undo = look::icon_flow(ui, Glyph::Undo, "Undo (Ctrl+Z)", can_undo);
             a.redo = look::icon_flow(ui, Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
             separator(ui);
-            a.blank = look::flow(ui, Role::Secondary, Some(Glyph::FileP), "Blank page", "Insert a blank page after the last selected page (or at the end)", pages > 0);
             ui.add_enabled_ui(pages > 0, |ui| sort_menu(ui, &mut a));
             let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);

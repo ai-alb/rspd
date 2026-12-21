@@ -11,6 +11,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, PointerBut
 
 use super::drag::{self, Drag, Marquee, Mouse};
 use super::glyph::{self, Glyph};
+use super::inserter;
 use super::theme;
 use crate::model::edit;
 use crate::model::page::{Item, Page, PageSrc};
@@ -60,6 +61,8 @@ pub enum Action {
     Drop { from: usize, to: usize },
     /// The marquee box now meets these cards; the selection is the cards selected at its start (additive) plus these.
     Marquee { hit: Vec<usize> },
+    /// The plus between two cards: a blank page at this position.
+    Insert(usize),
     /// Click on empty space: select none.
     ClearSelection,
 }
@@ -155,6 +158,19 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
             let faded = from_drag.is_some_and(|from| index == from || (block && item.sel));
             let cell = Cell { m: &m, index, number: place, last: items.len() - 1, show_orig, ring, faded, idle };
             card(ui, rect, &cell, item, thumb, &mut action, &mut started);
+            if idle {
+                // the gap before this card, and after it at the end of a row
+                let mut painter = ui.painter().clone();
+                painter.set_clip_rect(clip.expand2(vec2(inserter::R * 2.0, 0.0)));
+                let ends = col + 1 == m.cols || index + 1 == items.len();
+                for after in [false, true].into_iter().filter(|a| !*a || ends) {
+                    let edge = if after { rect.right() + GAP / 2.0 } else { rect.left() - GAP / 2.0 };
+                    let x = edge.clamp(area.left() + inserter::R, area.right() - inserter::R);
+                    if inserter::gap(ui, &painter, pos2(x, rect.top() + PAD), pos2(x, rect.bottom() - PAD), ("grid", index, after)) {
+                        action = Some(Action::Insert(index + usize::from(after)));
+                    }
+                }
+            }
         }
     }
     if sliding {

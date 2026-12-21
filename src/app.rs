@@ -516,12 +516,6 @@ impl App {
             self.start_straighten(ctx, crate::straighten::Mode::Trim);
             return;
         }
-        if a.blank {
-            self.history.record(&self.items);
-            edit::add_blank(&mut self.items, &mut self.next_page_id);
-            self.anchor = None;
-            self.say("Blank page added.", false);
-        }
         if let Some(how) = a.sort {
             self.history.record(&self.items);
             let part = edit::sort(&mut self.items, how);
@@ -573,6 +567,12 @@ impl App {
                 if let Some(marquee) = &self.mouse.marquee {
                     edit::marquee_apply(&mut self.items, &marquee.base, &hit);
                 }
+            }
+            Action::Insert(at) => {
+                self.history.record(&self.items);
+                edit::insert_blank(&mut self.items, at, &mut self.next_page_id);
+                self.anchor = None;
+                self.say("Blank page added.", false);
             }
             Action::ClearSelection => edit::select_none(&mut self.items),
             _ => {}

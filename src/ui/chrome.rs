@@ -150,10 +150,14 @@ pub struct Top<'a> {
     pub tabs: &'a [Tab<'a>],
     /// A tool is open: Cancel instead of Close, no page arrows, no Save image.
     pub tool: bool,
+    /// Auto-hide of the side panels, for its two buttons; `None` = no buttons.
+    pub hide: Option<bool>,
 }
 
 /// What the person clicked in the top bar.
 pub enum TopAct {
+    /// Auto-hide on or off.
+    Hide(bool),
     Close,
     Prev,
     Next,
@@ -239,7 +243,18 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
         if look::button(ui, save, Role::Secondary, Some(Glyph::Download), "Save image", "Save this page as an image (Export settings format and sharpness)", top.can_save) {
             out = Some(TopAct::Save);
         }
-        (px + 2.0 * BTN + 2.0, save.left())
+        let mut right = save.left();
+        if let Some(hide) = top.hide {
+            const W: f32 = 196.0;
+            // `choice` leaves 16 px at each side and pads 3 px
+            let room = Rect::from_min_size(pos2(save.left() - 8.0 - W - 16.0, cy), vec2(W + 32.0, 0.0));
+            let kinds = [("Show panels", "The panels stay beside the page"), ("Auto-hide", "A panel opens when the pointer is at its edge of the window")];
+            if let (Some(n), _) = choice(ui, room, cy - 18.0, &kinds, usize::from(hide)) {
+                out = Some(TopAct::Hide(n == 1));
+            }
+            right = room.left() + 16.0;
+        }
+        (px + 2.0 * BTN + 2.0, right)
     };
 
     let mut labels = true;
@@ -407,7 +422,7 @@ pub fn tool_frame_zoom(ui: &mut Ui, z: &Zones, page_name: &str, current: usize, 
     paint_frame(&painter, z);
     let name = ["View", "Crop", "Split", "Straighten", "Edit text", "Black box"].get(current).copied().unwrap_or("Tool");
     let tabs = tool_tabs(current);
-    let top = Top { title: page_name, place: format!("{name} tool"), can_prev: false, can_next: false, can_save: false, tabs: &tabs, tool: true };
+    let top = Top { title: page_name, place: format!("{name} tool"), can_prev: false, can_next: false, can_save: false, tabs: &tabs, tool: true, hide: None };
     let leave = matches!(top_bar(ui, z, &top), Some(TopAct::Close | TopAct::Tab(0)));
     let act = match zoom {
         Some(zm) => strip(ui, z, &Strip { hint, percent: zm.percent, can_out: zm.can_out, can_in: zm.can_in, can_fit: zm.can_fit, zoom: true }),
