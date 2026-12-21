@@ -99,8 +99,8 @@ fn content(kind: MarkKind, rgb: [f32; 3], quads: &[Quad]) -> String {
             MarkKind::Highlight => s.push_str(&format!("{} {} m {} {} l {} {} l {} {} l h f\n", n(tl.0), n(tl.1), n(tr.0), n(tr.1), n(br.0), n(br.1), n(bl.0), n(bl.1))),
             MarkKind::Squiggly => {
                 // zigzag from bottom left to bottom right, rising towards the top left
-                let amp = 0.14 * f64::from(u8::from(height > 0.0));
-                let up = ((tl.0 - bl.0) * amp, (tl.1 - bl.1) * amp);
+                let height = (tl.0 - bl.0).hypot(tl.1 - bl.1);
+                let up = ((tl.0 - bl.0) * 0.14, (tl.1 - bl.1) * 0.14);
                 let long = (br.0 - bl.0).hypot(br.1 - bl.1);
                 let steps = (long / (height * 0.2).max(0.5)).ceil().clamp(1.0, 2000.0) as u32;
                 s.push_str(&format!("{} w {} {} m", n((height * 0.05).clamp(0.4, 1.5)), n(bl.0), n(bl.1)));
