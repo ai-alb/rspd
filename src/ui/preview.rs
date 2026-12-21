@@ -328,7 +328,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             page_panel(&painter, panel, item, pw, ph);
         }
         // E: the text tool (v9.62)
-        if text_ok && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::E)) {
+        if text_ok && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::E)) {
             open_text = true;
         }
         // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
