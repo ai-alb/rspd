@@ -501,6 +501,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         edit.drag = at.filter(|&i| found.boxes.get(i).is_some_and(|b| editable(b, &edit.edits)));
                         if edit.drag.is_some() {
                             edit.picked = edit.drag;
+                            edit.pick_new = None;
                             let from = edit.drag.and_then(|i| found.boxes.get(i)).map(|b| pose_of(&edit.edits, b, &v));
                             edit.moved = (from.map_or((0.0, 0.0), |p| (p.dx, p.dy)), (0.0, 0.0));
                             edit.error = None;

@@ -233,6 +233,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 edit.added.push(NewBox { text, at: p, size, width, rows: shown_rows, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
+            // one box is picked at a time: a click that ended the typing may have picked a box of the page
+            edit.picked = None;
         }
     } else if let (true, Some(b)) = (ok || set, b) {
         let text = buf.replace("\r\n", "\n");

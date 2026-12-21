@@ -1,3 +1,2 @@
-# v9.42
-- Edit text: the arrow keys move the picked box by 1 point, with Shift by 10.
-- Edit text: hold Shift while dragging a box to move it straight across or straight down.
+# v9.43
+- Edit text: Delete and the arrow keys act on the box picked last, not on an added box picked before.
