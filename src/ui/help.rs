@@ -68,6 +68,7 @@ fn rows(km: &KeyMap) -> Vec<(Vec<String>, String)> {
         (vec![own("Ctrl"), own("+"), own("Wheel")], own("thumbnails bigger or smaller")),
         (vec![own("Preview")], own("preview a page (arrows, Esc)")),
         (vec![own("Wheel")], own("zoom the open preview (+ - 0)")),
+        (vec![own("Drag")], own("select text in the open preview (Ctrl+C copies)")),
         (vec![], own("Preview tools")),
         (vec![own("Crop")], own("keep part of a page (Enter, Esc)")),
         (vec![own("Split")], own("cut a page in two (Enter, Esc)")),

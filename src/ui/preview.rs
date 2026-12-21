@@ -10,6 +10,7 @@ use super::splitter::{self, SplitEdit};
 use super::straightener::{self, StraightenEdit};
 use super::texteditor::{self, Start, TextEdit};
 use super::glyph::Glyph;
+use super::pvselect::Select;
 use super::grid::draw_thumb;
 use super::theme;
 use crate::model::crop::Crop;
@@ -31,12 +32,21 @@ pub struct PvView {
     pub straighten: Option<StraightenEdit>,
     /// The text tool is open on this page.
     pub text: Option<TextEdit>,
+    /// The selection of text on this page (v9.74): kept while the zoom is reset.
+    pub select: Option<Select>,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, text: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, text: None, select: None }
     }
+}
+
+/// Back to the fit, the selection of text stays.
+fn reset_view(view: &mut PvView) {
+    let keep = view.select.take();
+    *view = PvView::default();
+    view.select = keep;
 }
 
 /// Largest zoom: the render of a page has no side over 4096 px (`thumbs.rs`).
@@ -71,7 +81,7 @@ pub enum Answer {
 const MARGIN: f32 = 28.0;
 
 /// What the side panel shows while no tool is open: the facts of the page and what was changed on it.
-fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) {
+fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) -> f32 {
     let page = &item.page;
     let mut y = chrome::panel_head(painter, panel, "This page", "Pick a tool at the top to change it. Its options appear here.");
     y = chrome::section(painter, panel, y, "DETAILS");
@@ -104,8 +114,9 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
         any = true;
     }
     if !any {
-        chrome::row(painter, panel, y, "None yet", "", None);
+        y = chrome::row(painter, panel, y, "None yet", "", None);
     }
+    y
 }
 
 /// Zooms by `factor` around `at` (the view centre when none), keeping the point under `at` where it is.
@@ -233,7 +244,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         factor /= STEP;
     }
     if zero {
-        *view = PvView::default();
+        reset_view(view);
     } else if (factor - 1.0).abs() > f32::EPSILON {
         zoom_by(view, factor, over, fit, area);
     }
@@ -250,6 +261,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     let thumb = if blank { None } else { thumbs.get(page.key) };
     let failed = !blank && thumbs.failed(page.key);
 
+    // the words of the page and the selection (v9.74)
+    let mut select = view.select.take().unwrap_or_else(|| Select::new(page));
+    select.tick(ctx, page);
+    let can_select = select.has_text();
     let mut answer = Answer::Waiting;
     let mut button_zoom = 1.0_f32;
     let mut fit_again = false;
@@ -276,13 +291,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
             None => {}
         }
+        // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
+        let (selecting, on_text) = select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area);
         chrome::paint_frame(&painter, &zones);
 
         // the page can be dragged while it is zoomed
-        if zoom_now > 1.0 && over.is_some() {
+        if zoom_now > 1.0 && over.is_some() && !selecting && !on_text {
             ui.ctx().set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
         }
-        if bg.dragged() && zoom_now > 1.0 && bg.interact_pointer_pos().is_some_and(|p| area.contains(p)) {
+        if bg.dragged() && zoom_now > 1.0 && !selecting && bg.interact_pointer_pos().is_some_and(|p| area.contains(p)) {
             dragged = bg.drag_delta();
         }
 
@@ -316,7 +333,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             Some(TopAct::Tab(5)) => open_black = true,
             Some(TopAct::Tab(_)) | None => {}
         }
-        let hint = if zoomed { "Drag the page to move it. Wheel or + / - zooms, 0 fits the page. E edits text." } else { "Wheel or + / - zooms. Left / Right arrows: other page. E edits text. Esc closes." };
+        let hint = match (zoomed, can_select) {
+            (true, true) => "Drag over text to select it, elsewhere to move the page. Ctrl+C copies. Wheel or + / - zooms, 0 fits.",
+            (true, false) => "Drag the page to move it. Wheel or + / - zooms, 0 fits the page. E edits text.",
+            (false, true) => "Drag over text to select it, Ctrl+C copies. Wheel or + / - zooms. Left / Right: other page. Esc closes.",
+            (false, false) => "Wheel or + / - zooms. Left / Right arrows: other page. E edits text. Esc closes.",
+        };
         let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, zoom: true };
         match chrome::strip(ui, &zones, &strip) {
             Some(StripAct::Out) => button_zoom = 1.0 / STEP,
@@ -325,7 +347,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             None => {}
         }
         if let Some(panel) = zones.panel {
-            page_panel(&painter, panel, item, pw, ph);
+            let below = page_panel(&painter, panel, item, pw, ph);
+            select.panel(ui, ctx, panel, below + 8.0, page);
         }
         // E: the text tool (v9.62)
         if text_ok && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::E)) {
@@ -340,6 +363,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             }
         }
     });
+    view.select = Some(select);
     // buttons and drag change the view for the next frame
     if open_crop {
         *view = PvView::default();
@@ -362,7 +386,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         });
         ctx.request_repaint();
     } else if fit_again {
-        *view = PvView::default();
+        reset_view(view);
         ctx.request_repaint();
     } else if (button_zoom - 1.0).abs() > f32::EPSILON {
         zoom_by(view, button_zoom, None, fit, area);
@@ -375,7 +399,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     if matches!(answer, Answer::Waiting) {
         let (esc, left, right) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
         if esc {
-            answer = Answer::Close;
+            // Esc first drops a selection of text, then closes
+            if !view.select.as_mut().is_some_and(Select::clear) {
+                answer = Answer::Close;
+            }
         } else if left {
             answer = Answer::Step(-1);
         } else if right {
