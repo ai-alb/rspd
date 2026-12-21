@@ -33,7 +33,11 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: 
     let mut ids = Vec::new();
     for m in marks {
         let quads: Vec<Quad> = m.boxes.iter().map(|b| [at(b[0], b[1]), at(b[2], b[1]), at(b[0], b[3]), at(b[2], b[3])]).collect();
-        let Some(rect) = bounds(&quads) else { continue };
+        let Some(mut rect) = bounds(&quads) else { continue };
+        // the outline of a shape lies half outside its box
+        if m.kind.is_shape() {
+            rect = [rect[0] - 1.0, rect[1] - 1.0, rect[2] + 1.0, rect[3] + 1.0];
+        }
         // a mark wholly outside the part of the page that is shown would land in the margin: left out
         if place.is_some_and(|pl| rect[2] <= 0.0 || rect[3] <= 0.0 || rect[0] >= pl.w || rect[1] >= pl.h) {
             continue;
@@ -56,7 +60,9 @@ pub fn write(out: &mut Sink<'_>, alloc: &mut Alloc, src: &SrcPage<'_>, page_id: 
         a.pair(Name(b"Type"), Name(b"Annot"));
         a.pair(Name(b"Subtype"), Name(m.kind.subtype()));
         a.insert(Name(b"Rect")).array().items(rect);
-        a.insert(Name(b"QuadPoints")).array().items(points);
+        if !m.kind.is_shape() {
+            a.insert(Name(b"QuadPoints")).array().items(points);
+        }
         a.insert(Name(b"C")).array().items(m.rgb());
         // 4 = Print
         a.pair(Name(b"F"), 4);
@@ -97,6 +103,21 @@ fn content(kind: MarkKind, rgb: [f32; 3], quads: &[Quad]) -> String {
         let [tl, tr, bl, br] = *q;
         match kind {
             MarkKind::Highlight => s.push_str(&format!("{} {} m {} {} l {} {} l {} {} l h f\n", n(tl.0), n(tl.1), n(tr.0), n(tr.1), n(br.0), n(br.1), n(bl.0), n(bl.1))),
+            MarkKind::Rectangle => s.push_str(&format!("1.5 w {} {} m {} {} l {} {} l {} {} l h S\n", n(tl.0), n(tl.1), n(tr.0), n(tr.1), n(br.0), n(br.1), n(bl.0), n(bl.1))),
+            MarkKind::Oval => {
+                // four curves from the middle of one side to the next, pulled towards the corner between
+                let mid = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                let to = |a: (f64, f64), c: (f64, f64)| (a.0 + (c.0 - a.0) * 0.5523, a.1 + (c.1 - a.1) * 0.5523);
+                let sides = [mid(tl, tr), mid(tr, br), mid(br, bl), mid(bl, tl)];
+                let corners = [tr, br, bl, tl];
+                s.push_str(&format!("1.5 w {} {} m", n(sides[0].0), n(sides[0].1)));
+                for i in 0..4 {
+                    let (from, end, corner) = (sides[i], sides[(i + 1) % 4], corners[i]);
+                    let (c1, c2) = (to(from, corner), to(end, corner));
+                    s.push_str(&format!(" {} {} {} {} {} {} c", n(c1.0), n(c1.1), n(c2.0), n(c2.1), n(end.0), n(end.1)));
+                }
+                s.push_str(" h S\n");
+            }
             MarkKind::Squiggly => {
                 // zigzag from bottom left to bottom right, rising towards the top left
                 let height = (tl.0 - bl.0).hypot(tl.1 - bl.1);

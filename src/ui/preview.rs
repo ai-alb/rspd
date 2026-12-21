@@ -310,7 +310,20 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             pvmarks::draw(&clipped, pvmarks::list(page), picked, image, item.rot);
         }
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
-        let (selecting, on_text) = select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area);
+        // while a shape tool is chosen a drag draws: no text selection, no panning
+        let shape = pvmarks::tool().filter(|_| marks_on);
+        let (selecting, on_text) = match shape {
+            Some(kind) => {
+                if let Some(made) = pvmarks::draw_drag(ui.ctx(), &bg, &clipped, kind, image, item.rot) {
+                    if let (Some(all), true) = (mark::added(&page.marks, made), matches!(answer, Answer::Waiting)) {
+                        answer = Answer::Marks(all);
+                        picked = None;
+                    }
+                }
+                (true, false)
+            }
+            None => select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area),
+        };
         if marks_on {
             // a click picks the mark under it, a click elsewhere drops the pick; Delete removes it
             if bg.clicked() {

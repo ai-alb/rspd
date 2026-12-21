@@ -16,6 +16,8 @@ pub enum MarkKind {
     Underline,
     StrikeOut,
     Squiggly,
+    Rectangle,
+    Oval,
 }
 
 impl Mark {
@@ -25,7 +27,14 @@ impl Mark {
 }
 
 impl MarkKind {
-    pub const ALL: [MarkKind; 4] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly];
+    /// The kinds made from selected text.
+    pub const TEXT: [MarkKind; 4] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly];
+    pub const ALL: [MarkKind; 6] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly, MarkKind::Rectangle, MarkKind::Oval];
+
+    /// Drawn by dragging on the page (not made from text).
+    pub fn is_shape(self) -> bool {
+        matches!(self, MarkKind::Rectangle | MarkKind::Oval)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -33,6 +42,8 @@ impl MarkKind {
             MarkKind::Underline => "Underline",
             MarkKind::StrikeOut => "Strikeout",
             MarkKind::Squiggly => "Squiggly",
+            MarkKind::Rectangle => "Rectangle",
+            MarkKind::Oval => "Oval",
         }
     }
 
@@ -42,6 +53,8 @@ impl MarkKind {
             MarkKind::Underline => "Underline the selected text",
             MarkKind::StrikeOut => "Strike out the selected text",
             MarkKind::Squiggly => "Put a wavy line under the selected text",
+            MarkKind::Rectangle => "Drag on the page to draw a rectangle",
+            MarkKind::Oval => "Drag on the page to draw an oval",
         }
     }
 
@@ -52,6 +65,8 @@ impl MarkKind {
             MarkKind::Underline => b"Underline",
             MarkKind::StrikeOut => b"StrikeOut",
             MarkKind::Squiggly => b"Squiggly",
+            MarkKind::Rectangle => b"Square",
+            MarkKind::Oval => b"Circle",
         }
     }
 
@@ -68,7 +83,7 @@ pub const COLOURS: [(&str, [f32; 3]); 6] = [
 ];
 
 /// The colour chosen for each kind, in the order of `MarkKind::ALL`. Kept until the program closes.
-static CHOSEN: [AtomicU8; 4] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1)];
+static CHOSEN: [AtomicU8; 6] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(4)];
 
 pub fn chosen(kind: MarkKind) -> u8 {
     CHOSEN[kind as usize].load(Ordering::Relaxed)

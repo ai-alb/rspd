@@ -2,7 +2,9 @@
 //! and the MARKUP part of the side panel (Highlight, Underline, Strikeout for the selected text; Remove mark).
 //! The marks are shown on a page whose picture is the stored page (no crop, straightening or text edit).
 
-use eframe::egui::{vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use eframe::egui::{vec2, Align2, Color32, Context, FontId, Id, Painter, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui};
 
 use super::chrome::{self, PanelBtn};
 use super::look::Role;
@@ -19,6 +21,40 @@ pub enum Act {
     Remove(usize),
     /// Give the picked mark another colour (place in `COLOURS`).
     Colour(usize, u8),
+}
+
+/// What a drag on the page does: 0 selects text, 1 draws a rectangle, 2 an oval.
+static TOOL: AtomicU8 = AtomicU8::new(0);
+
+pub fn tool() -> Option<MarkKind> {
+    match TOOL.load(Ordering::Relaxed) {
+        1 => Some(MarkKind::Rectangle),
+        2 => Some(MarkKind::Oval),
+        _ => None,
+    }
+}
+
+/// Follows a drag that draws a shape; the finished mark when the button is let go.
+pub fn draw_drag(ctx: &Context, bg: &Response, clip: &Painter, kind: MarkKind, image: Rect, rot: u16) -> Option<Mark> {
+    let id = Id::unique("mark drag");
+    if bg.drag_started_by(PointerButton::Primary) {
+        if let Some(p) = ctx.input(|i| i.pointer.press_origin()).filter(|p| image.contains(*p)) {
+            ctx.data_mut(|d| d.insert_temp(id, p));
+        }
+    }
+    let from: Pos2 = ctx.data(|d| d.get_temp(id))?;
+    let to = image.clamp(ctx.input(|i| i.pointer.latest_pos())?);
+    if ctx.input(|i| i.pointer.primary_down()) {
+        clip.rect_stroke(Rect::from_two_pos(from, to), 0.0, Stroke::new(1.0, theme::ACCENT), StrokeKind::Middle);
+        return None;
+    }
+    ctx.data_mut(|d| d.remove::<Pos2>(id));
+    // screen to page fractions: along the two edges of the page as it is turned
+    let o = point(image, rot, 0.0, 0.0);
+    let (x, y) = (point(image, rot, 1.0, 0.0) - o, point(image, rot, 0.0, 1.0) - o);
+    let of = |p: Pos2| ((p - o).dot(x) / x.length_sq().max(1.0), (p - o).dot(y) / y.length_sq().max(1.0));
+    let (a, b) = (of(from), of(to));
+    ((to - from).length() > 4.0).then(|| Mark { kind, colour: mark::chosen(kind), boxes: vec![[a.0, a.1, b.0, b.1]] })
 }
 
 /// The marks of a page.
@@ -57,6 +93,18 @@ pub fn draw(clip: &Painter, marks: &[Mark], picked: Option<usize>, image: Rect, 
                     let y = r.center().y;
                     clip.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(1.5, colour(m.rgb(), 0xff)));
                 }
+                MarkKind::Rectangle => {
+                    clip.rect_stroke(r, 0.0, Stroke::new(1.5, colour(m.rgb(), 0xff)), StrokeKind::Middle);
+                }
+                MarkKind::Oval => {
+                    let at = |i: u32| {
+                        let (sin, cos) = (i as f32 / 64.0 * std::f32::consts::TAU).sin_cos();
+                        r.center() + vec2(cos * r.width() / 2.0, sin * r.height() / 2.0)
+                    };
+                    for i in 0..64 {
+                        clip.line_segment([at(i), at(i + 1)], Stroke::new(1.5, colour(m.rgb(), 0xff)));
+                    }
+                }
                 MarkKind::Squiggly => {
                     let steps = (r.width() / (r.height() * 0.2).max(2.0)).ceil().clamp(1.0, 2000.0) as u32;
                     let at = |i: u32| Pos2::new(r.left() + r.width() * i as f32 / steps as f32, r.bottom() - (i % 2) as f32 * r.height() * 0.14);
@@ -82,9 +130,21 @@ pub fn panel(ui: &mut Ui, panel: Rect, y: f32, can_add: bool, marks: &[Mark], pi
     let painter = ui.painter().clone();
     let mut y = chrome::section(&painter, panel, y + 8.0, "MARKUP");
     y = chrome::note(&painter, panel, y, "Select text, then mark it. Click a mark to pick it, Delete removes it. Marks are saved in the PDF as annotations.");
-    let items: Vec<PanelBtn> = MarkKind::ALL.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: can_add }).collect();
+    let items: Vec<PanelBtn> = MarkKind::TEXT.iter().map(|k| PanelBtn { icon: None, label: k.label(), tip: k.tip(), role: Role::Secondary, enabled: can_add }).collect();
     let (clicked, below) = chrome::row_of(ui, panel, y, &items);
-    let mut act = clicked.and_then(|n| MarkKind::ALL.get(n).copied()).map(Act::Add);
+    let mut act = clicked.and_then(|n| MarkKind::TEXT.get(n).copied()).map(Act::Add);
+    y = below + 8.0;
+    // what a drag on the page does: one button each, the chosen one highlighted
+    let now = tool();
+    let tools: Vec<PanelBtn> = [(None, "Select", "Drag selects text"), (Some(MarkKind::Rectangle), MarkKind::Rectangle.label(), MarkKind::Rectangle.tip()), (Some(MarkKind::Oval), MarkKind::Oval.label(), MarkKind::Oval.tip())]
+        .iter()
+        .map(|&(k, label, tip)| PanelBtn { icon: None, label, tip, role: if k == now { Role::Primary } else { Role::Secondary }, enabled: true })
+        .collect();
+    let (clicked, below) = chrome::row_of(ui, panel, y, &tools);
+    if let Some(n) = clicked {
+        TOOL.store(n as u8, Ordering::Relaxed);
+        ui.ctx().request_repaint();
+    }
     y = below + 8.0;
     // one row of colours for each kind; a click also recolours the picked mark of that kind
     for (row, kind) in MarkKind::ALL.into_iter().enumerate() {

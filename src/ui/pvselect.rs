@@ -232,7 +232,7 @@ impl Select {
                 ui.close();
             }
             ui.separator();
-            for kind in MarkKind::ALL {
+            for kind in MarkKind::TEXT {
                 if ui.add_enabled(markable, egui::Button::new(kind.label())).clicked() {
                     ask = Some(kind);
                     ui.close();
