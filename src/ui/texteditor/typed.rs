@@ -62,7 +62,7 @@ pub(super) fn draw(ui: &egui::Ui, w: &Words) {
         v.to_bits().hash(&mut hash);
     }
     let hash = hash.finish();
-    let id = ui.id().with("typed words");
+    let id = ui.scope_id().with("typed words");
     let kept = ctx.data(|d| d.get_temp::<(u64, egui::TextureHandle, Rect)>(id)).filter(|k| k.0 == hash);
     let (_, texture, rect) = match kept {
         Some(k) => k,
