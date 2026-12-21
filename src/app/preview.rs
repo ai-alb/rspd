@@ -14,9 +14,7 @@ use crate::export::imgs::{self, Format};
 use crate::export::names;
 use crate::export::render::{self, Settings};
 use crate::keys::{self, Act};
-use crate::model::edit;
 use crate::ui::preview::{self, Answer, PvView};
-use crate::ui::pvpages;
 
 /// A Save image in progress: the answer (`None` = the Save window was closed) and the page number for the message.
 pub struct PvSave {
@@ -41,7 +39,6 @@ impl App {
         self.pv_view = PvView::default();
         // the big texture is not needed any more
         self.pv_thumbs.clear();
-        self.pg_thumbs.clear();
     }
 
     /// Once a frame: the window, if open.
@@ -62,8 +59,7 @@ impl App {
             self.close_preview();
             return;
         }
-        let steps = (self.history.can_undo(), self.history.can_redo());
-        match preview::show(ctx, &mut self.pv_thumbs, &mut self.pg_thumbs, &self.items, i, self.pv_save.is_some(), steps, &mut self.prefs.autohide, &mut self.pv_view) {
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items, i, self.pv_save.is_some(), &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {
@@ -74,58 +70,10 @@ impl App {
                 }
             }
             Answer::Save => self.save_preview(ctx, i),
-            Answer::Marks(marks) => self.apply_marks(i, marks),
-            Answer::History(back) => {
-                self.preview_history(back);
-                ctx.request_repaint();
-            }
-            Answer::Pages(act) => {
-                self.preview_pages(i, act);
-                ctx.request_repaint();
-            }
         }
     }
 
-    /// Something asked for in the pages panel while card `open` is shown. One undo step each, as in the main window. The
-    /// preview stays on the same page; a new blank page is opened; when the open page is deleted the next one takes its place.
-    fn preview_pages(&mut self, open: usize, act: pvpages::Act) {
-        let Some(shown) = self.items.get(open).map(|it| (it.page.id, it.rot)) else { return };
-        let len = self.items.len();
-        let mut go = None;
-        match act {
-            pvpages::Act::Open(to) => go = Some(to),
-            pvpages::Act::Move(from, to) if from < len && to < len && from != to => self.move_page(from, to),
-            pvpages::Act::Rotate(at, quarters) if at < len => {
-                self.history.record(&self.items);
-                edit::rotate(&mut self.items[at], quarters);
-            }
-            pvpages::Act::Delete(at) if at < len => {
-                self.history.record(&self.items);
-                edit::remove(&mut self.items, at);
-                self.say(format!("Deleted page {}. Ctrl+Z brings it back.", at + 1), false);
-            }
-            pvpages::Act::Insert(at) => {
-                self.history.record(&self.items);
-                go = Some(edit::insert_blank(&mut self.items, at, &mut self.next_page_id));
-            }
-            _ => return,
-        }
-        if self.items.is_empty() {
-            self.close_preview();
-            return;
-        }
-        // card numbers may have changed
-        self.anchor = None;
-        self.focus = None;
-        let to = go.or_else(|| self.items.iter().position(|it| it.page.id == shown.0)).unwrap_or(open).min(self.items.len() - 1);
-        self.preview = Some(to);
-        if (self.items[to].page.id, self.items[to].rot) != shown {
-            self.pv_view = PvView::default();
-        }
-    }
-
-    /// Ctrl+Z (`Some(true)`), Ctrl+Y or Ctrl+Shift+Z (`Some(false)`) in the preview. Not while a tool is open (the text tool
-    /// has its own history), a menu is open or a field has the keys.
+    /// Ctrl+Z (`Some(true)`), Ctrl+Y or Ctrl+Shift+Z (`Some(false)`) in the preview. Not while a menu is open or a field has the keys.
     fn history_key(&self, ctx: &egui::Context) -> Option<bool> {
         let v = &self.pv_view;
         if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
@@ -168,21 +116,6 @@ impl App {
         } else {
             // the page is another one now: read its words again, keep the zoom
             self.pv_view.select = None;
-            self.pv_view.mark = None;
-        }
-    }
-
-    /// Marks were added or taken away on card `i` (v9.79): the card gets a new page with them. One undo step.
-    fn apply_marks(&mut self, i: usize, marks: Option<crate::model::mark::Marks>) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.marks == marks {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::set_marks(&mut self.items, i, marks, &mut self.next_page_id) {
-            let n = self.items[i].page.marks.as_ref().map_or(0, |m| m.len());
-            let text = if n == 0 { format!("Page {} has no marks.", i + 1) } else { format!("Page {} has {} mark{}. They are saved in the PDF when you export.", i + 1, n, if n == 1 { "" } else { "s" }) };
-            self.say(text, false);
         }
     }
 

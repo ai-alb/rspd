@@ -1,4 +1,3 @@
-pub mod autohide;
 pub mod busy;
 pub mod chrome;
 pub mod stage;
@@ -11,10 +10,7 @@ pub mod images;
 mod inserter;
 pub mod look;
 pub mod preview;
-mod pvmarks;
-pub mod pvpages;
 mod pvselect;
-mod pvshape;
 pub mod shell;
 mod slider;
 pub mod split;

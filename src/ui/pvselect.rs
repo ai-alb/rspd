@@ -11,7 +11,6 @@ use eframe::egui::{self, pos2, Color32, CursorIcon, Key, Modifiers, Painter, Pos
 
 use super::chrome;
 use crate::export::ocr::{self, ScanLine};
-use crate::model::mark::MarkKind;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 use crate::textedit::Found;
@@ -60,10 +59,6 @@ pub struct Select {
     dragging: bool,
     /// Why this page cannot be selected, `None` = it can.
     why: Option<&'static str>,
-    /// A mark asked in the right click menu, not taken yet (v9.79).
-    ask: Option<MarkKind>,
-    /// Remove mark was clicked in the right click menu, not taken yet.
-    unmark: bool,
 }
 
 impl Select {
@@ -77,7 +72,7 @@ impl Select {
         } else {
             None
         };
-        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why, ask: None, unmark: false }
+        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why }
     }
 
     /// Starts reading the words of the page the first time.
@@ -101,44 +96,6 @@ impl Select {
             }
         }
         None
-    }
-
-    /// The page can be selected and marked (no crop, straightening or text edit).
-    pub fn ok(&self) -> bool {
-        self.why.is_none()
-    }
-
-    /// The mark asked in the right click menu since the last call.
-    pub fn take_mark(&mut self) -> Option<MarkKind> {
-        self.ask.take()
-    }
-
-    /// True once after Remove mark in the right click menu.
-    pub fn take_unmark(&mut self) -> bool {
-        std::mem::take(&mut self.unmark)
-    }
-
-    /// The selection as one box per line (left, top, right, bottom, fractions of the page as stored); empty with no selection.
-    pub fn line_boxes(&self) -> Vec<[f32; 4]> {
-        let Some(chs) = self.text() else { return Vec::new() };
-        let Some((lo, hi)) = self.range(chs.len()) else { return Vec::new() };
-        let mut out: Vec<[f32; 4]> = Vec::new();
-        let mut cur: Option<[f32; 4]> = None;
-        for (k, c) in chs[lo..=hi].iter().enumerate() {
-            if k > 0 && c.sep == Sep::Line {
-                out.extend(cur.take());
-            }
-            if blank(c) {
-                continue;
-            }
-            let r = [c.r[0].min(c.r[2]), c.r[1].min(c.r[3]), c.r[0].max(c.r[2]), c.r[1].max(c.r[3])];
-            cur = Some(match cur {
-                Some(b) => [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])],
-                None => r,
-            });
-        }
-        out.extend(cur);
-        out
     }
 
     pub fn has_text(&self) -> bool {
@@ -175,7 +132,7 @@ impl Select {
     /// Mouse and keys over the page, and the highlight. `image` = the page on screen, `rot` = the turn of the card.
     /// Returns (a selection drag is going on, the pointer is over words): the page is not panned in the first case and shows
     /// no hand in the second.
-    pub fn interact(&mut self, ctx: &egui::Context, bg: &Response, clip: &Painter, image: Rect, rot: u16, area: Rect, removable: bool) -> (bool, bool) {
+    pub fn interact(&mut self, ctx: &egui::Context, bg: &Response, clip: &Painter, image: Rect, rot: u16, area: Rect) -> (bool, bool) {
         let Some(chs) = self.text() else { return (false, false) };
         let rects: Vec<Rect> = chs.iter().map(|c| rect_of(c, image, rot)).collect();
         let inside = |p: Pos2| area.contains(p) && image.contains(p);
@@ -225,9 +182,6 @@ impl Select {
         // right click: the menu (s116)
         let have = self.selected(&chs);
         let mut all = false;
-        let mut ask: Option<MarkKind> = None;
-        let markable = self.why.is_none() && have.is_some();
-        let mut unmark = false;
         bg.context_menu(|ui| {
             if ui.add_enabled(have.is_some(), egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
                 if let Some(t) = &have {
@@ -239,22 +193,7 @@ impl Select {
                 all = true;
                 ui.close();
             }
-            ui.separator();
-            for kind in MarkKind::TEXT {
-                if ui.add_enabled(markable, egui::Button::new(kind.label())).clicked() {
-                    ask = Some(kind);
-                    ui.close();
-                }
-            }
-            if ui.add_enabled(removable, egui::Button::new("Remove mark").shortcut_text("Delete")).clicked() {
-                unmark = true;
-                ui.close();
-            }
         });
-        self.unmark |= unmark;
-        if ask.is_some() {
-            self.ask = ask;
-        }
         if all {
             self.sel = Some((0, chs.len() - 1));
         }

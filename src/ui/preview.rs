@@ -1,19 +1,13 @@
-//! The page preview: one big page over a dark layer between a top bar (Close, name, page arrows, tool tabs, Save image), a
-//! side panel (facts of the page) and a bottom strip (hint, zoom): `chrome.rs`. Esc and a click beside the
+//! The page preview: one big page over a dark layer between a top bar (Close, name, page arrows, Save image), a
+//! side panel (facts of the page, text) and a bottom strip (hint, zoom): `chrome.rs`. Esc and a click beside the
 //! page close it, Left and Right step. (html `dialog.pv`, 849-882, CSS 217-219.)
-//! Over 500 lines: one frame of the window shares its answer, selection and picked mark (a split is its own slice).
 
 use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-use crate::ui::autohide::{self, Side};
 use super::chrome::{self, StripAct, TopAct};
-use super::pvmarks::{self, Act};
-use super::pvshape;
-use super::pvpages;
 use super::pvselect::Select;
 use super::grid::draw_thumb;
 use super::theme;
-use crate::model::mark::{self, Mark, Marks};
 use crate::model::page::{Item, PageSrc};
 use crate::thumbs::{bucket, Thumbs};
 
@@ -25,22 +19,19 @@ pub struct PvView {
     pub pan: Vec2,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
-    /// The mark picked with a click (its number in the page's list, v9.79).
-    pub mark: Option<usize>,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, select: None, mark: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, select: None }
     }
 }
 
-/// Back to the fit, the selection of text and the picked mark stay.
+/// Back to the fit, the selection of text stays.
 fn reset_view(view: &mut PvView) {
-    let (keep, mark) = (view.select.take(), view.mark);
+    let keep = view.select.take();
     *view = PvView::default();
     view.select = keep;
-    view.mark = mark;
 }
 
 /// Largest zoom. The render of a page has no side over 4096 px (`thumbs.rs`): beyond that the picture is scaled up.
@@ -55,12 +46,6 @@ pub enum Answer {
     /// Another page: -1 earlier, 1 later (the app keeps the number inside the list).
     Step(i64),
     Save,
-    /// Marks changed (v9.79): the marks of the page, `None` = none.
-    Marks(Option<Marks>),
-    /// The Undo button (`true`) or Redo button (`false`) of the panel.
-    History(bool),
-    /// Something asked for in the pages panel.
-    Pages(pvpages::Act),
 }
 
 /// Empty room between the page and the bars / the panel.
@@ -93,10 +78,6 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
     }
     if page.edits.is_some() {
         y = chrome::row(painter, panel, y, "Text", "Edited", blue);
-        any = true;
-    }
-    if let Some(m) = &page.marks {
-        y = chrome::row(painter, panel, y, "Marks", &m.len().to_string(), blue);
         any = true;
     }
     if item.rot != 0 {
@@ -135,7 +116,7 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items: &[Item], index: usize, saving: bool, steps: (bool, bool), hide: &mut bool, view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, view: &mut PvView) -> Answer {
     let (item, total) = (&items[index], items.len());
     let screen = ctx.content_rect();
     let page = &item.page;
@@ -144,17 +125,14 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
         None => format!("Page {} of {}", index + 1, total),
     };
     // top bar, bottom strip and side panel keep their place; the page takes the room between them
-    // with auto-hide the page is laid out over the full width and the panel opens over it, so the page stays put
-    let pages_open = autohide::open(ctx, *hide, Side::Left, pvpages::dragging(ctx));
-    let zones = chrome::zones(screen, pages_open, autohide::open(ctx, *hide, Side::Right, false));
+    let zones = chrome::zones(screen);
     let area = zones.area;
-    let room = chrome::zones(screen, !*hide, !*hide).area;
     let turned = item.rot % 180 == 90;
     let (pw, ph) = if turned { (page.h, page.w) } else { (page.w, page.h) };
-    let avail = vec2((room.width() - 2.0 * MARGIN).max(1.0), (room.height() - 2.0 * MARGIN).max(1.0));
+    let avail = vec2((area.width() - 2.0 * MARGIN).max(1.0), (area.height() - 2.0 * MARGIN).max(1.0));
     let k = (avail.x / pw.max(1.0)).min(avail.y / ph.max(1.0));
     let size = vec2((pw * k).max(1.0), (ph * k).max(1.0));
-    let fit = Rect::from_center_size(room.center(), size);
+    let fit = Rect::from_center_size(area.center(), size);
 
     // zoom from the wheel and pinch (over the page only) and the keys + - 0
     let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
@@ -191,10 +169,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
     let mut select = view.select.take().unwrap_or_else(|| Select::new(page));
     select.tick(ctx, page);
     let can_select = select.has_text();
-    // marks (v9.79): shown and made on a PDF page whose picture is the stored page
-    let marks_on = select.ok() && matches!(page.src, PageSrc::Pdf { .. });
-    let marks_len = pvmarks::list(page).len();
-    let mut picked = view.mark.filter(|k| *k < marks_len);
     let mut answer = Answer::Waiting;
     let mut button_zoom = 1.0_f32;
     let mut fit_again = false;
@@ -217,82 +191,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             }
             None => {}
         }
-        if marks_on {
-            let marks = pvmarks::shown(ui.ctx(), page, image, item.rot);
-            let marks = marks.as_ref().map_or(&[][..], |m| m.as_slice());
-            pvmarks::draw(&clipped, marks, picked, image, item.rot);
-            pvshape::draw_handles(&clipped, marks, picked, image, item.rot);
-        }
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
-        // while a shape tool is chosen a drag draws: no text selection, no panning
-        let shape = pvmarks::tool().filter(|_| marks_on);
-        let erasing = marks_on && pvmarks::erasing();
-        // a shape is taken by its body or a handle before anything else gets the drag
-        let mut held = false;
-        if marks_on && !erasing && shape != Some(mark::MarkKind::Draw) {
-            let (busy, new) = pvshape::drag(ui.ctx(), &bg, page, &mut picked, image, item.rot, shape.is_some());
-            held = busy;
-            if let (Some(all), true) = (new, matches!(answer, Answer::Waiting)) {
-                answer = Answer::Marks(all);
-            }
-        }
-        let (selecting, on_text) = match shape {
-            _ if held => (true, false),
-            Some(kind) => {
-                if let Some(made) = pvmarks::draw_drag(ui.ctx(), &bg, &clipped, kind, image, item.rot) {
-                    if let (Some(all), true) = (mark::added(&page.marks, made), matches!(answer, Answer::Waiting)) {
-                        answer = Answer::Marks(all);
-                        picked = Some(marks_len);
-                    }
-                }
-                (true, false)
-            }
-            None if erasing => {
-                if let Some(left) = pvmarks::erase_drag(ui.ctx(), &bg, &clipped, page, image, item.rot) {
-                    if matches!(answer, Answer::Waiting) {
-                        answer = Answer::Marks(left);
-                        picked = None;
-                    }
-                }
-                (true, false)
-            }
-            None => {
-                // a right click picks the mark under it, for Remove mark in the menu
-                if marks_on && bg.secondary_clicked() {
-                    picked = bg.interact_pointer_pos().filter(|p| area.contains(*p) && image.contains(*p)).and_then(|p| pvmarks::hit(pvmarks::list(page), p, image, item.rot));
-                }
-                let removable = marks_on && !pvmarks::targets(pvmarks::list(page), &select.line_boxes(), picked).is_empty();
-                select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area, removable)
-            }
-        };
-        if marks_on {
-            // a click picks the mark under it, a click elsewhere drops the pick; Delete removes it
-            if bg.clicked() && !erasing {
-                picked = bg.interact_pointer_pos().filter(|p| area.contains(*p) && image.contains(*p)).and_then(|p| pvmarks::hit(pvmarks::list(page), p, image, item.rot));
-            }
-            // Delete, or Remove mark in the right click menu
-            let gone = pvmarks::targets(pvmarks::list(page), &select.line_boxes(), picked);
-            let asked = select.take_unmark() || (!gone.is_empty() && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)));
-            if asked {
-                if let Some(left) = mark::without(&page.marks, &gone) {
-                    answer = Answer::Marks(left);
-                    picked = None;
-                }
-            }
-        }
+        let (selecting, on_text) = select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area);
         chrome::paint_frame(&painter, &zones);
-        if *hide && zones.panel.is_none() {
-            painter.rect_filled(autohide::edge(screen, Side::Right), 0.0, theme::SURF3);
-        }
-        if *hide && zones.left.is_none() {
-            painter.rect_filled(autohide::edge(screen, Side::Left), 0.0, theme::SURF3);
-        }
-        if let Some(left) = zones.left {
-            if let (Some(act), true) = (pvpages::show(ui, left, small, items, index), matches!(answer, Answer::Waiting)) {
-                answer = Answer::Pages(act);
-            }
-        }
-
         // the page can be dragged while it is zoomed
         if zoom_now > 1.0 && over.is_some() && !selecting && !on_text {
             ui.ctx().set_cursor_icon(if bg.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
@@ -303,17 +204,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
 
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
-        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &[], tool: false, hide: Some(*hide) };
+        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving };
         match chrome::top_bar(ui, &zones, &top) {
             Some(TopAct::Close) => answer = Answer::Close,
-            Some(TopAct::Hide(on)) => {
-                *hide = on;
-                ui.ctx().request_repaint();
-            }
             Some(TopAct::Prev) => answer = Answer::Step(-1),
             Some(TopAct::Next) => answer = Answer::Step(1),
             Some(TopAct::Save) => answer = Answer::Save,
-            Some(TopAct::Tab(_)) | None => {}
+            None => {}
         }
         let hint = match (zoomed, can_select) {
             (true, true) => "Drag over text to select it, elsewhere to move the page. Ctrl+C copies. Wheel or + / - zooms, 0 fits.",
@@ -321,7 +218,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             (false, true) => "Drag over text to select it, Ctrl+C copies. Wheel or + / - zooms. Left / Right: other page. Esc closes.",
             (false, false) => "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes.",
         };
-        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, zoom: true };
+        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed };
         match chrome::strip(ui, &zones, &strip) {
             Some(StripAct::Out) => button_zoom = 1.0 / STEP,
             Some(StripAct::In) => button_zoom = STEP,
@@ -330,47 +227,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
         }
         if let Some(panel) = zones.panel {
             let below = page_panel(&painter, panel, item, pw, ph);
-            let under = select.panel(ui, ctx, panel, below + 8.0, page);
-            if marks_on {
-                let boxes = select.line_boxes();
-                let gone = pvmarks::targets(pvmarks::list(page), &boxes, picked);
-                let act = match pvmarks::panel(ui, panel, under, !boxes.is_empty(), pvmarks::list(page), picked, !gone.is_empty(), steps) {
-                    Some(Act::Add(kind)) => Some(kind),
-                    Some(Act::Remove) => {
-                        if let (Some(left), true) = (mark::without(&page.marks, &gone), matches!(answer, Answer::Waiting)) {
-                            answer = Answer::Marks(left);
-                            picked = None;
-                        }
-                        None
-                    }
-                    Some(Act::RemoveAll) => {
-                        if matches!(answer, Answer::Waiting) {
-                            answer = Answer::Marks(None);
-                            picked = None;
-                        }
-                        None
-                    }
-                    Some(a @ (Act::Undo | Act::Redo)) => {
-                        answer = Answer::History(matches!(a, Act::Undo));
-                        None
-                    }
-                    Some(Act::Colour(k, c)) => {
-                        if let (Some(all), true) = (mark::recoloured(&page.marks, k, c), matches!(answer, Answer::Waiting)) {
-                            answer = Answer::Marks(all);
-                        }
-                        None
-                    }
-                    None => None,
-                };
-                // a mark from the panel or from the right click menu
-                if let (Some(kind), true) = (act.or_else(|| select.take_mark()), matches!(answer, Answer::Waiting)) {
-                    if let Some(all) = mark::added(&page.marks, Mark { kind, colour: mark::chosen(kind), boxes: select.line_boxes() }) {
-                        answer = Answer::Marks(all);
-                        select.clear();
-                        picked = None;
-                    }
-                }
-            }
+            select.panel(ui, ctx, panel, below + 8.0, page);
         }
         // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
         if bg.clicked() && !popup && matches!(answer, Answer::Waiting) {
@@ -382,7 +239,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
         }
     });
     view.select = Some(select);
-    view.mark = picked;
     // buttons and drag change the view for the next frame
     if fit_again {
         reset_view(view);

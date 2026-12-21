@@ -93,8 +93,6 @@ pub struct App {
     /// Card the preview shows, and the textures and Save image of it.
     preview: Option<usize>,
     pv_thumbs: Thumbs,
-    /// The small pages of the preview's pages panel (its own queue: the grid and the big page keep theirs).
-    pg_thumbs: Thumbs,
     /// Zoom and pan of the page in the preview.
     pv_view: crate::ui::preview::PvView,
     pv_save: Option<preview::PvSave>,
@@ -143,7 +141,6 @@ impl App {
             prefs,
             preview: None,
             pv_thumbs: Thumbs::with_workers(&cc.egui_ctx, 1),
-            pg_thumbs: Thumbs::with_workers(&cc.egui_ctx, 1),
             pv_view: crate::ui::preview::PvView::default(),
             pv_save: None,
             est: estimate::Estimate::default(),
@@ -594,7 +591,6 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame();
         self.pv_thumbs.begin_frame();
-        self.pg_thumbs.begin_frame();
         self.poll_export(&ctx);
         self.poll_scan();
         self.poll_pv_save();

@@ -45,8 +45,6 @@ pub struct Prefs {
     pub ocr_medium: bool,
     /// Html "Show original file type and size on pages".
     pub show_orig: bool,
-    /// Preview: the side panel hides until the pointer is at its edge.
-    pub autohide: bool,
     /// The bottom bar exports pictures (format above) instead of one PDF.
     pub bar_images: bool,
     /// Export settings, PDF document info (I13): Title is per file, not saved. Empty = as before.
@@ -60,7 +58,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_shrink: 0, shrink_quality: 80.0, shrink_text: false, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false, autohide: false }
+        Self { zoom: ZOOM_DEFAULT, format: Format::Jpeg, dpi: Dpi::Full, quality: 92.0, pattern: String::new(), zip: false, pdf_size: Size::FitA4, pdf_orient: Orient::Auto, pdf_margin: 18, pdf_mode: Mode::Original, pdf_quality: 92.0, pdf_shrink: 0, shrink_quality: 80.0, shrink_text: false, pdf_fit: false, pdf_ocr: false, ocr_cpu: false, ocr_medium: false, show_orig: true, bar_images: false, meta_title: String::new(), meta_author: String::new(), meta_subject: String::new(), meta_keywords: String::new(), meta_strip: false }
     }
 }
 
@@ -156,9 +154,6 @@ pub fn to_text(p: &Prefs) -> String {
     }
     if p.ocr_medium != d.ocr_medium {
         out.push_str(&format!("ocr_medium = {}\n", p.ocr_medium));
-    }
-    if p.autohide != d.autohide {
-        out.push_str(&format!("autohide_panels = {}\n", p.autohide));
     }
     if p.show_orig != d.show_orig {
         out.push_str(&format!("show_original = {}\n", p.show_orig));
@@ -283,7 +278,6 @@ pub fn from_text(text: &str) -> Prefs {
                 "false" => p.ocr_medium = false,
                 _ => {}
             },
-            "autohide_panels" => p.autohide = value == "true",
             "show_original" => match value {
                 "true" => p.show_orig = true,
                 "false" => p.show_orig = false,
