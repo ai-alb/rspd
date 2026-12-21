@@ -245,7 +245,6 @@ impl App {
         self.prefs = Prefs::default();
         self.zoom = self.prefs.zoom;
         self.keys.reset_all();
-        crate::ui::texteditor::style::forget();
         self.say("Keys and settings are back to the defaults.", false);
     }
 

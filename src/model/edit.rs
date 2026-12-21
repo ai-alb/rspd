@@ -127,23 +127,6 @@ pub fn set_skew(items: &mut [Item], i: usize, skew: i16, next_id: &mut u64) -> b
     true
 }
 
-/// Card `i` gets the text edits `edits` (`None` = none): a new page, turn and selection stay. False when the card is not a
-/// PDF page or has these edits already.
-pub fn set_edits(items: &mut [Item], i: usize, edits: Option<Arc<crate::textedit::TextEdits>>, next_id: &mut u64) -> bool {
-    let Some(item) = items.get_mut(i) else {
-        return false;
-    };
-    if item.page.edits == edits {
-        return false;
-    }
-    let Some(page) = item.page.with_edits(*next_id, edits) else {
-        return false;
-    };
-    *next_id += 1;
-    item.page = Arc::new(page);
-    true
-}
-
 /// Card `i` gets the marks `marks` (`None` = none): a new page, turn and selection stay. False when the card is not a PDF page
 /// or has these marks already.
 pub fn set_marks(items: &mut [Item], i: usize, marks: Option<crate::model::mark::Marks>, next_id: &mut u64) -> bool {

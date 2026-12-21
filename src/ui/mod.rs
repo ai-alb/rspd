@@ -5,7 +5,6 @@ pub mod cropper;
 pub mod splitter;
 pub mod stage;
 pub mod straightener;
-pub mod texteditor;
 pub mod drag;
 pub mod expopts;
 pub mod glyph;

@@ -380,10 +380,10 @@ pub fn tool_layout(ctx: &Context, w: f32, h: f32) -> (Rect, Zones) {
     (fit, z)
 }
 
-/// The tabs of the top bar while tool `current` (1 = Crop ... 5 = Black box) is open: it is blue, View leaves the tool,
+/// The tabs of the top bar while tool `current` (1 = Crop ... 3 = Straighten) is open: it is blue, View leaves the tool,
 /// the others wait until the tool is applied or cancelled.
 pub fn tool_tabs(current: usize) -> Vec<Tab<'static>> {
-    const ALL: [(Glyph, &str); 6] = [(Glyph::Expand, "View"), (Glyph::Crop, "Crop"), (Glyph::Cols, "Split"), (Glyph::Level, "Straighten"), (Glyph::Text, "Edit text"), (Glyph::Redact, "Black box")];
+    const ALL: [(Glyph, &str); 4] = [(Glyph::Expand, "View"), (Glyph::Crop, "Crop"), (Glyph::Cols, "Split"), (Glyph::Level, "Straighten")];
     ALL.iter()
         .enumerate()
         .map(|(i, &(icon, label))| {
@@ -402,35 +402,19 @@ pub struct ToolFrame {
     pub y: f32,
 }
 
-/// The zoom controls a tool shows at the right of the bottom strip (Edit text, v9.63).
-pub struct ToolZoom {
-    pub percent: String,
-    pub can_out: bool,
-    pub can_in: bool,
-    pub can_fit: bool,
-}
-
 /// Frame of a tool window: bars over the page, hint in the strip, the tool's name and what it does at the top of the panel.
 /// Draw it after the picture and what is drawn on it.
 pub fn tool_frame(ui: &mut Ui, z: &Zones, page_name: &str, current: usize, hint: &str, about: &str) -> ToolFrame {
-    tool_frame_zoom(ui, z, page_name, current, hint, about, None).0
-}
-
-/// As `tool_frame`, with the zoom controls in the strip when `zoom` is given. Also returns what was clicked there.
-pub fn tool_frame_zoom(ui: &mut Ui, z: &Zones, page_name: &str, current: usize, hint: &str, about: &str, zoom: Option<ToolZoom>) -> (ToolFrame, Option<StripAct>) {
     let painter = ui.painter().clone();
     paint_frame(&painter, z);
-    let name = ["View", "Crop", "Split", "Straighten", "Edit text", "Black box"].get(current).copied().unwrap_or("Tool");
+    let name = ["View", "Crop", "Split", "Straighten"].get(current).copied().unwrap_or("Tool");
     let tabs = tool_tabs(current);
     let top = Top { title: page_name, place: format!("{name} tool"), can_prev: false, can_next: false, can_save: false, tabs: &tabs, tool: true, hide: None };
     let leave = matches!(top_bar(ui, z, &top), Some(TopAct::Close | TopAct::Tab(0)));
-    let act = match zoom {
-        Some(zm) => strip(ui, z, &Strip { hint, percent: zm.percent, can_out: zm.can_out, can_in: zm.can_in, can_fit: zm.can_fit, zoom: true }),
-        None => strip(ui, z, &Strip { hint, percent: String::new(), can_out: false, can_in: false, can_fit: false, zoom: false }),
-    };
+    strip(ui, z, &Strip { hint, percent: String::new(), can_out: false, can_in: false, can_fit: false, zoom: false });
     let panel = z.panel.unwrap_or(z.area);
     let y = panel_head(&painter, panel, name, about);
-    (ToolFrame { leave, panel, y }, act)
+    ToolFrame { leave, panel, y }
 }
 
 /// Cancel and Apply side by side at the foot of the panel. `Some(true)` = Apply, `Some(false)` = Cancel.

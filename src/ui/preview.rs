@@ -10,7 +10,6 @@ use super::chrome::{self, StripAct, TopAct};
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
 use super::straightener::{self, StraightenEdit};
-use super::texteditor::{self, Start, TextEdit};
 use super::glyph::Glyph;
 use super::pvmarks::{self, Act};
 use super::pvshape;
@@ -36,8 +35,6 @@ pub struct PvView {
     pub split: Option<SplitEdit>,
     /// The straighten tool is open on this page.
     pub straighten: Option<StraightenEdit>,
-    /// The text tool is open on this page.
-    pub text: Option<TextEdit>,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
     /// The mark picked with a click (its number in the page's list, v9.79).
@@ -46,7 +43,7 @@ pub struct PvView {
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, text: None, select: None, mark: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, crop: None, split: None, straighten: None, select: None, mark: None }
     }
 }
 
@@ -82,8 +79,6 @@ pub enum Answer {
     Flatten(Option<Keep>),
     /// Straighten applied: the angle in hundredths of a degree (0 = not turned).
     Straighten(i16),
-    /// Text edits applied: the edits of the page, `None` = none (the page as it is).
-    Text(Option<std::sync::Arc<crate::textedit::TextEdits>>),
     /// Marks changed (v9.79): the marks of the page, `None` = none.
     Marks(Option<Marks>),
     /// The Undo button (`true`) or Redo button (`false`) of the panel.
@@ -220,20 +215,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             }
         };
     }
-    // and the text tool
-    if let Some(edit) = view.text.as_mut() {
-        return match texteditor::show(ctx, thumbs, item, edit) {
-            texteditor::Outcome::Stay => Answer::Waiting,
-            texteditor::Outcome::Close => {
-                view.text = None;
-                Answer::Waiting
-            }
-            texteditor::Outcome::Apply(edits) => {
-                view.text = None;
-                Answer::Text(edits)
-            }
-        };
-    }
     let screen = ctx.content_rect();
     let page = &item.page;
     let place = match page.pdf_page_no() {
@@ -298,8 +279,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
     let mut open_crop = false;
     let mut open_split = false;
     let mut open_straighten = false;
-    let mut open_text = false;
-    let mut open_black = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -410,15 +389,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
         let cut_ok = (is_picture || (is_pdf && page.edits.is_none())) && !saving;
         let busy = "A job is running. Wait until it is done.";
         let cut_off = if saving { busy } else if is_pdf { "Not for a PDF page with text edits." } else { "Not for a blank page." };
-        let text_ok = is_pdf && page.keep.is_none() && !saving;
-        let text_off = if saving { busy } else if is_pdf { "This PDF page is cropped: take the crop off first." } else { "Only for PDF pages." };
         let tabs = [
             chrome::Tab { icon: Glyph::Expand, label: "View", tip: "Look at the page. Pick a tool to change it", enabled: true, on: true },
             chrome::Tab { icon: Glyph::Crop, label: "Crop", tip: if cut_ok { "Keep only a part of this page. A picture: the rest is cut away. A PDF page: the rest is only hidden, it stays in the file" } else { cut_off }, enabled: cut_ok, on: false },
             chrome::Tab { icon: Glyph::Cols, label: "Split", tip: if cut_ok { "Cut this page in two pages, for a scan of two book pages. A picture: the rest is cut away. A PDF page: choose hide or remove mode" } else { cut_off }, enabled: cut_ok, on: false },
             chrome::Tab { icon: Glyph::Level, label: "Straighten", tip: if !matches!(page.src, PageSrc::Blank { .. }) && !saving { "Turn a tilted scan straight: set the angle by hand or let the program find it" } else if saving { busy } else { "Not for a blank page." }, enabled: !matches!(page.src, PageSrc::Blank { .. }) && !saving, on: false },
-            chrome::Tab { icon: Glyph::Text, label: "Edit text", tip: if text_ok { "E: move, turn, scale, delete or change the text boxes of this PDF page, or add new text" } else { text_off }, enabled: text_ok, on: false },
-            chrome::Tab { icon: Glyph::Redact, label: "Black box", tip: if text_ok { "Draw black boxes on this PDF page to hide what is under them: the text, pictures and lines under a box are removed from the file" } else { text_off }, enabled: text_ok, on: false },
         ];
         let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving, tabs: &tabs, tool: false, hide: Some(*hide) };
         match chrome::top_bar(ui, &zones, &top) {
@@ -433,15 +408,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
             Some(TopAct::Tab(1)) => open_crop = true,
             Some(TopAct::Tab(2)) => open_split = true,
             Some(TopAct::Tab(3)) => open_straighten = true,
-            Some(TopAct::Tab(4)) => open_text = true,
-            Some(TopAct::Tab(5)) => open_black = true,
             Some(TopAct::Tab(_)) | None => {}
         }
         let hint = match (zoomed, can_select) {
             (true, true) => "Drag over text to select it, elsewhere to move the page. Ctrl+C copies. Wheel or + / - zooms, 0 fits.",
-            (true, false) => "Drag the page to move it. Wheel or + / - zooms, 0 fits the page. E edits text.",
+            (true, false) => "Drag the page to move it. Wheel or + / - zooms, 0 fits the page.",
             (false, true) => "Drag over text to select it, Ctrl+C copies. Wheel or + / - zooms. Left / Right: other page. Esc closes.",
-            (false, false) => "Wheel or + / - zooms. Left / Right arrows: other page. E edits text. Esc closes.",
+            (false, false) => "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes.",
         };
         let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, zoom: true };
         match chrome::strip(ui, &zones, &strip) {
@@ -494,10 +467,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
                 }
             }
         }
-        // E: the text tool (v9.62)
-        if text_ok && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::E)) {
-            open_text = true;
-        }
         // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
         if bg.clicked() && !popup && matches!(answer, Answer::Waiting) {
             if let Some(p) = bg.interact_pointer_pos() {
@@ -521,14 +490,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items:
     } else if open_straighten {
         *view = PvView::default();
         view.straighten = StraightenEdit::start(page);
-        ctx.request_repaint();
-    } else if open_text || open_black {
-        // the zoom stays, in the tool and back in the preview (v9.62)
-        let start = (zoom_now > 1.0 + 1e-4).then(|| if item.rot % 360 == 0 { Start::At(image) } else { Start::Factor(zoom_now) });
-        view.text = TextEdit::start(page, open_black).map(|t| match start {
-            Some(s) => t.starting_at(s),
-            None => t,
-        });
         ctx.request_repaint();
     } else if fit_again {
         reset_view(view);

@@ -82,7 +82,6 @@ impl App {
             Answer::Split(first, second) => self.apply_split(i, first, second),
             Answer::SplitKeep(first, second) => self.apply_split_keep(i, first, second),
             Answer::Straighten(skew) => self.apply_straighten(i, skew),
-            Answer::Text(edits) => self.apply_text(i, edits),
             Answer::Marks(marks) => self.apply_marks(i, marks),
             Answer::History(back) => {
                 self.preview_history(back);
@@ -227,19 +226,6 @@ impl App {
         if edit::set_skew(&mut self.items, i, skew, &mut self.next_page_id) {
             let text = if skew == 0 { format!("Page {} is not straightened any more.", i + 1) } else { format!("Straightened page {} by {:.2}\u{b0}.", i + 1, f32::from(skew.abs()) / 100.0) };
             self.say(text, false);
-        }
-    }
-
-    /// The text tool was applied on card `i`: the card gets a new page with the text boxes moved or deleted (`None` = the page
-    /// as it is). One undo step.
-    fn apply_text(&mut self, i: usize, edits: Option<std::sync::Arc<crate::textedit::TextEdits>>) {
-        let Some(item) = self.items.get(i) else { return };
-        if item.page.edits == edits {
-            return;
-        }
-        self.history.record(&self.items);
-        if edit::set_edits(&mut self.items, i, edits, &mut self.next_page_id) {
-            self.say(format!("Changed the text of page {}.", i + 1), false);
         }
     }
 
