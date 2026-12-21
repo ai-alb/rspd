@@ -6,6 +6,7 @@ mod apply;
 #[allow(dead_code)]
 mod fontembed;
 mod find;
+pub mod fontmatch;
 mod fontname;
 mod formwalk;
 mod group;

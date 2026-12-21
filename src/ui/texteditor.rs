@@ -20,6 +20,7 @@ mod cursor;
 mod findfont;
 mod guides;
 mod history;
+mod matchfont;
 mod nudge;
 mod layers;
 mod panel;
@@ -410,6 +411,7 @@ impl TextEdit {
 /// The id of the help button: its tooltip is all it does.
 const HELP: usize = usize::MAX;
 const FIND: usize = usize::MAX - 1;
+const MATCH: usize = usize::MAX - 2;
 const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
     ("Mouse", &[("Drag", "Move a box (Shift: straight)"), ("Corner", "Scale"), ("Round handle", "Turn (Shift: 15\u{b0} steps)"), ("Double click", "Change words, or new text on bare page"), ("Wheel", "Zoom"), ("Ctrl while dragging", "No snapping"), ("Space + drag, middle button", "Move the page")]),
     ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Cancel")]),
@@ -854,7 +856,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         }
         edit_group.push((3, delete));
         groups.push(edit_group);
-        groups.push(vec![(FIND, Btn { label: "Find this font", icon: None, tip: "Copy the picked words as a picture and open a font matcher site", role: Role::Secondary, enabled: edit.picked.is_some() })]);
+        groups.push(vec![(FIND, Btn { label: "Find this font", icon: None, tip: "Copy the picked words as a picture and open a font matcher site", role: Role::Secondary, enabled: edit.picked.is_some() }), (MATCH, Btn { label: "Match my fonts", icon: None, tip: "Compare the picked words with the fonts installed on this PC", role: Role::Secondary, enabled: edit.picked.is_some() })]);
         groups.push(vec![(HELP, Btn { label: "", icon: Some(Glyph::Help), tip: "Mouse and keyboard help", role: Role::Secondary, enabled: true })]);
         groups.push(vec![(CANCEL, Btn { label: "Cancel", icon: Some(Glyph::X), tip: "Leave the tool, nothing changes (Esc)", role: Role::Secondary, enabled: true })]);
         let ids: Vec<usize> = groups.iter().flatten().map(|(id, _)| *id).collect();
@@ -896,6 +898,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     help_window(ctx, clicked == Some(HELP));
     if let (true, Some(b)) = (clicked == Some(FIND), pick.filter(|b| !picks::is_pic(b))) {
         findfont::start(ctx, edit.plain.clone(), edit.picked, [b.x0, b.y0, b.x1, b.y1]);
+    }
+    if let (true, Some(b)) = (clicked == Some(MATCH), pick.filter(|b| !picks::is_pic(b))) {
+        matchfont::start(ctx, edit.plain.clone(), edit.picked, [b.x0, b.y0, b.x1, b.y1], &b.text, b.lines);
     }
     if clicked == Some(ZOUT) {
         edit.zoom_by = 1.0 / STEP;
