@@ -105,11 +105,13 @@ pub(super) fn pointer(reds: &mut Reds, bg: &egui::Response, ctx: &egui::Context,
         return;
     }
     let hover = ctx.input(|i| i.pointer.hover_pos());
-    ctx.set_cursor_icon(match (reds.act, hover.and_then(|p| take(reds, p, v))) {
-        (Some(a), _) => icon(a.edges),
-        (None, Some((_, _, e))) => icon(e),
-        _ => CursorIcon::Crosshair,
-    });
+    if bg.contains_pointer() || bg.dragged() {
+        ctx.set_cursor_icon(match (reds.act, hover.and_then(|p| take(reds, p, v))) {
+            (Some(a), _) => icon(a.edges),
+            (None, Some((_, _, e))) => icon(e),
+            _ => CursorIcon::Crosshair,
+        });
+    }
     let clamp = |p: (f64, f64)| (p.0.clamp(0.0, f64::from(v.w_pt)), p.1.clamp(0.0, f64::from(v.h_pt)));
     if bg.drag_started() {
         let press = ctx.input(|i| i.pointer.press_origin());

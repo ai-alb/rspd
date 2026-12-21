@@ -68,10 +68,26 @@ fn rows(km: &KeyMap) -> Vec<(Vec<String>, String)> {
         (vec![own("Ctrl"), own("+"), own("Wheel")], own("thumbnails bigger or smaller")),
         (vec![own("Preview")], own("preview a page (arrows, Esc)")),
         (vec![own("Wheel")], own("zoom the open preview (+ - 0)")),
-        (vec![own("Crop")], own("in the preview: keep part of a picture (the rest is cut away); Auto trim puts the rectangle on the content. On a PDF page, mode Hide only hides the rest (it stays in the file), Remove deletes it from the exported file, Picture turns the page into a picture first (its text is lost) and crops that (Enter: apply, Esc: cancel). Select menu: Trim pages does it for many")),
-        (vec![own("Split")], own("in the preview: cut a picture or a PDF page in two pages; Auto fold puts the line on the fold; on a PDF page mode Hide or Remove as for Crop (Enter, Esc)")),
-        (vec![own("Straighten")], own("in the preview: turn a tilted picture straight, by hand or Auto (Enter, Esc). Select menu: Straighten pages does it for many, PDF pages too (there only the Select menu)")),
-        (vec![own("Edit text")], own("in the preview, PDF pages: outlines the text boxes of the page, click one to see it, double click it to change its words, size, alignment, colour, bold / italic and font (typed on the page with a bar of looks above it: Ctrl+Enter or a click outside keeps it, Esc cancels), Add text then a click on the page puts a new box (drag it, double click it, Delete removes it), drag it to move it, drag a corner to scale it, drag the round handle to turn it (Shift: 15\u{b0} steps), Delete removes it, Read text finds the lines of a scanned page (needs the OCR files): double click a line to change its words (Erase old picture, on by default, fills the old picture of the line with the paper round it when you apply; text hidden under the line stays), Black box: drag on the page to draw a black box, click one and Delete removes it (Apply removes what lies under a box from the file: text, hidden text, parts of pictures (the picture becomes an RGB picture), lines and shapes, links, or stops and says why; bookmark titles and font files are not changed), Apply keeps the edit (Esc closes)")),
+        (vec![], own("Preview tools")),
+        (vec![own("Crop")], own("keep part of a page (Enter, Esc)")),
+        (vec![own("Split")], own("cut a page in two (Enter, Esc)")),
+        (vec![own("Straighten")], own("level a tilted picture")),
+        (vec![own("E")], own("open Edit text")),
+        (vec![], own("Crop, Split: PDF page")),
+        (vec![own("Hide")], own("rest stays in the file, hidden")),
+        (vec![own("Remove")], own("rest is deleted on export")),
+        (vec![own("Picture")], own("crop only: page becomes a picture, text lost")),
+        (vec![], own("Many pages")),
+        (vec![own("Select")], own("menu: Trim pages, Straighten pages")),
+        (vec![], own("Edit text")),
+        (vec![own("Click")], own("pick a box (more in its ? help)")),
+        (vec![own("Double click")], own("change words and look")),
+        (vec![own("Ctrl+Enter")], own("keep the words")),
+        (vec![own("Add text")], own("then click: a new box")),
+        (vec![own("Read text")], own("lines of a scan (needs OCR files)")),
+        (vec![own("Erase old picture")], own("paper over the old scan line; hidden text stays")),
+        (vec![own("Black box")], own("Apply deletes what is under it, or says why not")),
+        (vec![own("Black box")], own("keeps bookmark titles and font files")),
         (vec![own("Esc")], own("cancel a drag, clear the selection")),
         (vec![k(Act::Help)], own("this help")),
         (vec![own("F1")], own("this help")),
@@ -125,13 +141,7 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
             fresh = true;
         }
     }
-    let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
-    let frame = egui::Frame::new()
-        .fill(theme::SURF2)
-        .stroke(Stroke::new(1.0, theme::LINE2))
-        .corner_radius(12)
-        .inner_margin(Margin::symmetric(18, 16))
-        .shadow(shadow);
+    let frame = frame();
     // a box in the middle, not the whole window height: html `.help-pop` is max-height min(80vh, 640px); the header, the
     // reset button and the frame margins take about 112 px of that, the rest scrolls
     let screen = ctx.content_rect();
@@ -185,6 +195,12 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
                 } else {
                     egui::Grid::new("help keys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                         for (caps, what) in rows(km) {
+                            // a row without keys is a heading
+                            if caps.is_empty() {
+                                ui.label(RichText::new(what).font(theme::semibold(11.2)).color(theme::TEXT));
+                                ui.end_row();
+                                continue;
+                            }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 for cap in &caps {
@@ -230,8 +246,19 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
     out
 }
 
+/// The frame of a help window.
+pub(super) fn frame() -> egui::Frame {
+    let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(128) };
+    egui::Frame::new()
+        .fill(theme::SURF2)
+        .stroke(Stroke::new(1.0, theme::LINE2))
+        .corner_radius(12)
+        .inner_margin(Margin::symmetric(18, 16))
+        .shadow(shadow)
+}
+
 /// The X of the window header: 28 px square, muted cross, lit on hover (own look, the 36 px toolbar icon was too big for the title line).
-fn close_button(ui: &mut egui::Ui) -> bool {
+pub(super) fn close_button(ui: &mut egui::Ui) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
     let response = ui.interact(rect, ui.make_persistent_id("help close"), Sense::click());
     let hover = response.hovered();
@@ -356,7 +383,7 @@ fn chip(ui: &mut egui::Ui, text: &str) {
 }
 
 /// A key cap (html `kbd`).
-fn kbd(ui: &mut egui::Ui, text: &str) {
+pub(super) fn kbd(ui: &mut egui::Ui, text: &str) {
     egui::Frame::new()
         .fill(theme::SURF3)
         .stroke(Stroke::new(1.0, theme::LINE2))

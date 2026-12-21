@@ -5,11 +5,12 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Vec2};
 
 use super::glyph::Glyph;
 use super::look::Role;
 use super::chrome::{self, PanelBtn, StripAct, ToolZoom};
+use super::help;
 use super::stage;
 use super::theme;
 use crate::model::page::{Item, Page, PageSrc};
@@ -443,28 +444,51 @@ const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
     ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Cancel")]),
 ];
 
-/// The help panel, open until the help button or its close mark is clicked.
+fn help_id() -> egui::Id {
+    egui::Id::unique("textedit_help")
+}
+
+fn help_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(help_id())).unwrap_or(false)
+}
+
+/// The help panel, open until the help button, its close mark or Esc. Looks as the main help does (v9.66).
 fn help_window(ctx: &egui::Context, toggle: bool) {
-    let id = egui::Id::unique("textedit_help");
-    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) != toggle;
+    let mut open = help_open(ctx) != toggle;
     if open {
-        egui::Window::new("Edit text help").order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).open(&mut open).show(ctx, |ui| {
-            for (title, rows) in HELP_ROWS {
-                ui.add_space(6.0);
-                ui.strong(title);
-                egui::Grid::new(title).num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
-                    for (key, what) in rows {
-                        ui.monospace(*key);
-                        ui.label(*what);
-                        ui.end_row();
-                    }
+        let mut close = false;
+        egui::Window::new("Edit text help")
+            .id(egui::Id::unique("textedit help window"))
+            .order(egui::Order::Tooltip)
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(help::frame())
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Edit text").font(theme::semibold(16.8)).color(theme::TEXT));
+                    ui.add_space(160.0);
+                    close |= help::close_button(ui);
                 });
-            }
-            ui.add_space(6.0);
-            ui.weak("Blue boxes are text, purple boxes pictures and drawings.");
-        });
+                for (title, rows) in HELP_ROWS {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(title).font(theme::semibold(11.2)).color(theme::MUTED));
+                    ui.add_space(4.0);
+                    egui::Grid::new(title).num_columns(2).spacing([14.0, 7.0]).show(ui, |ui| {
+                        for (key, what) in rows {
+                            help::kbd(ui, key);
+                            ui.label(RichText::new(*what).font(theme::regular(13.0)).color(theme::MUTED));
+                            ui.end_row();
+                        }
+                    });
+                }
+                ui.add_space(10.0);
+                ui.label(RichText::new("Blue boxes are text, purple boxes pictures and drawings.").font(theme::regular(12.5)).color(theme::MUTED));
+            });
+        open = !close;
     }
-    ctx.data_mut(|d| d.insert_temp(id, open));
+    ctx.data_mut(|d| d.insert_temp(help_id(), open));
 }
 
 /// One line of the caption about the picked box.
@@ -564,7 +588,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         if let Some(found) = &found {
             let v = View { fit, w_pt: plain.w, h_pt: plain.h };
             let shift = ctx.input(|i| i.modifiers.shift);
-            let hover = ctx.input(|i| i.pointer.hover_pos());
+            // none while something lies over the page (the help window): its pointer must not be the page's (v9.66)
+            let hover = ctx.input(|i| i.pointer.hover_pos()).filter(|_| bg.contains_pointer() || bg.dragged());
             let under = hover.and_then(|p| hit(found, &edit.edits, p, &v));
             // the handles of the picked box, where the pointer can take them
             let picked_box = |edit: &TextEdit| edit.picked.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits));
@@ -962,6 +987,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             None => edit.adding = true,
         }
         ctx.request_repaint();
+    }
+    // Esc closes the help first, not the tool
+    if help_open(ctx) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        clicked = Some(HELP);
     }
     let (enter, del, esc) = ctx.input(|i| (i.key_pressed(Key::Enter) && !typing, i.key_pressed(Key::Delete) && !typing, i.key_pressed(Key::Escape) && !typing));
     let pick = found.as_ref().and_then(|f| edit.picked.and_then(|i| f.boxes.get(i)));
