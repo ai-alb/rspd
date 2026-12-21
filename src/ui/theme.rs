@@ -174,6 +174,9 @@ fn build_fonts(ctx: &egui::Context, extra: u8) {
     ctx.set_fonts(defs);
 }
 
+/// Most fonts of the words field held at once.
+const EDIT_KEPT: usize = 12;
+
 /// Windows font files read for the words field of the text tool (v9.35), by font key (family x 4 + bold + 2 x italic, as
 /// `textedit::system_font`). `None` = missing or damaged: the field keeps the proportional font and is not tried again.
 static EDIT: Mutex<Vec<(u32, Option<Arc<FontFile>>)>> = Mutex::new(Vec::new());
@@ -200,7 +203,13 @@ pub fn edit_font(ctx: &egui::Context, key: u32, size: f32) -> FontId {
         None => {
             let bytes = crate::textedit::system_font(key).ok().filter(|f| face_ok(&f.data, f.index)).map(Arc::new);
             let found = bytes.is_some();
-            EDIT.lock().unwrap_or_else(PoisonError::into_inner).push((key, bytes));
+            {
+                let mut held = EDIT.lock().unwrap_or_else(PoisonError::into_inner);
+                held.push((key, bytes));
+                // the wheel over the font box walks through many fonts: only the last ones stay in memory (v9.68)
+                let over = held.len().saturating_sub(EDIT_KEPT);
+                held.drain(..over);
+            }
             if found {
                 build_fonts(ctx, LOADED.load(Ordering::Relaxed));
                 ctx.request_repaint();

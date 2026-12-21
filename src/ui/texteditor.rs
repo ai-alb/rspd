@@ -20,6 +20,7 @@ use crate::thumbs::Thumbs;
 
 mod cursor;
 mod findfont;
+mod format;
 mod guides;
 mod history;
 mod matchfont;

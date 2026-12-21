@@ -5,9 +5,6 @@ use eframe::egui::RichText;
 use super::*;
 use crate::textedit::catalog;
 
-/// Width of the looks box in the side panel: the panel less its 16 pt sides and the 8 pt margin of the box.
-const WIDTH: f32 = chrome::PANEL_W - 48.0;
-
 /// The words being typed in a box (double click).
 #[derive(Clone)]
 pub(super) struct Typing {
@@ -188,81 +185,46 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         r
     });
     let box_rect = editor.inner;
-    // the looks of the words: in the panel at the right (v9.38, as Acrobat)
-    let mut bar_changed = false;
-    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left() + 16.0, panel.1)).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-            ui.set_width(WIDTH);
-            ui.label(RichText::new("Format text").strong());
-            ui.add_space(6.0);
-            ui.label("Font");
-            if comparing {
-                ui.label("Finding the closest font\u{2026}");
-            }
-            if !pdf_font.is_empty() {
-                let note = if named == 0 { " (not installed)" } else { "" };
-                ui.add(egui::Label::new(format!("In the PDF: {pdf_font}{note}")).wrap()).on_hover_text("The font name stored in the file. Find this font searches the web for it.");
-            }
-            bar_changed |= font_list(ui, &mut family, pdf_font, named, guessed);
-            ui.add_space(6.0);
-            ui.label("Size");
-            ui.horizontal(|ui| {
-                if ui.button("\u{2212}").on_hover_text("Smaller letters").clicked() {
-                    size = (size - 1.0).max(4.0);
-                    bar_changed = true;
-                }
-                bar_changed |= ui.add(egui::DragValue::new(&mut size).range(4.0..=400.0).speed(0.2).suffix(" pt")).on_hover_text("Letter size in points. Drag or type.").changed();
-                if ui.button("+").on_hover_text("Larger letters").clicked() {
-                    size = (size + 1.0).min(400.0);
-                    bar_changed = true;
-                }
-            });
-            ui.add_space(6.0);
-            ui.label("Style and alignment");
-            ui.horizontal(|ui| {
-                bar_changed |= ui.toggle_value(&mut bold, RichText::new("B").strong()).on_hover_text("Bold").changed();
-                bar_changed |= ui.toggle_value(&mut italic, RichText::new("I").italics()).on_hover_text("Italic").changed();
-                ui.separator();
-                for (a, tip) in [(Align::Left, "Lines start at the left edge of the box"), (Align::Centre, "Lines are centred in the box"), (Align::Right, "Lines end at the right edge of the box")] {
-                    if align_button(ui, a, align == a).on_hover_text(tip).clicked() {
-                        align = a;
-                        bar_changed = true;
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            ui.label("Colour");
-            ui.horizontal_wrapped(|ui| {
-                let as_is = ui.selectable_label(!own, "Auto").on_hover_text("The colour the text has now (black for new text)");
-                if as_is.clicked() {
-                    own = false;
-                    bar_changed = true;
-                }
-                if swatches(ui, &mut rgb, own) {
-                    own = true;
-                    bar_changed = true;
-                }
-            });
-            if at.is_some() {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    bar_changed |= ui.checkbox(&mut cover, "Cover").on_hover_text("Paints a rectangle under the text first, so old text or a scan under it is hidden (not removed from the file).").changed();
-                    if cover {
-                        bar_changed |= ui.color_edit_button_srgb(&mut cover_rgb).on_hover_text("Colour of the rectangle").changed();
-                    }
-                });
-                if let Some((_, on)) = erase.as_mut() {
-                    bar_changed |= ui.checkbox(on, "Erase old picture").on_hover_text("Replaces the old picture of the line with the paper round it, in the page picture, so no old pixels stay under the new words. Text hidden under the line (an OCR layer) stays.").changed();
-                }
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                let set = egui::Button::new(RichText::new("Done").color(Color32::WHITE)).fill(theme::ACCENT);
-                ok = ui.add(set).on_hover_text("Keep these words and this look (Ctrl+Enter, or click outside the box)").clicked();
-                cancel = ui.button("Cancel").on_hover_text("Drop the change (Esc)").clicked();
-            });
-        });
+    // the looks of the words: in the panel at the right (v9.38, as Acrobat; flat sections and the foot since v9.68)
+    let all = catalog::get();
+    let auto_name = if named != 0 {
+        format!("As PDF: {}", all.family_name(named).unwrap_or_default())
+    } else if guessed != 0 {
+        format!("Closest: {}", all.family_name(guessed).unwrap_or_default())
+    } else if pdf_font.is_empty() {
+        "Auto (Arial)".to_owned()
+    } else {
+        "Arial (stand-in)".to_owned()
+    };
+    let note = if comparing {
+        "Finding the closest font\u{2026}".to_owned()
+    } else if pdf_font.is_empty() {
+        String::new()
+    } else {
+        format!("In the PDF: {pdf_font}{}", if named == 0 { " (not installed)" } else { "" })
+    };
+    let bar = egui::Area::new(Id::unique("text edit panel")).order(Order::Foreground).fixed_pos(pos2(panel.0.left(), panel.1)).show(ctx, |ui| {
+        ui.set_min_size(vec2(panel.0.width(), (panel.0.bottom() - panel.1).max(0.0)));
+        let words = format::Words {
+            families: &all.families,
+            auto: &auto_name,
+            note: &note,
+            family: &mut family,
+            size: &mut size,
+            bold: &mut bold,
+            italic: &mut italic,
+            align: &mut align,
+            own: &mut own,
+            rgb: &mut rgb,
+            cover: at.is_some().then_some((&mut cover, &mut cover_rgb)),
+            erase: erase.as_mut().map(|e| &mut e.1),
+        };
+        format::show(ui, panel.0, panel.1, words)
     });
+    let (mut bar_changed, done, dropped) = (bar.inner.changed, bar.inner.done, bar.inner.cancel);
+    ok |= done;
+    cancel |= dropped;
+    bar_changed &= !(done || dropped);
     if bar_changed {
         if let Some(id) = field_id {
             ctx.memory_mut(|m| m.request_focus(id));
@@ -362,120 +324,4 @@ fn coloured(text: &str, old: &[(char, usize)], colours: &[[u8; 3]], font: &egui:
         job.append(c.encode_utf8(&mut buf), 0.0, egui::TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)));
     }
     job
-}
-
-/// All installed font families, with a field that filters them (v9.61). Arrows move, Enter picks (v9.65). True when
-/// another one was chosen.
-fn font_list(ui: &mut egui::Ui, family: &mut u16, pdf_font: &str, named: u16, guessed: u16) -> bool {
-    let all = catalog::get();
-    let auto = if named != 0 {
-        format!("As PDF: {}", all.family_name(named).unwrap_or_default())
-    } else if guessed != 0 {
-        format!("Closest: {}", all.family_name(guessed).unwrap_or_default())
-    } else if pdf_font.is_empty() {
-        "Auto (Arial)".to_owned()
-    } else {
-        "Arial (stand-in)".to_owned()
-    };
-    let name = all.family_name(*family).unwrap_or(&auto).to_owned();
-    let mut chosen = false;
-    let state_id = Id::unique("text edit font filter");
-    egui::ComboBox::from_id_salt("text edit family")
-        .selected_text(name)
-        .width(WIDTH)
-        .height(360.0)
-        // a click into the filter field must not close the list
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show_ui(ui, |ui| {
-            let frame = ui.ctx().cumulative_frame_nr();
-            // filter, highlighted row, last frame the list was drawn
-            let (mut filter, mut at, last): (String, usize, u64) = ui.ctx().data_mut(|d| d.get_temp(state_id)).unwrap_or_default();
-            let opened = last + 1 < frame;
-            if opened {
-                filter.clear();
-            }
-            // taken before the field sees them
-            let [down, up, page_down, page_up, enter] = ui.input_mut(|i| [Key::ArrowDown, Key::ArrowUp, Key::PageDown, Key::PageUp, Key::Enter].map(|k| i.consume_key(egui::Modifiers::NONE, k)));
-            let field = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Type to find a font"));
-            if opened {
-                field.request_focus();
-            }
-            let want = filter.to_lowercase();
-            let found = all.families.iter().enumerate().filter(|(_, n)| n.to_lowercase().contains(&want)).map(|(k, _)| (k + 1) as u16);
-            let ids: Vec<u16> = want.is_empty().then_some(0).into_iter().chain(found).collect();
-            if opened {
-                at = ids.iter().position(|id| *id == *family).unwrap_or(0);
-            } else if field.changed() {
-                at = 0;
-            }
-            if down {
-                at += 1;
-            }
-            if page_down {
-                at += 10;
-            }
-            if up {
-                at = at.saturating_sub(1);
-            }
-            if page_up {
-                at = at.saturating_sub(10);
-            }
-            at = at.min(ids.len().saturating_sub(1));
-            let moved = opened || field.changed() || down || up || page_down || page_up;
-            let mut pick = if enter { ids.get(at).copied() } else { None };
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                for (n, &id) in ids.iter().enumerate() {
-                    let row = ui.selectable_label(n == at, all.family_name(id).unwrap_or(&auto));
-                    if n == at && moved {
-                        row.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if row.clicked() {
-                        pick = Some(id);
-                    }
-                }
-            });
-            if let Some(id) = pick {
-                *family = id;
-                chosen = true;
-                ui.close();
-            }
-            ui.ctx().data_mut(|d| d.insert_temp(state_id, (filter, at, frame)));
-        });
-    chosen
-}
-
-/// Colours to pick from, and the colour picker of egui for any other.
-const SWATCHES: [[u8; 3]; 6] = [[0, 0, 0], [255, 255, 255], [200, 30, 30], [30, 140, 60], [30, 80, 200], [240, 200, 30]];
-
-/// Round colour buttons and a picker button. True when a colour was chosen.
-fn swatches(ui: &mut egui::Ui, rgb: &mut [u8; 3], own: bool) -> bool {
-    let mut chosen = false;
-    for c in SWATCHES {
-        let on = own && *rgb == c;
-        let stroke = Stroke::new(if on { 2.0 } else { 1.0 }, if on { theme::ACCENT } else { Color32::from_gray(120) });
-        let button = egui::Button::new("").fill(Color32::from_rgb(c[0], c[1], c[2])).stroke(stroke).corner_radius(9.0).min_size(vec2(18.0, 18.0));
-        if ui.add(button).on_hover_text("Use this colour").clicked() {
-            *rgb = c;
-            chosen = true;
-        }
-    }
-    chosen |= ui.color_edit_button_srgb(rgb).on_hover_text("Any other colour").changed();
-    chosen
-}
-
-/// An alignment button: three short lines, left, centred or right.
-fn align_button(ui: &mut egui::Ui, a: Align, on: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
-    let visuals = ui.style().interact_selectable(&response, on);
-    ui.painter().rect(rect, 4.0, visuals.weak_bg_fill, visuals.bg_stroke, StrokeKind::Inside);
-    for (n, len) in [11.0_f32, 7.0, 11.0].into_iter().enumerate() {
-        let y = rect.top() + 6.0 + n as f32 * 4.5;
-        let x0 = match a {
-            Align::Left => rect.left() + 6.0,
-            Align::Centre => rect.center().x - len / 2.0,
-            Align::Right => rect.right() - 6.0 - len,
-        };
-        ui.painter().line_segment([pos2(x0, y), pos2(x0 + len, y)], Stroke::new(1.5, visuals.fg_stroke.color));
-    }
-    response
 }
