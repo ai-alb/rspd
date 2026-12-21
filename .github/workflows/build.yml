@@ -40,8 +40,16 @@ jobs:
           rc=${PIPESTATUS[0]}
           echo "Crates compiled: $(grep -c '^ *Compiling' build.log)" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
+      # the DLLs never change for one version: download once, then take the zip from the cache
+      - name: Text runtime cache
+        id: textrt
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: text-runtime.zip
+          key: text-runtime-1.24.4-v1   # change together with the version below
       - name: Text runtime (3 DLLs of the Microsoft DirectML wheel, design.md s66d)
         # the app loads them at run time (ort load-dynamic); update.ps1 -Text fetches this zip. A failure here must not stop the release.
+        if: steps.textrt.outputs.cache-hit != 'true'
         continue-on-error: true
         shell: bash
         run: |
@@ -50,11 +58,12 @@ jobs:
           import glob, os, zipfile
           wheel = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "whl", "*.whl"))[0]
           src = zipfile.ZipFile(wheel)
-          with zipfile.ZipFile("text-runtime.zip", "w", zipfile.ZIP_DEFLATED) as out:
+          with zipfile.ZipFile("text-runtime.tmp", "w", zipfile.ZIP_DEFLATED) as out:
               for name in ["onnxruntime.dll", "DirectML.dll", "onnxruntime_providers_shared.dll"]:
                   data = src.read("onnxruntime/capi/" + name)
                   assert len(data) > 10000, name
                   out.writestr(name, data)
+          os.replace("text-runtime.tmp", "text-runtime.zip")
           EOF
           ls -l text-runtime.zip
       - name: Publish build log (branch buildlog)
