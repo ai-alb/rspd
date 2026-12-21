@@ -18,6 +18,7 @@ use crate::model::crop::Crop;
 use crate::model::edit;
 use crate::model::keep::Keep;
 use crate::ui::preview::{self, Answer, PvView};
+use crate::ui::pvpages;
 
 /// A Save image in progress: the answer (`None` = the Save window was closed) and the page number for the message.
 pub struct PvSave {
@@ -42,6 +43,7 @@ impl App {
         self.pv_view = PvView::default();
         // the big texture is not needed any more
         self.pv_thumbs.clear();
+        self.pg_thumbs.clear();
     }
 
     /// Once a frame: the window, if open.
@@ -63,7 +65,7 @@ impl App {
             return;
         }
         let steps = (self.history.can_undo(), self.history.can_redo());
-        match preview::show(ctx, &mut self.pv_thumbs, &self.items[i], i, len, self.pv_save.is_some(), steps, &mut self.prefs.autohide, &mut self.pv_view) {
+        match preview::show(ctx, &mut self.pv_thumbs, &mut self.pg_thumbs, &self.items, i, self.pv_save.is_some(), steps, &mut self.prefs.autohide, &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {
@@ -86,6 +88,49 @@ impl App {
                 self.preview_history(back);
                 ctx.request_repaint();
             }
+            Answer::Pages(act) => {
+                self.preview_pages(i, act);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Something asked for in the pages panel while card `open` is shown. One undo step each, as in the main window. The
+    /// preview stays on the same page; a new blank page is opened; when the open page is deleted the next one takes its place.
+    fn preview_pages(&mut self, open: usize, act: pvpages::Act) {
+        let Some(shown) = self.items.get(open).map(|it| (it.page.id, it.rot)) else { return };
+        let len = self.items.len();
+        let mut go = None;
+        match act {
+            pvpages::Act::Open(to) => go = Some(to),
+            pvpages::Act::Move(from, to) if from < len && to < len && from != to => self.move_page(from, to),
+            pvpages::Act::Rotate(at, quarters) if at < len => {
+                self.history.record(&self.items);
+                edit::rotate(&mut self.items[at], quarters);
+            }
+            pvpages::Act::Delete(at) if at < len => {
+                self.history.record(&self.items);
+                edit::remove(&mut self.items, at);
+                self.say(format!("Deleted page {}. Ctrl+Z brings it back.", at + 1), false);
+            }
+            pvpages::Act::AddBlank => {
+                self.history.record(&self.items);
+                edit::insert_blank(&mut self.items, open + 1, &mut self.next_page_id);
+                go = Some(open + 1);
+            }
+            _ => return,
+        }
+        if self.items.is_empty() {
+            self.close_preview();
+            return;
+        }
+        // card numbers may have changed
+        self.anchor = None;
+        self.focus = None;
+        let to = go.or_else(|| self.items.iter().position(|it| it.page.id == shown.0)).unwrap_or(open).min(self.items.len() - 1);
+        self.preview = Some(to);
+        if (self.items[to].page.id, self.items[to].rot) != shown {
+            self.pv_view = PvView::default();
         }
     }
 

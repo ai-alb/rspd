@@ -1,6 +1,7 @@
 //! The frame of the preview window and its tools (option A, the Acrobat layout): a top bar, a side panel and a bottom
 //! strip that stay where they are, and the room that is left for the page. Nothing here moves with the page size.
 //! Slice 1 (v9.58) uses it for the preview itself; the tools follow one by one.
+//! Over 500 lines: the frame and its widgets share their sizes (a split is its own slice).
 
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ pub const TOP_H: f32 = 52.0;
 pub const STRIP_H: f32 = 34.0;
 /// Width of the side panel.
 pub const PANEL_W: f32 = 264.0;
+/// Width of the pages panel at the left of the preview.
+pub const PAGES_W: f32 = 150.0;
 /// Under this window width the panel is left out, so the page keeps its room.
 const PANEL_MIN_SCREEN: f32 = 980.0;
 /// Side of a flat button.
@@ -35,19 +38,25 @@ pub struct Zones {
     pub top: Rect,
     pub strip: Rect,
     pub panel: Option<Rect>,
+    /// The pages panel at the left (preview only).
+    pub left: Option<Rect>,
     /// What is left for the page.
     pub area: Rect,
 }
 
-/// The zones of a window `screen`. `want_panel` = this state has a side panel (it is left out when the window is narrow).
-pub fn zones(screen: Rect, want_panel: bool) -> Zones {
+/// The zones of a window `screen`. `want_left` / `want_panel` = the pages panel / the side panel is to be shown (both are
+/// left out when the window is narrow).
+pub fn zones(screen: Rect, want_left: bool, want_panel: bool) -> Zones {
     let top = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + TOP_H));
     let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STRIP_H), screen.max);
     let panel = (want_panel && screen.width() >= PANEL_MIN_SCREEN)
         .then(|| Rect::from_min_max(pos2(screen.right() - PANEL_W, top.bottom()), pos2(screen.right(), strip.top())));
+    let left = (want_left && screen.width() >= PANEL_MIN_SCREEN)
+        .then(|| Rect::from_min_max(pos2(screen.left(), top.bottom()), pos2(screen.left() + PAGES_W, strip.top())));
     let right = panel.map_or(screen.right(), |p| p.left());
-    let area = Rect::from_min_max(pos2(screen.left(), top.bottom()), pos2(right, strip.top()));
-    Zones { top, strip, panel, area }
+    let start = left.map_or(screen.left(), |p| p.right());
+    let area = Rect::from_min_max(pos2(start, top.bottom()), pos2(right, strip.top()));
+    Zones { top, strip, panel, left, area }
 }
 
 /// The fill and the edge lines of the bars and the panel.
@@ -60,6 +69,10 @@ pub fn paint_frame(painter: &Painter, z: &Zones) {
     if let Some(p) = z.panel {
         painter.rect_filled(p, 0.0, theme::SURF);
         painter.line_segment([p.left_top(), p.left_bottom()], line);
+    }
+    if let Some(p) = z.left {
+        painter.rect_filled(p, 0.0, theme::SURF);
+        painter.line_segment([p.right_top(), p.right_bottom()], line);
     }
 }
 
@@ -339,7 +352,7 @@ pub fn tool_zones(screen: Rect) -> Zones {
     let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - STRIP_H), screen.max);
     let panel = Rect::from_min_max(pos2((screen.right() - PANEL_W).max(screen.left()), top.bottom()), pos2(screen.right(), strip.top()));
     let area = Rect::from_min_max(pos2(screen.left(), top.bottom()), pos2(panel.left(), strip.top()));
-    Zones { top, strip, panel: Some(panel), area }
+    Zones { top, strip, panel: Some(panel), left: None, area }
 }
 
 /// Where a picture of `w` x `h` goes in a tool: as large as fits in the area with the margin, centred. Returns the box and the zones.

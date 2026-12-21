@@ -300,6 +300,12 @@ pub fn delete_selected(items: &mut Vec<Item>) -> usize {
 /// PDF page, else A4 (html `addBlank`). Returns its position.
 pub fn add_blank(items: &mut Vec<Item>, next_id: &mut u64) -> usize {
     let at = items.iter().rposition(|item| item.sel).map_or(items.len(), |i| i + 1);
+    insert_blank(items, at, next_id)
+}
+
+/// A blank page at position `at` (the end when past it), sized like `add_blank` says. Returns its position.
+pub fn insert_blank(items: &mut Vec<Item>, at: usize, next_id: &mut u64) -> usize {
+    let at = at.min(items.len());
     // html: `pages[at-1] || pages[0]` as the size reference
     let reference = items.get(at.wrapping_sub(1)).or_else(|| items.first());
     let (w, h) = match reference {

@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-use crate::ui::autohide;
+use crate::ui::autohide::{self, Side};
 use super::chrome::{self, StripAct, TopAct};
 use super::cropper::{self, CropEdit};
 use super::splitter::{self, SplitEdit};
@@ -13,6 +13,7 @@ use super::straightener::{self, StraightenEdit};
 use super::texteditor::{self, Start, TextEdit};
 use super::glyph::Glyph;
 use super::pvmarks::{self, Act};
+use super::pvpages;
 use super::pvselect::Select;
 use super::grid::draw_thumb;
 use super::theme;
@@ -86,6 +87,8 @@ pub enum Answer {
     Marks(Option<Marks>),
     /// The Undo button (`true`) or Redo button (`false`) of the panel.
     History(bool),
+    /// Something asked for in the pages panel.
+    Pages(pvpages::Act),
 }
 
 /// Empty room between the page and the bars / the panel.
@@ -160,7 +163,8 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize, total: usize, saving: bool, steps: (bool, bool), hide: &mut bool, view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, small: &mut Thumbs, items: &[Item], index: usize, saving: bool, steps: (bool, bool), hide: &mut bool, view: &mut PvView) -> Answer {
+    let (item, total) = (&items[index], items.len());
     // the crop tool takes the whole window while it is open
     if let Some(edit) = view.crop.as_mut() {
         return match cropper::show(ctx, thumbs, item, edit) {
@@ -237,9 +241,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
     };
     // top bar, bottom strip and side panel keep their place; the page takes the room between them
     // with auto-hide the page is laid out over the full width and the panel opens over it, so the page stays put
-    let zones = chrome::zones(screen, autohide::open(ctx, *hide));
+    let pages_open = autohide::open(ctx, *hide, Side::Left, pvpages::dragging(ctx));
+    let zones = chrome::zones(screen, pages_open, autohide::open(ctx, *hide, Side::Right, false));
     let area = zones.area;
-    let room = chrome::zones(screen, !*hide).area;
+    let room = chrome::zones(screen, !*hide, !*hide).area;
     let turned = item.rot % 180 == 90;
     let (pw, ph) = if turned { (page.h, page.w) } else { (page.w, page.h) };
     let avail = vec2((room.width() - 2.0 * MARGIN).max(1.0), (room.height() - 2.0 * MARGIN).max(1.0));
@@ -354,7 +359,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
         }
         chrome::paint_frame(&painter, &zones);
         if *hide && zones.panel.is_none() {
-            painter.rect_filled(autohide::edge(screen), 0.0, theme::SURF3);
+            painter.rect_filled(autohide::edge(screen, Side::Right), 0.0, theme::SURF3);
+        }
+        if *hide && zones.left.is_none() {
+            painter.rect_filled(autohide::edge(screen, Side::Left), 0.0, theme::SURF3);
+        }
+        if let Some(left) = zones.left {
+            if let (Some(act), true) = (pvpages::show(ui, left, small, items, index), matches!(answer, Answer::Waiting)) {
+                answer = Answer::Pages(act);
+            }
         }
 
         // the page can be dragged while it is zoomed
@@ -409,7 +422,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, index: usize,
             None => {}
         }
         if let Some(panel) = zones.panel {
-            let kinds = [("Show panel", "The panel stays beside the page"), ("Auto-hide", "The panel opens when the pointer is at the right edge")];
+            let kinds = [("Show panels", "The panels stay beside the page"), ("Auto-hide", "A panel opens when the pointer is at its edge of the window")];
             if let (Some(n), _) = chrome::choice(ui, panel, panel.bottom() - 44.0, &kinds, usize::from(*hide)) {
                 *hide = n == 1;
                 ui.ctx().request_repaint();

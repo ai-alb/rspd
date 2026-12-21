@@ -15,6 +15,7 @@ pub mod images;
 pub mod look;
 pub mod preview;
 mod pvmarks;
+pub mod pvpages;
 mod pvselect;
 pub mod shell;
 mod slider;

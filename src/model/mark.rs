@@ -35,7 +35,6 @@ impl Mark {
 impl MarkKind {
     /// The kinds made from selected text.
     pub const TEXT: [MarkKind; 4] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly];
-    pub const ALL: [MarkKind; 9] = [MarkKind::Highlight, MarkKind::Underline, MarkKind::StrikeOut, MarkKind::Squiggly, MarkKind::Rectangle, MarkKind::Oval, MarkKind::Line, MarkKind::Arrow, MarkKind::Whiteout];
     /// The kinds drawn by dragging, in the order of the tool buttons.
     pub const SHAPES: [MarkKind; 5] = [MarkKind::Rectangle, MarkKind::Oval, MarkKind::Line, MarkKind::Arrow, MarkKind::Whiteout];
 
@@ -103,7 +102,7 @@ pub const COLOURS: [(&str, [f32; 3]); 6] = [
     ("Orange", [1.0, 0.55, 0.0]),
 ];
 
-/// The colour chosen for each kind, in the order of `MarkKind::ALL`. Kept until the program closes.
+/// The colour chosen for each kind, in the order of the `MarkKind` variants. Kept until the program closes.
 static CHOSEN: [AtomicU8; 9] = [AtomicU8::new(0), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(1), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(4), AtomicU8::new(0)];
 
 pub fn chosen(kind: MarkKind) -> u8 {
