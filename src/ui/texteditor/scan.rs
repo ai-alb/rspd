@@ -6,7 +6,7 @@ use super::*;
 use crate::export::ocr::{self, ScanLine};
 
 /// Points the erased box reaches past the line box on every side.
-const ERASE_PAD: f64 = 1.0;
+pub(super) const ERASE_PAD: f64 = 1.0;
 
 /// The reader on its own thread.
 pub(super) enum Scan {

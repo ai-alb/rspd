@@ -54,25 +54,44 @@ pub fn keep_colours(content: &[u8], calls: &[CallGlyphs], edits: &[BoxEdit], job
     let shows = walk::walk(content).shows;
     let retyped = edits.iter().filter(|e| e.keep && e.text.is_some());
     for (e, job) in retyped.zip(jobs).filter(|(e, _)| e.rgb.is_none()) {
-        let (mut old, mut colours): (Vec<(char, usize)>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
-        let mut at = 0usize;
-        for s in &shows {
-            let range = at..at + s.runs;
-            at = range.end;
-            if !e.calls.iter().any(|c| range.contains(c)) {
-                continue;
-            }
-            let Some(colour) = apply::fill_of(content, s) else { continue };
-            let k = colours.iter().position(|c| *c == colour).unwrap_or_else(|| {
-                colours.push(colour);
-                colours.len() - 1
-            });
-            // a run drawn twice (fill and stroke) has its letters once
-            let letters = calls.get(range.start).into_iter().flat_map(|c| &c.glyphs).flat_map(|g| g.text.chars());
-            old.extend(letters.filter(|c| !c.is_whitespace()).map(|c| (c, k)));
-        }
+        let (old, colours) = letters(content, &shows, calls, &e.calls);
         if colours.len() > 1 {
             job.tints = tint::spread(&old, &job.text).into_iter().filter_map(|k| colours.get(k).cloned()).collect();
+        }
+    }
+}
+
+/// The letters of the runs `picked` (no white space), each with an index into the fill colours returned beside them.
+fn letters(content: &[u8], shows: &[walk::Show], calls: &[CallGlyphs], picked: &[usize]) -> (Vec<(char, usize)>, Vec<Vec<u8>>) {
+    let (mut old, mut colours): (Vec<(char, usize)>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
+    let mut at = 0usize;
+    for s in shows {
+        let range = at..at + s.runs;
+        at = range.end;
+        if !picked.iter().any(|c| range.contains(c)) {
+            continue;
+        }
+        let Some(colour) = apply::fill_of(content, s) else { continue };
+        let k = colours.iter().position(|c| *c == colour).unwrap_or_else(|| {
+            colours.push(colour);
+            colours.len() - 1
+        });
+        // a run drawn twice (fill and stroke) has its letters once
+        let glyphs = calls.get(range.start).into_iter().flat_map(|c| &c.glyphs).flat_map(|g| g.text.chars());
+        old.extend(glyphs.filter(|c| !c.is_whitespace()).map(|c| (c, k)));
+    }
+    (old, colours)
+}
+
+/// Gives every box of several colours its letters' colours, for the words field (v9.65).
+pub fn label_colours(content: &[u8], calls: &[CallGlyphs], boxes: &mut [TextBox]) {
+    let shows = walk::walk(content).shows;
+    for b in boxes {
+        let (old, colours) = letters(content, &shows, calls, &b.calls);
+        let shown: Vec<[u8; 3]> = colours.iter().filter_map(|c| tint::rgb(c)).collect();
+        // a colour the screen cannot tell (a pattern) leaves the box in one colour
+        if colours.len() > 1 && shown.len() == colours.len() {
+            (b.tints, b.colours) = (old, shown);
         }
     }
 }

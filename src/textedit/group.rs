@@ -35,6 +35,9 @@ pub struct TextBox {
     pub font: String,
     /// The colour of the text on screen, set by the finder.
     pub rgb: Option<[u8; 3]>,
+    /// The letters (no white space) with an index into `colours`; both empty unless the box has several colours.
+    pub tints: Vec<(char, usize)>,
+    pub colours: Vec<[u8; 3]>,
 }
 
 /// Runs shown one after the other on the same baseline: closest gap, in sizes.
@@ -173,7 +176,7 @@ pub fn boxes(mut ls: Vec<Run>) -> Vec<TextBox> {
                 *last = l;
             }
             None => {
-                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone(), font: String::new(), rgb: None };
+                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone(), font: String::new(), rgb: None, tints: Vec::new(), colours: Vec::new() };
                 out.push((b, l));
             }
         }

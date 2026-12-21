@@ -45,6 +45,7 @@ pub use apply::edit_key;
 pub use fontembed::{extent, system_font, text_width, EditFont, FontFile};
 pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
 pub use typeset::Align;
+pub use tint::spread;
 pub use find::{find, Found};
 pub use formwalk::FormCut;
 pub use group::TextBox;

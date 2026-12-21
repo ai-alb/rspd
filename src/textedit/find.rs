@@ -198,6 +198,7 @@ pub fn find(page: &Page<'_>) -> Option<Found> {
     // the count of the runs must match, else the names would go to the wrong boxes
     if super::walk::walk(&content).shows.iter().map(|s| s.runs).sum::<usize>() == dev.frames.len() {
         super::fontname::label(&content, &page.resources().fonts, &mut boxes);
+        super::fontname::label_colours(&content, &dev.calls, &mut boxes);
     }
     let pics = super::pics::scan(&content, &init).unwrap_or_default();
     Some(Found { boxes, hidden: dev.hidden, truncated: dev.truncated, frames: dev.frames, calls: dev.calls, hidden_calls: dev.hidden_calls, init, pics })

@@ -46,7 +46,7 @@ pub(super) struct Typing {
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
 /// `panel` = (the side panel, the y under its head): the looks of the words stand there.
-pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect, area: Rect, panel: (Rect, f32)) {
+pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Arc<Page>, fit: Rect, area: Rect, panel: (Rect, f32)) {
     let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, mut erase, fresh, mut auto }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
@@ -55,7 +55,38 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let px = (size * k).clamp(6.0, 240.0);
     // the installed font the PDF's name means (v9.61), the fonts were read with the boxes
     let pdf_font = b.map_or("", |b| b.font.as_str());
-    let same_as_pdf = catalog::get().matching(pdf_font).map_or(0, |m| m.family);
+    let named = catalog::get().matching(pdf_font).map_or(0, |m| m.family);
+    // not on this PC (or no name: a scan): the installed font that looks closest to the words (v9.65)
+    let mut guessed = 0;
+    let mut comparing = false;
+    if family == 0 && named == 0 && which.is_none() {
+        let asked = match (b, erase) {
+            (Some(b), _) if !b.text.is_empty() => Some(matchfont::guess(ctx, plain, [b.x0, b.y0, b.x1, b.y1], &b.text, b.lines, Some(style_of(&b.font)))),
+            (None, Some((r, _))) => {
+                let pad = scan::ERASE_PAD;
+                let (w, h) = (f64::from(plain.w.max(1.0)), f64::from(plain.h.max(1.0)));
+                let area = [(r.at.0 + pad) / w, (r.at.1 + pad) / h, (r.at.0 + r.w - pad) / w, (r.at.1 + r.h - pad) / h].map(|v| v as f32);
+                Some(matchfont::guess(ctx, plain, area, &buf, 1, None))
+            }
+            _ => None,
+        };
+        match asked {
+            Some(Some((Some((id, gb, gi)), first))) => {
+                // a scan line has no style of its own: take the match's, once
+                if first && b.is_none() {
+                    (bold, italic) = (gb, gi);
+                }
+                if catalog::get().face(id, bold, italic).is_some() {
+                    guessed = id;
+                }
+            }
+            Some(None) => comparing = true,
+            _ => {}
+        }
+    }
+    let same_as_pdf = if named != 0 { named } else { guessed };
+    // a list open at the start of the frame: Esc closes it, not the words
+    let listing = egui::Popup::is_any_open(ctx);
     // the font that is chosen, for real (v9.35): the file the export embeds, bold and italic at once
     let key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
     let font = theme::edit_font(ctx, key, px);
@@ -113,6 +144,9 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                 let wrap = if auto { f32::INFINITY } else { wrap };
                 let mut job = egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), text_colour, wrap);
+                if let Some(b) = b.filter(|b| !own && b.colours.len() > 1) {
+                    job = coloured(text.as_str(), &b.tints, &b.colours, &font, wrap);
+                }
                 // the line step of the export
                 for section in &mut job.sections {
                     section.format.line_height = Some(px * 1.2);
@@ -162,11 +196,14 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             ui.label(RichText::new("Format text").strong());
             ui.add_space(6.0);
             ui.label("Font");
+            if comparing {
+                ui.label("Finding the closest font\u{2026}");
+            }
             if !pdf_font.is_empty() {
-                let note = if same_as_pdf == 0 { " (not installed)" } else { "" };
+                let note = if named == 0 { " (not installed)" } else { "" };
                 ui.add(egui::Label::new(format!("In the PDF: {pdf_font}{note}")).wrap()).on_hover_text("The font name stored in the file. Find this font searches the web for it.");
             }
-            bar_changed |= font_list(ui, &mut family, pdf_font, same_as_pdf);
+            bar_changed |= font_list(ui, &mut family, pdf_font, named, guessed);
             ui.add_space(6.0);
             ui.label("Size");
             ui.horizontal(|ui| {
@@ -236,7 +273,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         && !egui::Popup::is_any_open(ctx)
         && ctx.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| !box_rect.expand(8.0).contains(p) && !bar.response.rect.contains(p)));
     ok |= outside;
-    let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+    let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape) && !listing));
     if (ok || set) && b.is_none() {
         // a new box (E5): empty words add nothing
         let text = buf.replace("\r\n", "\n");
@@ -246,6 +283,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 wide = auto_pt(p.0, &text, size);
             }
             let fixed = !auto;
+            // the font the words were shown in
+            let family = if family == 0 { guessed } else { family };
             let (size, rgb, width, cover) = (f64::from(size), own.then_some(rgb), f64::from(wide), cover.then_some(cover_rgb));
             let erase = erase.and_then(|(r, on)| on.then_some(r));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
@@ -271,6 +310,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         // where the new words will lie: the outline follows them (v9.61)
         let shown_key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
         let ext = new.as_ref().and_then(|t| textedit::extent(shown_key, t, size, width, align));
+        // the guess alone is no change: it goes with new words only
+        let family = if family == 0 && new.is_some() { guessed } else { family };
         match slot(&edit.edits, &b.calls) {
             Some(k) => {
                 let e = &mut edit.edits[k];
@@ -306,48 +347,99 @@ pub(super) fn style_of(pdf_font: &str) -> (bool, bool) {
     (name.contains("bold"), name.contains("italic") || name.contains("oblique"))
 }
 
-/// All installed font families, with a field that filters them (v9.61). True when another one was chosen.
-fn font_list(ui: &mut egui::Ui, family: &mut u16, pdf_font: &str, same_as_pdf: u16) -> bool {
+/// The words in the colours their letters had (v9.65), given out as the export does (`textedit::tint_of`).
+fn coloured(text: &str, old: &[(char, usize)], colours: &[[u8; 3]], font: &egui::FontId, wrap: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap;
+    let mut tints = textedit::spread(old, text).into_iter();
+    let mut last = old.first().map_or(0, |o| o.1);
+    let mut buf = [0u8; 4];
+    for c in text.chars() {
+        if !c.is_whitespace() {
+            last = tints.next().unwrap_or(last);
+        }
+        let [r, g, b] = colours.get(last).copied().unwrap_or([0, 0, 0]);
+        job.append(c.encode_utf8(&mut buf), 0.0, egui::TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)));
+    }
+    job
+}
+
+/// All installed font families, with a field that filters them (v9.61). Arrows move, Enter picks (v9.65). True when
+/// another one was chosen.
+fn font_list(ui: &mut egui::Ui, family: &mut u16, pdf_font: &str, named: u16, guessed: u16) -> bool {
     let all = catalog::get();
-    let auto = if pdf_font.is_empty() {
+    let auto = if named != 0 {
+        format!("As PDF: {}", all.family_name(named).unwrap_or_default())
+    } else if guessed != 0 {
+        format!("Closest: {}", all.family_name(guessed).unwrap_or_default())
+    } else if pdf_font.is_empty() {
         "Auto (Arial)".to_owned()
-    } else if same_as_pdf == 0 {
-        "Arial (stand-in)".to_owned()
     } else {
-        format!("As PDF: {}", all.family_name(same_as_pdf).unwrap_or_default())
+        "Arial (stand-in)".to_owned()
     };
     let name = all.family_name(*family).unwrap_or(&auto).to_owned();
     let mut chosen = false;
-    let filter_id = Id::unique("text edit font filter");
+    let state_id = Id::unique("text edit font filter");
     egui::ComboBox::from_id_salt("text edit family")
         .selected_text(name)
         .width(WIDTH)
-        .height(320.0)
+        .height(360.0)
         // a click into the filter field must not close the list
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
-            let mut filter: String = ui.ctx().data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
-            ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Type to find a font"));
-            let want = filter.to_lowercase();
-            let mut pick = None;
-            if want.is_empty() && ui.selectable_label(*family == 0, &auto).clicked() {
-                pick = Some(0);
+            let frame = ui.ctx().cumulative_frame_nr();
+            // filter, highlighted row, last frame the list was drawn
+            let (mut filter, mut at, last): (String, usize, u64) = ui.ctx().data_mut(|d| d.get_temp(state_id)).unwrap_or_default();
+            let opened = last + 1 < frame;
+            if opened {
+                filter.clear();
             }
-            for (k, name) in all.families.iter().enumerate() {
-                if name.to_lowercase().contains(&want) {
-                    let id = (k + 1) as u16;
-                    if ui.selectable_label(*family == id, name).clicked() {
+            // taken before the field sees them
+            let [down, up, page_down, page_up, enter] = ui.input_mut(|i| [Key::ArrowDown, Key::ArrowUp, Key::PageDown, Key::PageUp, Key::Enter].map(|k| i.consume_key(egui::Modifiers::NONE, k)));
+            let field = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Type to find a font"));
+            if opened {
+                field.request_focus();
+            }
+            let want = filter.to_lowercase();
+            let found = all.families.iter().enumerate().filter(|(_, n)| n.to_lowercase().contains(&want)).map(|(k, _)| (k + 1) as u16);
+            let ids: Vec<u16> = want.is_empty().then_some(0).into_iter().chain(found).collect();
+            if opened {
+                at = ids.iter().position(|id| *id == *family).unwrap_or(0);
+            } else if field.changed() {
+                at = 0;
+            }
+            if down {
+                at += 1;
+            }
+            if page_down {
+                at += 10;
+            }
+            if up {
+                at = at.saturating_sub(1);
+            }
+            if page_up {
+                at = at.saturating_sub(10);
+            }
+            at = at.min(ids.len().saturating_sub(1));
+            let moved = opened || field.changed() || down || up || page_down || page_up;
+            let mut pick = if enter { ids.get(at).copied() } else { None };
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for (n, &id) in ids.iter().enumerate() {
+                    let row = ui.selectable_label(n == at, all.family_name(id).unwrap_or(&auto));
+                    if n == at && moved {
+                        row.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if row.clicked() {
                         pick = Some(id);
                     }
                 }
-            }
+            });
             if let Some(id) = pick {
                 *family = id;
                 chosen = true;
-                filter.clear();
                 ui.close();
             }
-            ui.ctx().data_mut(|d| d.insert_temp(filter_id, filter));
+            ui.ctx().data_mut(|d| d.insert_temp(state_id, (filter, at, frame)));
         });
     chosen
 }
