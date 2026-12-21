@@ -34,7 +34,7 @@ pub(super) fn snap(ctx: &egui::Context, moving: Rect, others: &[Rect], free: (bo
     let y = free.1.then(|| best(ys(moving), others.iter().map(|&r| (ys(r), r)))).flatten();
     let d = vec2(x.map_or(0.0, |f| f.0), y.map_or(0.0, |f| f.0));
     let at = moving.translate(d);
-    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("textedit_guides")));
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("textedit_guides")));
     let pen = Stroke::new(1.0, Color32::from_rgb(235, 64, 120));
     if let Some((_, line, r)) = x {
         painter.line_segment([pos2(line, at.top().min(r.top())), pos2(line, at.bottom().max(r.bottom()))], pen);

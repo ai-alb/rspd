@@ -415,7 +415,7 @@ const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
 
 /// The help panel, open until the help button or its close mark is clicked.
 fn help_window(ctx: &egui::Context, toggle: bool) {
-    let id = egui::Id::new("textedit_help");
+    let id = egui::Id::unique("textedit_help");
     let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) != toggle;
     if open {
         egui::Window::new("Edit text help").order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).open(&mut open).show(ctx, |ui| {
