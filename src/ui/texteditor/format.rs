@@ -56,7 +56,7 @@ pub(super) fn show(ui: &mut Ui, panel: Rect, top: f32, mut w: Words) -> Out {
         ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
         ui.spacing_mut().interact_size.y = H;
         let v = ui.visuals_mut();
-        for (state, fill, line) in [(&mut v.widgets.inactive, theme::SURF2, theme::LINE2), (&mut v.widgets.hovered, theme::SURF3, theme::ACCENT_TEXT), (&mut v.widgets.active, theme::SURF3, theme::ACCENT)] {
+        for (state, fill, line) in [(&mut v.widgets.inactive, theme::SURF3, theme::EDGE), (&mut v.widgets.hovered, theme::SURF3, theme::ACCENT_TEXT), (&mut v.widgets.active, theme::SURF3, theme::ACCENT)] {
             state.weak_bg_fill = fill;
             state.bg_fill = fill;
             state.bg_stroke = Stroke::new(1.0, line);
@@ -176,7 +176,7 @@ fn heading(ui: &mut Ui, text: &str) {
 /// A rounded frame of `n` square cells side by side.
 fn group(ui: &mut Ui, n: usize, side: f32) -> Vec<Rect> {
     let (rect, _) = ui.allocate_exact_size(vec2(side * n as f32, H), Sense::hover());
-    ui.painter().rect(rect, 7.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    ui.painter().rect(rect, 7.0, theme::SURF2, Stroke::new(1.0, theme::EDGE), StrokeKind::Inside);
     (0..n).map(|k| Rect::from_min_size(pos2(rect.left() + side * k as f32, rect.top()), vec2(side, H))).collect()
 }
 
@@ -185,11 +185,11 @@ fn cell(ui: &mut Ui, r: Rect, on: bool, tip: &str) -> (Response, Color32) {
     let response = ui.interact(r, ui.make_persistent_id(("format cell", tip)), Sense::click());
     let hover = response.hovered();
     if on {
-        ui.painter().rect_filled(r.shrink(2.0), 5.0, theme::mix(theme::ACCENT, theme::SURF2, 0.65));
+        ui.painter().rect_filled(r.shrink(2.0), 5.0, theme::ACCENT);
     } else if hover {
         ui.painter().rect_filled(r.shrink(2.0), 5.0, theme::SURF3);
     }
-    let colour = if on || hover { Color32::WHITE } else { theme::MUTED };
+    let colour = if on || hover { Color32::WHITE } else { theme::TEXT };
     (response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip), colour)
 }
 

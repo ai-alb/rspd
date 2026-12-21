@@ -548,9 +548,9 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, enabled
     let painter = ui.painter();
     let (mut fill, mut line, mut colour) = if round {
         // over the page: quiet until the pointer is on the button
-        (Color32::from_rgba_unmultiplied(14, 17, 22, 150), Color32::from_white_alpha(28), theme::fade(theme::TEXT, 0.85))
+        (Color32::from_rgba_unmultiplied(14, 17, 22, 215), theme::EDGE, theme::TEXT)
     } else {
-        (theme::SURF2, theme::LINE, theme::TEXT)
+        (theme::SURF3, theme::EDGE, theme::TEXT)
     };
     if hover {
         if danger {

@@ -285,7 +285,7 @@ fn edit_rows(ui: &mut egui::Ui, st: &mut HelpState, km: &mut KeyMap, fresh: bool
             } else if listening {
                 (theme::ACCENT_TEXT, theme::ACCENT_TEXT)
             } else {
-                (theme::LINE2, theme::TEXT)
+                (theme::EDGE, theme::TEXT)
             };
             let cap = egui::Button::new(RichText::new(text).font(theme::semibold(12.0)).color(ink))
                 .fill(theme::SURF3)

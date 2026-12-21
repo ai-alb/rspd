@@ -29,7 +29,7 @@ const GAP: f32 = 6.0;
 
 /// Fill, line and text colour of a role in a state.
 fn colours(role: Role, state: State) -> (Color32, Color32, Color32) {
-    use theme::{mix, ACCENT, ERR, LINE2, SURF2, SURF3, TEXT, WARN};
+    use theme::{mix, ACCENT, ACCENT_TEXT, EDGE, ERR, SURF2, SURF3, SURF4, TEXT, WARN};
     let s = state as usize;
     match role {
         Role::Primary => {
@@ -37,12 +37,12 @@ fn colours(role: Role, state: State) -> (Color32, Color32, Color32) {
             (fill, mix(Color32::WHITE, fill, 0.10), Color32::WHITE)
         }
         Role::Secondary => (
-            [SURF2, SURF3, mix(Color32::BLACK, SURF2, 0.2)][s],
-            mix(TEXT, LINE2, [0.0, 0.12, 0.2][s]),
+            [SURF3, SURF4, SURF2][s],
+            [EDGE, ACCENT_TEXT, ACCENT_TEXT][s],
             TEXT,
         ),
-        Role::Danger => (mix(ERR, SURF2, [0.0, 0.14, 0.24][s]), mix(ERR, LINE2, [0.45, 0.7, 0.8][s]), ERR),
-        Role::Warn => (mix(WARN, SURF2, [0.0, 0.12, 0.22][s]), mix(WARN, LINE2, [0.42, 0.62, 0.75][s]), WARN),
+        Role::Danger => (mix(ERR, SURF2, [0.0, 0.14, 0.24][s]), mix(ERR, EDGE, [0.7, 0.9, 1.0][s]), ERR),
+        Role::Warn => (mix(WARN, SURF2, [0.0, 0.12, 0.22][s]), mix(WARN, EDGE, [0.7, 0.9, 1.0][s]), WARN),
     }
 }
 
@@ -105,7 +105,7 @@ pub fn segmented(ui: &mut egui::Ui, items: &[(&str, &str)], chosen: usize) -> Op
     let widths: Vec<f32> = items.iter().map(|(text, _)| ui.painter().layout_no_wrap((*text).to_owned(), theme::semibold(13.76), theme::TEXT).size().x + 26.0).collect();
     let total = widths.iter().sum::<f32>() + GAP * items.len().saturating_sub(1) as f32 + 2.0 * PAD;
     let (outer, _) = ui.allocate_exact_size(vec2(total, H + 2.0 * PAD), Sense::hover());
-    ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::EDGE), StrokeKind::Inside);
     let mut x = outer.left() + PAD;
     let mut clicked = None;
     for (i, ((text, tip), w)) in items.iter().zip(widths).enumerate() {
@@ -116,11 +116,11 @@ pub fn segmented(ui: &mut egui::Ui, items: &[(&str, &str)], chosen: usize) -> Op
         let hover = response.hovered();
         let painter = ui.painter();
         if on {
-            painter.rect(r, 7.0, theme::mix(theme::ACCENT, theme::SURF2, 0.55), Stroke::new(1.0, theme::mix(theme::ACCENT_TEXT, theme::SURF2, 0.55)), StrokeKind::Inside);
+            painter.rect(r, 7.0, theme::ACCENT, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
         } else if hover {
             painter.rect_filled(r, 7.0, theme::SURF3);
         }
-        let colour = if on { Color32::WHITE } else if hover { theme::TEXT } else { theme::MUTED };
+        let colour = if on { Color32::WHITE } else { theme::TEXT };
         painter.text(r.center(), Align2::CENTER_CENTER, *text, theme::semibold(13.76), colour);
         if response.clicked() && !on {
             clicked = Some(i);

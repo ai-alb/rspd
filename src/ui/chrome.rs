@@ -88,16 +88,18 @@ fn ghost(ui: &mut Ui, rect: Rect, icon: Option<Glyph>, label: &str, tip: &str, e
     let response = ui.interact(rect, ui.make_persistent_id(("ghost", label, tip)), sense);
     let hover = enabled && response.hovered();
     let down = enabled && response.is_pointer_button_down_on();
-    let mut colour = if hover { theme::TEXT } else { theme::mix(theme::TEXT, theme::SURF, 0.85) };
+    let mut colour = theme::TEXT;
     if !enabled {
         colour = theme::fade(colour, 0.4);
     }
     let painter = ui.painter();
-    if down {
-        painter.rect_filled(rect, 8.0, theme::mix(Color32::BLACK, theme::SURF3, 0.2));
-    } else if hover {
-        painter.rect_filled(rect, 8.0, theme::SURF3);
+    // a box at rest too: words alone on the dark bar did not look like a button (v9.78)
+    let (mut fill, mut line) = if down { (theme::SURF2, theme::ACCENT_TEXT) } else if hover { (theme::SURF4, theme::ACCENT_TEXT) } else { (theme::SURF3, theme::EDGE) };
+    if !enabled {
+        fill = theme::fade(fill, 0.4);
+        line = theme::fade(line, 0.4);
     }
+    painter.rect(rect, 8.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
     let lead = if icon.is_some() && !label.is_empty() { ICON + GAP } else { 0.0 };
     let shown = painter.text(pos2(rect.center().x + lead / 2.0, rect.center().y), Align2::CENTER_CENTER, label, theme::regular(13.0), colour);
     if let Some(icon) = icon {
@@ -166,11 +168,11 @@ fn tab(ui: &mut Ui, rect: Rect, t: &Tab, labels: bool) -> bool {
     let hover = t.enabled && response.hovered();
     let painter = ui.painter();
     if t.on {
-        painter.rect(rect, 7.0, theme::mix(theme::ACCENT, theme::SURF2, 0.6), Stroke::new(1.0, theme::mix(theme::ACCENT_TEXT, theme::SURF2, 0.55)), StrokeKind::Inside);
+        painter.rect(rect, 7.0, theme::ACCENT, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
     } else if hover {
         painter.rect_filled(rect, 7.0, theme::SURF3);
     }
-    let mut colour = if t.on { Color32::WHITE } else if hover { theme::TEXT } else { theme::MUTED };
+    let mut colour = if t.on { Color32::WHITE } else { theme::TEXT };
     if !t.enabled {
         colour = theme::fade(colour, 0.4);
     }
@@ -236,7 +238,7 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
         x = (bar.center().x - total / 2.0).max(left_end + 12.0);
     }
     let boxr = Rect::from_min_size(pos2(x, cy - TAB_BOX / 2.0), vec2(total, TAB_BOX));
-    ui.painter().rect(boxr, 10.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    ui.painter().rect(boxr, 10.0, theme::SURF2, Stroke::new(1.0, theme::EDGE), StrokeKind::Inside);
     let mut tx = boxr.left() + TAB_PAD;
     for (i, t) in top.tabs.iter().enumerate() {
         let w = tab_w(ui, t, labels);
@@ -466,7 +468,7 @@ pub fn choice(ui: &mut Ui, panel: Rect, y: f32, items: &[(&str, &str)], chosen: 
     const PAD: f32 = 3.0;
     const H: f32 = 30.0;
     let outer = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(panel.width() - 32.0, H + 2.0 * PAD));
-    ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::EDGE), StrokeKind::Inside);
     let n = items.len().max(1) as f32;
     let w = (outer.width() - 2.0 * PAD - TAB_GAP * (n - 1.0)) / n;
     let mut clicked = None;
@@ -476,11 +478,11 @@ pub fn choice(ui: &mut Ui, panel: Rect, y: f32, items: &[(&str, &str)], chosen: 
         let (on, hover) = (i == chosen, response.hovered());
         let painter = ui.painter();
         if on {
-            painter.rect(r, 7.0, theme::mix(theme::ACCENT, theme::SURF2, 0.55), Stroke::new(1.0, theme::mix(theme::ACCENT_TEXT, theme::SURF2, 0.55)), StrokeKind::Inside);
+            painter.rect(r, 7.0, theme::ACCENT, Stroke::new(1.0, theme::ACCENT_TEXT), StrokeKind::Inside);
         } else if hover {
             painter.rect_filled(r, 7.0, theme::SURF3);
         }
-        let colour = if on { Color32::WHITE } else if hover { theme::TEXT } else { theme::MUTED };
+        let colour = if on { Color32::WHITE } else { theme::TEXT };
         painter.text(r.center(), Align2::CENTER_CENTER, *text, theme::semibold(12.5), colour);
         if response.clicked() && !on {
             clicked = Some(i);

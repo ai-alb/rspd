@@ -11,6 +11,10 @@ pub const SURF: Color32 = Color32::from_rgb(0x15, 0x1a, 0x21);
 pub const SURF2: Color32 = Color32::from_rgb(0x1b, 0x22, 0x2b);
 pub const LINE: Color32 = Color32::from_rgb(0x2a, 0x32, 0x3d);
 pub const LINE2: Color32 = Color32::from_rgb(0x3a, 0x45, 0x53);
+/// Outline of everything that can be clicked: at least 3:1 on every surface (WCAG 2.2, 1.4.11; v9.78).
+pub const EDGE: Color32 = Color32::from_rgb(0x6b, 0x77, 0x89);
+/// Fill of a button under the pointer.
+pub const SURF4: Color32 = Color32::from_rgb(0x31, 0x3c, 0x4b);
 pub const TEXT: Color32 = Color32::from_rgb(0xe8, 0xeb, 0xf0);
 pub const MUTED: Color32 = Color32::from_rgb(0x98, 0xa2, 0xb0);
 pub const ACCENT: Color32 = Color32::from_rgb(0x25, 0x63, 0xeb);
@@ -54,6 +58,12 @@ pub fn apply(ctx: &egui::Context) {
         v.extreme_bg_color = SURF2;
         v.override_text_color = Some(TEXT);
         v.selection.bg_fill = ACCENT;
+        // egui's own buttons (menus, small controls) get the same look
+        for (w, fill, line) in [(&mut v.widgets.inactive, SURF3, EDGE), (&mut v.widgets.hovered, SURF4, ACCENT_TEXT), (&mut v.widgets.active, SURF2, ACCENT_TEXT)] {
+            w.weak_bg_fill = fill;
+            w.bg_fill = fill;
+            w.bg_stroke = Stroke::new(1.0, line);
+        }
         // panel separator lines
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     });
