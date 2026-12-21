@@ -17,6 +17,7 @@ use crate::textedit::{self, Align, BoxEdit, Found, Mat, NewBox, Pose, TextBox, T
 use crate::thumbs::Thumbs;
 
 mod cursor;
+mod guides;
 mod history;
 mod nudge;
 mod layers;
@@ -362,10 +363,53 @@ impl TextEdit {
     }
 }
 
+impl TextEdit {
+    /// Snaps the box being dragged, now at `to`, to the other boxes and the page.
+    fn align_drag(&mut self, ctx: &egui::Context, found: &Found, v: &View, to: (f64, f64), free: (bool, bool)) {
+        // the words or picture itself, without the margin the frame on screen has
+        let tight = |b: &TextBox, t: &Mat| {
+            let r = bounds(b, v);
+            guides::around([(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].map(|p| v.screen(textedit::map(t, p))))
+        };
+        let mut others = vec![v.fit];
+        let mut moving = None;
+        for (i, b) in found.boxes.iter().enumerate().filter(|(_, b)| !deleted(&self.edits, &b.calls)) {
+            let r = tight(b, &matrix_of(&self.edits, &b.calls));
+            if self.drag == Some(i) {
+                moving = Some(r);
+            } else {
+                others.push(r);
+            }
+        }
+        for (k, n) in self.added.iter().enumerate() {
+            let r = guides::around(rotate::quad(n, v));
+            if self.drag_new == Some(k) {
+                moving = Some(r);
+            } else {
+                others.push(r);
+            }
+        }
+        let Some(moving) = moving else { return };
+        let d = guides::snap(ctx, moving, &others, free);
+        if d == Vec2::ZERO {
+            return;
+        }
+        let to = (to.0 + f64::from(d.x / v.fit.width().max(1.0) * v.w_pt), to.1 + f64::from(d.y / v.fit.height().max(1.0) * v.h_pt));
+        if let Some(n) = self.drag_new.and_then(|k| self.added.get_mut(k)) {
+            n.at = to;
+            rotate::keep_on(n, v);
+        } else if let Some(b) = self.drag.and_then(|i| found.boxes.get(i)) {
+            let mut pose = pose_of(&self.edits, b, v);
+            (pose.dx, pose.dy) = to;
+            put(&mut self.edits, b, &pose, v);
+        }
+    }
+}
+
 /// The id of the help button: its tooltip is all it does.
 const HELP: usize = usize::MAX;
 const HELP_ROWS: [(&str, &[(&str, &str)]); 2] = [
-    ("Mouse", &[("Drag", "Move a box (Shift: straight)"), ("Corner", "Scale"), ("Round handle", "Turn (Shift: 15\u{b0} steps)"), ("Double click", "Change words, or new text on bare page"), ("Wheel", "Zoom"), ("Space + drag, middle button", "Move the page")]),
+    ("Mouse", &[("Drag", "Move a box (Shift: straight)"), ("Corner", "Scale"), ("Round handle", "Turn (Shift: 15\u{b0} steps)"), ("Double click", "Change words, or new text on bare page"), ("Wheel", "Zoom"), ("Ctrl while dragging", "No snapping"), ("Space + drag, middle button", "Move the page")]),
     ("Keyboard", &[("T", "New text under the pointer"), ("Arrows", "Move 1 pt (Shift: 10)"), ("Delete", "Remove the box"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"), ("Enter", "Apply"), ("Esc", "Cancel")]),
 ];
 
@@ -601,6 +645,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let mut pose = pose_of(&edit.edits, b, &v);
                         (pose.dx, pose.dy) = to;
                         put(&mut edit.edits, b, &pose, &v);
+                    }
+                    // alignment guides (v9.52): Ctrl moves freely, Shift keeps its straight line
+                    if !ctx.input(|i| i.modifiers.command) {
+                        let free = (!shift || way.0 != 0.0, !shift || way.1 != 0.0);
+                        edit.align_drag(ctx, found, &v, to, free);
                     }
                 }
             }
