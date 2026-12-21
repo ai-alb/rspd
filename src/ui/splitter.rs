@@ -199,7 +199,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
     let mut start_fold = false;
     let mut outcome = Outcome::Stay;
     let mut flip = false;
-    let mut flip_mode = false;
     egui::Area::new(Id::unique("split area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
         let painter = ui.painter().clone();
@@ -270,11 +269,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
         let panel = frame.panel;
         let y = chrome::note(&painter, panel, frame.y, &caption);
 
-        let (cut, first_label) = if edit.vertical {
-            ("Cut: left | right", if edit.reverse { "First: right" } else { "First: left" })
-        } else {
-            ("Cut: top | bottom", if edit.reverse { "First: bottom" } else { "First: top" })
-        };
         let apply_tip = if edit.pdf && edit.remove {
             "Cut the page in two pages (Enter). The text, pictures and lines outside each half are deleted from that page when you export. A frame or curve crossing the line stops the export: then use hide mode."
         } else if edit.pdf {
@@ -282,24 +276,29 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
         } else {
             "Cut the picture in two pages (Enter). The pixels outside each half are gone from that page."
         };
-        let mode_tip = if edit.remove { "Remove mode: the other half is deleted from each page. Click for hide mode" } else { "Hide mode: the other half stays in the file, hidden. Click for remove mode" };
-        let (clicked, y) = chrome::action(ui, panel, y, cut, "Switch between a vertical and a horizontal line", true);
-        if clicked {
-            flip = true;
-        }
-        let (clicked, y) = chrome::action(ui, panel, y, first_label, "Which half becomes the earlier page (right to left books: the other one)", true);
-        if clicked {
-            edit.reverse = !edit.reverse;
-        }
-        let (clicked, y) = chrome::action(ui, panel, y, if running { "Finding\u{2026}" } else { "Auto fold" }, "Put the line on the fold between the two pages, where the scan is emptiest", !running);
-        if clicked {
-            start_fold = true;
+        let sides = if edit.vertical { ["Left", "Right"] } else { ["Top", "Bottom"] };
+        let y = chrome::section(&painter, panel, y, "Cut");
+        let cuts = [("Left | Right", "A vertical line: a left and a right page"), ("Top | Bottom", "A horizontal line: a top and a bottom page")];
+        let (picked, y) = chrome::choice(ui, panel, y, &cuts, usize::from(!edit.vertical));
+        flip = picked.is_some();
+        let y = chrome::section(&painter, panel, y, "First page");
+        let firsts = [(sides[0], "This half becomes the earlier page"), (sides[1], "This half becomes the earlier page (right to left books)")];
+        let (picked, mut y) = chrome::choice(ui, panel, y, &firsts, usize::from(edit.reverse));
+        if let Some(i) = picked {
+            edit.reverse = i == 1;
         }
         if edit.pdf {
-            let (clicked, _) = chrome::action(ui, panel, y, if edit.remove { "Mode: Remove" } else { "Mode: Hide" }, mode_tip, true);
-            if clicked {
-                flip_mode = true;
+            y = chrome::section(&painter, panel, y, "Mode");
+            let modes = [("Hide", "The other half stays in the file, only hidden"), ("Remove", "The other half is deleted from each page when you export")];
+            let (picked, ny) = chrome::choice(ui, panel, y, &modes, usize::from(edit.remove));
+            if let Some(i) = picked {
+                edit.remove = i == 1;
             }
+            y = ny;
+        }
+        let (clicked, _) = chrome::action(ui, panel, y, if running { "Finding\u{2026}" } else { "Auto fold" }, "Put the line on the fold between the two pages, where the scan is emptiest", !running);
+        if clicked {
+            start_fold = true;
         }
         match chrome::foot(ui, panel, apply_tip, split.is_some()) {
             Some(true) => {
@@ -317,9 +316,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Sp
     if flip {
         edit.flip(region);
         edit.note = None;
-    }
-    if flip_mode {
-        edit.remove = !edit.remove;
     }
     if start_fold && !running {
         edit.note = None;

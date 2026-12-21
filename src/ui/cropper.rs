@@ -1,6 +1,6 @@
 //! The crop tool of the page preview (I12): the whole picture with a rectangle on it. Drag an edge, a corner or the
 //! inside. Apply cuts the pixels outside the rectangle: the page gets a new, smaller picture, nothing is only hidden.
-//! On a PDF page (I12) the rectangle is in points and Apply, by the Mode button, hides the rest (it stays in the file),
+//! On a PDF page (I12) the rectangle is in points and Apply, by the chosen mode, hides the rest (it stays in the file),
 //! deletes it from the exported file, or turns the page into a picture first (Picture mode, text lost).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -108,17 +108,18 @@ impl CropEdit {
         Keep::new(self.x0, self.y0, self.x1, self.y1, fw, fh).map(|k| Keep { remove: self.remove, ..k })
     }
 
-    /// The Mode button: Hide, then Remove, then Picture, then Hide again.
-    fn next_mode(&mut self) {
+    /// The chosen mode button: 0 = Hide, 1 = Remove, 2 = Picture.
+    fn mode(&self) -> usize {
         if self.picture {
-            self.picture = false;
-            self.remove = false;
-        } else if self.remove {
-            self.picture = true;
-            self.remove = false;
+            2
         } else {
-            self.remove = true;
+            usize::from(self.remove)
         }
+    }
+
+    fn set_mode(&mut self, mode: usize) {
+        self.remove = mode == 1;
+        self.picture = mode == 2;
     }
 
     fn whole(&mut self, fw: f32, fh: f32) {
@@ -302,24 +303,16 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, item: &Item, edit: &mut Cr
         };
         let trim_tip = if edit.pdf { "Auto trim works on pictures only" } else { "Put the rectangle around the text or picture on the page and leave out dark scanner edges" };
 
-        let mode_tip = if edit.picture {
-            "Picture mode: the page becomes a picture and the picture is cropped (text lost). Click for hide mode"
-        } else if edit.remove {
-            "Remove mode: the part outside is deleted from the file. Click for picture mode"
-        } else {
-            "Hide mode: the part outside stays in the file, hidden. Click for remove mode"
-        };
-        let mode_label = if edit.picture {
-            "Mode: Picture"
-        } else if edit.remove {
-            "Mode: Remove"
-        } else {
-            "Mode: Hide"
-        };
         if edit.pdf {
-            let (clicked, ny) = chrome::action(ui, panel, y, mode_label, mode_tip, true);
-            if clicked {
-                edit.next_mode();
+            y = chrome::section(&painter, panel, y, "Mode");
+            let modes = [
+                ("Hide", "The part outside stays in the file, only hidden"),
+                ("Remove", "The part outside is deleted from the file when you export"),
+                ("Picture", "The page becomes a picture and the picture is cropped (its text is lost)"),
+            ];
+            let (picked, ny) = chrome::choice(ui, panel, y, &modes, edit.mode());
+            if let Some(mode) = picked {
+                edit.set_mode(mode);
             }
             y = ny;
         } else {
@@ -380,14 +373,12 @@ mod tests {
     }
 
     #[test]
-    fn mode_button_goes_round_all_three() {
+    fn mode_buttons_set_one_mode_each() {
         let mut e = CropEdit { full: None, pdf: true, remove: false, picture: false, x0: 0.0, y0: 0.0, x1: 10.0, y1: 10.0, grab: None, trim: Arc::new(Mutex::new(Trim::Idle)), note: None };
-        e.next_mode();
-        assert!(e.remove && !e.picture);
-        e.next_mode();
-        assert!(e.picture && !e.remove);
-        e.next_mode();
-        assert!(!e.picture && !e.remove);
+        for mode in [1, 2, 0] {
+            e.set_mode(mode);
+            assert_eq!((e.mode(), e.remove, e.picture), (mode, mode == 1, mode == 2));
+        }
     }
 
     #[test]

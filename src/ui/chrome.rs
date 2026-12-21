@@ -459,3 +459,33 @@ pub fn row_of(ui: &mut Ui, panel: Rect, y: f32, items: &[PanelBtn]) -> (Option<u
     }
     (out, y + H + 8.0)
 }
+
+/// One button per choice side by side over the width of the panel, the chosen one blue (v9.64: no button changes its
+/// meaning when clicked). `items` = (label, tip). Returns the index of another choice clicked and the y under the row.
+pub fn choice(ui: &mut Ui, panel: Rect, y: f32, items: &[(&str, &str)], chosen: usize) -> (Option<usize>, f32) {
+    const PAD: f32 = 3.0;
+    const H: f32 = 30.0;
+    let outer = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(panel.width() - 32.0, H + 2.0 * PAD));
+    ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+    let n = items.len().max(1) as f32;
+    let w = (outer.width() - 2.0 * PAD - TAB_GAP * (n - 1.0)) / n;
+    let mut clicked = None;
+    for (i, (text, tip)) in items.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(outer.left() + PAD + i as f32 * (w + TAB_GAP), outer.top() + PAD), vec2(w, H));
+        let response = ui.interact(r, ui.make_persistent_id(("choice", *text, *tip)), Sense::click());
+        let (on, hover) = (i == chosen, response.hovered());
+        let painter = ui.painter();
+        if on {
+            painter.rect(r, 7.0, theme::mix(theme::ACCENT, theme::SURF2, 0.55), Stroke::new(1.0, theme::mix(theme::ACCENT_TEXT, theme::SURF2, 0.55)), StrokeKind::Inside);
+        } else if hover {
+            painter.rect_filled(r, 7.0, theme::SURF3);
+        }
+        let colour = if on { Color32::WHITE } else if hover { theme::TEXT } else { theme::MUTED };
+        painter.text(r.center(), Align2::CENTER_CENTER, *text, theme::semibold(12.5), colour);
+        if response.clicked() && !on {
+            clicked = Some(i);
+        }
+        response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(*tip);
+    }
+    (clicked, outer.bottom() + 8.0)
+}

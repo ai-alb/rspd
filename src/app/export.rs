@@ -192,7 +192,7 @@ impl App {
                 };
                 // I12: a crop of a PDF page in hide mode only hides: the rest of the page is still in the saved file
                 if hidden > 0 {
-                    note.push_str(&format!(" Cropped area is still in the file on {hidden} page{}: it is only hidden. Use Mode: Remove or Picture to get rid of it.", if hidden == 1 { "" } else { "s" }));
+                    note.push_str(&format!(" Cropped area is still in the file on {hidden} page{}: it is only hidden. Crop with mode Remove or Picture to get rid of it.", if hidden == 1 { "" } else { "s" }));
                 }
                 if marks > 0 {
                     note.push_str(&format!(" {marks} bookmark{} left out (under a black box, or quoting text that was cut).", if marks == 1 { "" } else { "s" }));
