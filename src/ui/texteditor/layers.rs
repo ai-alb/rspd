@@ -6,6 +6,7 @@
 use eframe::egui::{ColorImage, TextureHandle, TextureOptions};
 
 use super::history::{fresh_page, Snap};
+use super::turnbox;
 use super::unmix::unmix;
 use super::*;
 use crate::thumbs::Thumb;
@@ -37,6 +38,7 @@ pub(super) struct Layers {
     width: Option<u32>,
     t0: Mat,
     at0: (f64, f64),
+    turn0: f64,
     cut: Option<Cut>,
     /// Where the box can be, page points (left, top, right, bottom); `None` = anywhere. The two pictures are made by two
     /// routes when the page had no edits, so a stray pixel far away must not move with the box.
@@ -60,6 +62,7 @@ fn shape(s: &Snap, target: &Target) -> Snap {
         Target::Added(k) => {
             if let Some(n) = s.added.get_mut(*k) {
                 n.at = (0.0, 0.0);
+                n.turn = 0.0;
             }
         }
     }
@@ -127,7 +130,10 @@ impl Layers {
         let Some(cut) = &self.cut else { return };
         let moved = |p: (f64, f64)| match &self.target {
             Target::Found(calls) => textedit::unmap(&self.t0, p).map_or(p, |q| textedit::map(&matrix_of(&now.edits, calls), q)),
-            Target::Added(k) => now.added.get(*k).map_or(p, |n| (p.0 + n.at.0 - self.at0.0, p.1 + n.at.1 - self.at0.1)),
+            Target::Added(k) => now.added.get(*k).map_or(p, |n| {
+                let q = turnbox::spin(self.at0, n.turn - self.turn0, p);
+                (q.0 + n.at.0 - self.at0.0, q.1 + n.at.1 - self.at0.1)
+            }),
         };
         let mut mesh = egui::Mesh::with_texture(cut.tex.id());
         for (k, p) in cut.quad.into_iter().enumerate() {
@@ -159,7 +165,7 @@ impl TextEdit {
                 region = Some(q.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, p| [a[0].min(p.0 - m), a[1].min(p.1 - m), a[2].max(p.0 + m), a[3].max(p.1 + m)]));
             }
             Target::Found(b.calls.clone())
-        } else if let Some(k) = self.drag_new {
+        } else if let Some(k) = self.spin.map(|s| s.k).or(self.drag_new) {
             Target::Added(k)
         } else {
             return;
@@ -171,7 +177,7 @@ impl TextEdit {
         }
         self.layers = None;
         let mut rest = now.clone();
-        let (mut t0, mut at0) = (textedit::IDENTITY, (0.0, 0.0));
+        let (mut t0, mut at0, mut turn0) = (textedit::IDENTITY, (0.0, 0.0), 0.0);
         match &target {
             Target::Found(calls) => {
                 t0 = matrix_of(&now.edits, calls);
@@ -180,11 +186,11 @@ impl TextEdit {
             Target::Added(k) => {
                 // a box that also erases old picture pixels keeps the live picture: the erased patch must not move
                 let Some(n) = now.added.get(*k).filter(|n| n.erase.is_none()) else { return };
-                at0 = n.at;
+                (at0, turn0) = (n.at, n.turn);
                 rest.added.remove(*k);
             }
         }
         let shape = shape(&now, &target);
-        self.layers = Some(Layers { target, shape, with: fresh_page(plain, &now), without: fresh_page(plain, &rest), width: None, t0, at0, cut: None, region, dead: false });
+        self.layers = Some(Layers { target, shape, with: fresh_page(plain, &now), without: fresh_page(plain, &rest), width: None, t0, at0, turn0, cut: None, region, dead: false });
     }
 }

@@ -159,6 +159,7 @@ impl TextEdit {
         self.pick_new = None;
         self.drag = None;
         self.drag_new = None;
+        self.spin = None;
         self.grip = None;
         self.typing = None;
         self.error = None;

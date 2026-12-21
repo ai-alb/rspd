@@ -21,7 +21,9 @@ mod history;
 mod layers;
 mod picks;
 mod redact;
+mod rotate;
 mod scan;
+mod turnbox;
 mod typing;
 mod unmix;
 mod zoom;
@@ -58,6 +60,8 @@ pub struct TextEdit {
     drag_new: Option<usize>,
     /// The box being dragged.
     drag: Option<usize>,
+    /// The rotate handle of an added box being dragged (v9.37).
+    spin: Option<rotate::Spin>,
     /// The empty page is being dragged to move the zoomed page.
     pan: bool,
     /// The handle being dragged (scale or turn of the picked box).
@@ -102,7 +106,7 @@ impl TextEdit {
         let mut reds = Reds::with(page.edits.as_ref().map(|e| e.redact.clone()).unwrap_or_default());
         reds.on = black;
         let live = Live::new(&plain);
-        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, black };
+        let mut me = Self { plain, load: Arc::new(Mutex::new(Load::Idle)), picked: None, edits, added, pick_new: None, adding: false, drag_new: None, drag: None, spin: None, pan: false, grip: None, typing: None, scan: Arc::new(Mutex::new(Scan::Idle)), reds, error: None, hist: Hist::default(), live, layers: None, zoom: Zoom::default(), zoom_by: 1.0, black };
         let kept = if page.edits.is_some() { history::kept(page.edits.as_ref(), me.snap()) } else { history::kept_plain(page, me.snap()) };
         me.hist = kept.unwrap_or_else(|| Hist::new(me.snap())).with_floor();
         Some(me)
@@ -174,13 +178,6 @@ impl View {
     fn pad(&self) -> f64 {
         f64::from(1.5 / self.fit.width().max(1.0) * self.w_pt)
     }
-}
-
-/// Where an added box sits on the screen (its lines counted by the line breaks of its words, wrapping not counted).
-fn added_rect(n: &NewBox, v: &View) -> Rect {
-    let lines = n.text.lines().count().max(1) as f64;
-    let (a, b) = (v.screen(n.at), v.screen((n.at.0 + n.width, n.at.1 + lines * n.size * 1.2)));
-    Rect::from_two_pos(a, b)
 }
 
 fn slot(edits: &[BoxEdit], calls: &[usize]) -> Option<usize> {
@@ -378,11 +375,11 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
     let fit = edit.zoom.rect(fit0);
     let vis = fit.intersect(area);
     // the picture is the page with the edits made so far (a drag counts as one step, drawn again while it goes on)
-    let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.reds.drawing();
+    let busy = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.spin.is_some() || edit.reds.drawing();
     let now = edit.snap();
     edit.hist.track(&now, busy);
     // a box in hand is drawn from its layer (v9.36); until the layer is there the page is drawn again (v9.34)
-    let moving = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some();
+    let moving = edit.grip.is_some() || edit.drag.is_some() || edit.drag_new.is_some() || edit.spin.is_some();
     if edit.layers.as_ref().is_some_and(|l| !l.fits(&now)) {
         edit.layers = None;
     }
@@ -437,8 +434,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             // Space held (or the middle button) moves a zoomed page, even over a picture (v7.6)
             let hand = edit.zoom.zoomed() && edit.typing.is_none() && ctx.input(|i| i.key_down(Key::Space));
             let over_handle = hover.zip(handles.as_ref()).and_then(|(p, g)| handle_at(g, p)).filter(|_| !hand);
-            let on_box = under.and_then(|i| found.boxes.get(i)).is_some_and(|b| editable(b, &edit.edits)) || hover.is_some_and(|p| edit.added.iter().any(|n| added_rect(n, &v).contains(p)));
-            if let Some(h) = edit.grip.map(|g| g.handle).or(over_handle) {
+            let on_box = under.and_then(|i| found.boxes.get(i)).is_some_and(|b| editable(b, &edit.edits)) || hover.is_some_and(|p| edit.added.iter().any(|n| rotate::has(n, &v, p)));
+            if edit.spin.is_some() || (!hand && hover.is_some_and(|p| edit.on_turn(&v, p))) {
+                if let Some(at) = hover.or_else(|| ctx.input(|i| i.pointer.latest_pos())) {
+                    cursor::rotate(ctx, at);
+                }
+            } else if let Some(h) = edit.grip.map(|g| g.handle).or(over_handle) {
                 if h == Handle::Turn {
                     if let Some(at) = hover.or_else(|| ctx.input(|i| i.pointer.latest_pos())) {
                         cursor::rotate(ctx, at);
@@ -461,12 +462,16 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.grip = None;
                 edit.drag = None;
                 edit.drag_new = None;
+                edit.spin = None;
                 edit.pan = false;
                 if hand {
                     edit.pan = true;
                 } else if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
                     let taken = picked_box(edit).zip(handles.as_ref()).and_then(|((i, b), g)| handle_at(g, p).map(|h| (i, b, h)));
-                    if let Some((i, b, handle)) = taken {
+                    if edit.take_turn(&v, p) {
+                        edit.picked = None;
+                        edit.error = None;
+                    } else if let Some((i, b, handle)) = taken {
                         let from = pose_of(&edit.edits, b, &v);
                         let (c, q) = (centre(b, &v), v.point(p));
                         let (rx, ry) = (q.0 - (c.0 + from.dx), q.1 - (c.1 + from.dy));
@@ -474,7 +479,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                         let corner = handles.as_ref().map_or(0, |g| cursor::nearest(g, p));
                         edit.grip = Some(Grip { handle, i, from, start, corner });
                         edit.error = None;
-                    } else if let Some(k) = edit.added.iter().position(|n| added_rect(n, &v).contains(p)) {
+                    } else if let Some(k) = edit.added.iter().position(|n| rotate::has(n, &v, p)) {
                         // an added box moves with the pointer (E5)
                         edit.drag_new = Some(k);
                         edit.pick_new = Some(k);
@@ -498,7 +503,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.zoom.pan += bg.drag_delta();
             }
             if bg.dragged() && plain_mode && !edit.pan {
-                if let Some((g, p)) = edit.grip.zip(bg.interact_pointer_pos()) {
+                if let (true, Some(p)) = (edit.spin.is_some(), bg.interact_pointer_pos()) {
+                    edit.turn_to(&v, p, shift);
+                } else if let Some((g, p)) = edit.grip.zip(bg.interact_pointer_pos()) {
                     if let Some(b) = found.boxes.get(g.i) {
                         let (c, q) = (centre(b, &v), v.point(p));
                         let (rx, ry) = (q.0 - (c.0 + g.from.dx), q.1 - (c.1 + g.from.dy));
@@ -532,7 +539,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             let dbl_line = ctx.input(|i| i.pointer.interact_pos()).filter(|p| hit(found, &edit.edits, *p, &v).is_none()).and_then(|p| lines.as_ref().and_then(|ls| scan::line_at(ls, p, &v)));
-            let dbl_new = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| edit.added.iter().position(|n| added_rect(n, &v).contains(p)));
+            let dbl_new = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| edit.added.iter().position(|n| rotate::has(n, &v, p)));
             if let (true, true, Some(k)) = (bg.double_clicked() && plain_mode, edit.typing.is_none(), dbl_new) {
                 // E5: change the words of an added box
                 let n = edit.added[k].clone();
@@ -561,16 +568,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             if bg.drag_stopped() {
-                // one more frame: the picture of the result is asked for there
-                ctx.request_repaint();
                 // one more frame: the picture of the result is asked for then
                 ctx.request_repaint();
                 edit.pan = false;
                 edit.drag_new = None;
                 edit.drag = None;
                 edit.grip = None;
+                edit.spin = None;
             }
-            if bg.clicked() && plain_mode && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) {
+            if bg.clicked() && plain_mode && !ctx.input(|i| i.pointer.interact_pos()).zip(handles.as_ref()).is_some_and(|(p, g)| handle_at(g, p).is_some()) && !ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| edit.on_turn(&v, p)) {
                 let at = ctx.input(|i| i.pointer.interact_pos()).filter(|p| vis.contains(*p));
                 if let (true, Some(p), true) = (edit.adding, at, edit.typing.is_none()) {
                     // E5: the click puts a new box here and opens the words field
@@ -582,7 +588,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 } else if edit.adding {
                     // a click outside the page keeps waiting
                 } else {
-                    let new_hit = at.and_then(|p| edit.added.iter().position(|n| added_rect(n, &v).contains(p)));
+                    let new_hit = at.and_then(|p| edit.added.iter().position(|n| rotate::has(n, &v, p)));
                     edit.pick_new = new_hit;
                     edit.picked = if new_hit.is_some() { None } else { under };
                 }
@@ -597,13 +603,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 scan::draw(&clip, ls, hover.filter(|p| under.is_none() && vis.contains(*p)).and_then(|p| scan::line_at(ls, p, &v)), &v);
             }
             for (k, n) in edit.added.iter().enumerate() {
-                let r = added_rect(n, &v);
-                let on = edit.pick_new == Some(k);
-                let green = Color32::from_rgb(0x20, 0xa0, 0x50);
-                if on {
-                    clip.rect_filled(r, 0.0, green.gamma_multiply(0.2));
-                }
-                clip.rect_stroke(r, 0.0, Stroke::new(if on { 2.0 } else { 1.0 }, green), StrokeKind::Inside);
+                rotate::draw(&clip, &over_area, n, edit.pick_new == Some(k), !edit.black && !edit.reds.on, &v);
             }
             for (i, b) in found.boxes.iter().enumerate().filter(|_| !edit.black) {
                 let t = matrix_of(&edit.edits, &b.calls);

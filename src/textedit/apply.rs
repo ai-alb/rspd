@@ -76,6 +76,8 @@ pub struct NewBox {
     pub size: f64,
     /// Width in points: the text wraps there.
     pub width: f64,
+    /// Radians about `at`, clockwise on the screen (v9.37).
+    pub turn: f64,
     pub align: Align,
     /// `None` = black.
     pub rgb: Option<[u8; 3]>,
@@ -99,11 +101,12 @@ impl TextEdits {
 /// The job of an added box. `init` = the page's initial transform (from the finder).
 pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
     let init_inv = inv(init).ok_or("The page has no usable size.")?;
+    let turned = super::xform::matrix(n.at, &super::xform::Pose { dx: 0.0, dy: 0.0, scale: 1.0, turn: n.turn });
     Ok(Job {
         text: n.text.clone(),
         size: n.size,
         colour: n.rgb.map(rg).unwrap_or_default(),
-        m: init_inv,
+        m: mul(&init_inv, &turned),
         at: n.at,
         width: n.width,
         align: n.align,
@@ -323,7 +326,7 @@ mod tests {
 
     #[test]
     fn added_box_job() {
-        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
+        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, turn: 0.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
         let j = new_job(&n, &INIT).unwrap();
         assert_eq!(j.style, 17);
         assert_eq!(j.colour, b"1 0 0 rg\n");

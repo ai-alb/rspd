@@ -212,10 +212,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             let erase = erase.and_then(|(r, on)| on.then_some(r));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
                 // retyped: the place stays
-                *old = NewBox { text, at: old.at, size, width, align, rgb, bold, italic, family, cover, erase };
+                *old = NewBox { text, at: old.at, size, width, turn: old.turn, align, rgb, bold, italic, family, cover, erase };
                 edit.pick_new = which;
             } else {
-                edit.added.push(NewBox { text, at: p, size, width, align, rgb, bold, italic, family, cover, erase });
+                edit.added.push(NewBox { text, at: p, size, width, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
         }
