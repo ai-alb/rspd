@@ -452,12 +452,12 @@ fn help_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(help_id())).unwrap_or(false)
 }
 
-/// The help panel, open until the help button, its close mark or Esc. Looks as the main help does (v9.66).
+/// The help panel, open until the help button, its close mark, Esc or a click outside it. Looks as the main help does (v9.66).
 fn help_window(ctx: &egui::Context, toggle: bool) {
     let mut open = help_open(ctx) != toggle;
     if open {
         let mut close = false;
-        egui::Window::new("Edit text help")
+        let shown = egui::Window::new("Edit text help")
             .id(egui::Id::unique("textedit help window"))
             .order(egui::Order::Tooltip)
             .title_bar(false)
@@ -486,7 +486,9 @@ fn help_window(ctx: &egui::Context, toggle: bool) {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Blue boxes are text, purple boxes pictures and drawings.").font(theme::regular(12.5)).color(theme::MUTED));
             });
-        open = !close;
+        // a click outside closes (not the click that opened it: that one is `toggle`)
+        let outside = !toggle && shown.is_some_and(|w| ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !w.response.rect.contains(p))));
+        open = !close && !outside;
     }
     ctx.data_mut(|d| d.insert_temp(help_id(), open));
 }
@@ -541,6 +543,13 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
         let mut shown = now.clone();
         if let Some(n) = edit.typing.as_ref().and_then(|t| t.which).and_then(|k| shown.added.get_mut(k)) {
             n.text = vec![" "; n.text.split('\n').count()].join("\n");
+        }
+        // so are the words of a page box being typed, as they were or as last kept: a line taken out in the field must
+        // not stay on the page under it (v9.67)
+        if let (Some(i), Load::Done(found)) = (edit.typing.as_ref().map(|t| t.i), &*lock(&edit.load)) {
+            if let Some(b) = found.boxes.get(i) {
+                remove_box(&mut shown.edits, &b.calls);
+            }
         }
         edit.live.update(&plain, &shown, thumbs);
     }
@@ -786,7 +795,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
             for (k, n) in edit.added.iter().enumerate().filter(|(k, _)| Some(*k) != typed) {
                 rotate::draw(&clip, &over_area, n, edit.pick_new == Some(k), !edit.black && !edit.reds.on, &v);
             }
-            for (i, b) in found.boxes.iter().enumerate().filter(|_| !edit.black) {
+            // the box in the words field has no outline or handles of its own (its size is that of the old words)
+            let in_field = edit.typing.as_ref().map(|t| t.i);
+            for (i, b) in found.boxes.iter().enumerate().filter(|(i, _)| !edit.black && in_field != Some(*i)) {
                 let t = matrix_of(&edit.edits, &b.calls);
                 let q = quad(shown(&edit.edits, b, &v), &t, &v);
                 let gone = deleted(&edit.edits, &b.calls);
@@ -821,7 +832,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 }
             }
             // handles of the picked box, drawn from the edits as they are after this frame's drag
-            if let Some((_, b)) = picked_box(edit).filter(|_| !edit.black) {
+            if let Some((_, b)) = picked_box(edit).filter(|(i, _)| !edit.black && in_field != Some(*i)) {
                 let (corners, turn) = grips(shown(&edit.edits, b, &v), &matrix_of(&edit.edits, &b.calls), &v);
                 let top = corners[0].lerp(corners[1], 0.5);
                 over_area.line_segment([top, turn], Stroke::new(1.0, theme::ACCENT));
