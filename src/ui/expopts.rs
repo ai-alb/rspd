@@ -311,7 +311,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     look::check(ui, &mut prefs.show_orig, "Show original file type and size on pages", "A badge on each card: the picture's file type and size");
 
     ui.add_space(12.0);
-    look::note(ui, "Links and bookmarks of source PDFs are kept when their page is in the file. Form fields are not carried over.", true);
+    look::note(ui, "Links, bookmarks, comments and drawings of source PDFs are kept with their page (no comments or drawings in a file with a black box). Form fields are not carried over.", true);
     fetch
 }
 

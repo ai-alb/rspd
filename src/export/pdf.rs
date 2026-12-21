@@ -121,11 +121,12 @@ pub const CANCELLED: &str = "Cancelled";
 
 /// Writes the PDF to `w` as it is made (R8: the file is never whole in memory) and returns its size.
 /// `progress(done, total)` is called before each page; return false to stop. On `Err` what `w` got is garbage.
-/// What an export left out (shown in its note): links (I2) and bookmarks (R6a).
+/// What an export left out (shown in its note): links (I2), bookmarks (R6a), comments and drawings (R81).
 #[derive(Default)]
 pub struct Left {
     pub links: usize,
     pub marks: usize,
+    pub notes: usize,
 }
 
 /// `dropped` is increased by the number of links left out (I2: not allowed, or their page is not in the file).
@@ -208,7 +209,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 // black boxes (R5b): links under one are left out
                 let page_edits = super::keepcut::edits_of(page);
                 let covered = page_edits.as_deref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
-                let annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
+                let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
+                annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut dropped.notes));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
                     (Some(t), None) => t.get(page, *own).and_then(|pt| {

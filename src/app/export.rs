@@ -183,7 +183,7 @@ impl App {
 
     fn export_done(&mut self, outcome: Outcome, hidden: usize) {
         match outcome {
-            Outcome::Saved { path, pages, files, bytes, made, dropped, marks } => {
+            Outcome::Saved { path, pages, files, bytes, made, dropped, marks, notes } => {
                 let s = if pages == 1 { "" } else { "s" };
                 let mut note = if self.items.iter().any(|item| item.page.pdf_page_no().is_some()) {
                     " Form fields of the source PDFs are not carried over.".to_owned()
@@ -196,6 +196,10 @@ impl App {
                 }
                 if marks > 0 {
                     note.push_str(&format!(" {marks} bookmark{} left out (under a black box, or quoting text that was cut).", if marks == 1 { "" } else { "s" }));
+                }
+                // R81: comments and drawings that are not in the saved file
+                if notes > 0 {
+                    note.push_str(&format!(" {notes} comment{} or drawing{} left out (the export has a black box, or it is sound, video or 3D).", if notes == 1 { "" } else { "s" }, if notes == 1 { "" } else { "s" }));
                 }
                 // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
                 if dropped > 0 {

@@ -1,8 +1,11 @@
 //! Copies pages of a source PDF into the PDF being written (html `copyPages`).
 //! One `Copier` per source file: objects are copied once and shared by every page that uses them, so a page
 //! used twice (or two pages with the same font) costs no extra bytes. Only what the page draws is copied:
-//! content, resources, `Group`, `UserUnit`, and the `Link` annotations (I2, see `links`). Forms, notes and tags are not
-//! carried (html does the same).
+//! content, resources, `Group`, `UserUnit`, the `Link` annotations (I2, see `links`) and the other annotations
+//! (R81, `annots`). Forms and tags are not carried (html does the same).
+//! Over 500 lines: one writer whose methods share its object map; splitting it is its own slice.
+
+mod annots;
 
 use std::collections::HashMap;
 
