@@ -127,11 +127,9 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     };
     let (mut ok, mut cancel) = (false, false);
     let new_box = b.is_none();
-    // the field's own letters are never shown: the page (REAL) or `typed::draw` shows the words (s116)
-    let real = typed::view() == typed::REAL;
+    // the field's own letters are never shown: `typed::draw` shows the words (s116)
     // no font file yet: the field's letters stay visible
-    let drawn = !real && theme::edit_bytes(key).is_some();
-    let hidden = real || drawn;
+    let hidden = theme::edit_bytes(key).is_some();
     // the words keep the colour they have on the page while they are typed
     let now = if own { rgb } else { b.and_then(|b| b.rgb).unwrap_or([0, 0, 0]) };
     let text_colour = Color32::from_rgb(now[0], now[1], now[2]);
@@ -139,7 +137,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // light words (on a dark page) would vanish on white paper
     let light = u32::from(now[0]) * 3 + u32::from(now[1]) * 6 + u32::from(now[2]) > 2000;
     let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else if light { Color32::from_gray(70) } else { Color32::WHITE };
-    let fill = if real || (new_box && !cover) { Color32::TRANSPARENT } else { paper };
+    let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
     // hidden letters must wrap where the shown ones do: at the export's width, not at the field's
     let wrap_at = b.filter(|_| hidden).map(|b| {
         let r = bounds(b, &v);
@@ -192,7 +190,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 .desired_width(width_px)
                 .desired_rows(rows.clamp(1, 24))
                 .show(ui);
-            if drawn {
+            if hidden {
                 // the width the export wraps at
                 let pt = b.map_or(f64::from(wide), |b| {
                     let r = bounds(b, &v);
@@ -306,7 +304,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let (set, esc) = ctx.input(|i| (i.modifiers.command && i.key_pressed(Key::Enter), i.key_pressed(Key::Escape) && !listing));
     ok |= esc;
     // the words put into the lists, as `Done` does; `Some` = the added box picked from then on
-    let apply = |edits: &mut Vec<BoxEdit>, added: &mut Vec<NewBox>, preview: bool| -> Option<Option<usize>> {
+    let apply = |edits: &mut Vec<BoxEdit>, added: &mut Vec<NewBox>| -> Option<Option<usize>> {
         let text = buf.replace("\r\n", "\n");
         let Some(b) = b else {
             // a new box (E5): empty words add nothing
@@ -338,9 +336,9 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         let (size, rgb) = (f64::from(size), own.then_some(rgb));
         // a little room, so that unchanged words do not wrap over a rounding
         let width = r[2] - r[0] + if align == Align::Left { 0.25 * size } else { 0.0 };
-        // where the new words will lie: the outline follows them (v9.61); the live page needs none
+        // where the new words will lie: the outline follows them (v9.61)
         let shown_key = textedit::edit_key(if family == 0 { same_as_pdf } else { family }, bold, italic);
-        let ext = new.as_ref().filter(|_| !preview).and_then(|t| textedit::extent(shown_key, t, size, width, align));
+        let ext = new.as_ref().and_then(|t| textedit::extent(shown_key, t, size, width, align));
         // the guess alone is no change: it goes with new words only
         // a letter typed in this very frame may be one the file's font lacks
         let guessed = if embedded::is(guessed) && !embedded::covers(guessed, new.as_deref().unwrap_or("")) { 0 } else { guessed };
@@ -367,9 +365,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         }
         None
     };
-    let mut preview = None;
     if ok || set {
-        if let Some(pick) = apply(&mut edit.edits, &mut edit.added, false) {
+        if let Some(pick) = apply(&mut edit.edits, &mut edit.added) {
             edit.pick_new = pick;
             // one box is picked at a time: a click that ended the typing may have picked a box of the page
             if pick.is_some() {
@@ -377,16 +374,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             }
         }
     } else if !cancel {
-        if real {
-            let (mut edits, mut added) = (edit.edits.clone(), edit.added.clone());
-            apply(&mut edits, &mut added, true);
-            preview = Some(history::Snap { edits, added, reds: edit.reds.list.clone() });
-        }
         edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false, auto });
-    }
-    if edit.preview != preview {
-        edit.preview = preview;
-        ctx.request_repaint();
     }
 }
 

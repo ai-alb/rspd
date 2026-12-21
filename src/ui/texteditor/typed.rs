@@ -1,8 +1,7 @@
-//! How the words look while they are typed (s116): `REAL` = the page is drawn again with them, `DRAWN` = their letters
-//! are drawn here from the export's font, at the export's places. The words field itself stays invisible in both.
+//! The words while they are typed: their letters are drawn here from the export's font, at the export's places.
+//! The words field itself stays invisible.
 
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui::{self, pos2, vec2, Color32, Rect};
 use skrifa::outline::DrawSettings;
@@ -11,28 +10,6 @@ use skrifa::prelude::{FontRef, LocationRef, MetadataProvider, Size};
 use super::matchfont::Pen;
 use crate::textedit::{self, Align};
 use crate::ui::theme;
-
-pub(super) const REAL: u8 = 0;
-pub(super) const DRAWN: u8 = 1;
-
-/// Kept until the program closes.
-static VIEW: AtomicU8 = AtomicU8::new(REAL);
-
-pub(super) fn view() -> u8 {
-    VIEW.load(Ordering::Relaxed)
-}
-
-/// The two buttons in the panel. True when the choice changed.
-pub(super) fn buttons(ui: &mut egui::Ui) -> bool {
-    let mut now = view();
-    let before = now;
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut now, REAL, "Real page").on_hover_text("The page itself is drawn again with your words");
-        ui.selectable_value(&mut now, DRAWN, "Drawn letters").on_hover_text("Your words are drawn over the page at once");
-    });
-    VIEW.store(now, Ordering::Relaxed);
-    now != before
-}
 
 pub(super) struct Words<'a> {
     pub text: &'a str,
