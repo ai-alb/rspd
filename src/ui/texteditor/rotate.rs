@@ -13,9 +13,9 @@ pub(super) struct Spin {
     turn: f64,
 }
 
-/// Width and height of an added box in points (lines counted by the line breaks of its words, wrapping not counted).
+/// Width and height of an added box in points (lines as the words field showed them).
 fn size(n: &NewBox) -> (f64, f64) {
-    (n.width, n.text.lines().count().max(1) as f64 * n.size * 1.2)
+    (n.width, n.rows.max(1) as f64 * n.size * 1.2)
 }
 
 /// Corners of added box `n` on the screen.

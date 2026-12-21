@@ -76,6 +76,8 @@ pub struct NewBox {
     pub size: f64,
     /// Width in points: the text wraps there.
     pub width: f64,
+    /// Lines the words field showed, wrapped ones too (v9.40). For the outline on the screen only.
+    pub rows: usize,
     /// Radians about `at`, clockwise on the screen (v9.37).
     pub turn: f64,
     pub align: Align,
@@ -326,7 +328,7 @@ mod tests {
 
     #[test]
     fn added_box_job() {
-        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, turn: 0.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
+        let n = NewBox { text: "Hi".to_owned(), at: (10.0, 20.0), size: 12.0, width: 100.0, rows: 1, turn: 0.0, align: Align::Left, rgb: Some([255, 0, 0]), bold: true, italic: false, family: 4, cover: None, erase: None };
         let j = new_job(&n, &INIT).unwrap();
         assert_eq!(j.style, 17);
         assert_eq!(j.colour, b"1 0 0 rg\n");

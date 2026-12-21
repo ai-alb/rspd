@@ -81,6 +81,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else { Color32::WHITE };
     let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
     let mut field_id = None;
+    let mut shown_rows = 1;
     let editor = egui::Area::new(Id::unique("text edit inline")).order(Order::Foreground).fixed_pos(pos2(left - 3.0, top - 3.0)).show(ctx, |ui| {
         let frame = egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.5, theme::ACCENT)).inner_margin(egui::Margin::same(2));
         let shown = frame.show(ui, |ui| {
@@ -110,6 +111,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 .desired_rows(rows.clamp(1, 24))
                 .show(ui);
             field_id = Some(out.response.id);
+            shown_rows = out.galley.rows.len();
             if fresh {
                 out.response.request_focus();
             }
@@ -225,10 +227,10 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             let erase = erase.and_then(|(r, on)| on.then_some(r));
             if let Some(old) = which.and_then(|k| edit.added.get_mut(k)) {
                 // retyped: the place stays
-                *old = NewBox { text, at: old.at, size, width, turn: old.turn, align, rgb, bold, italic, family, cover, erase };
+                *old = NewBox { text, at: old.at, size, width, rows: shown_rows, turn: old.turn, align, rgb, bold, italic, family, cover, erase };
                 edit.pick_new = which;
             } else {
-                edit.added.push(NewBox { text, at: p, size, width, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
+                edit.added.push(NewBox { text, at: p, size, width, rows: shown_rows, turn: 0.0, align, rgb, bold, italic, family, cover, erase });
                 edit.pick_new = Some(edit.added.len() - 1);
             }
         }
