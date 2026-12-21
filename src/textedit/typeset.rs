@@ -50,6 +50,8 @@ struct G {
     code: u16,
     adv: f64,
     space: bool,
+    /// Which letter of the whole text this is (white space not counted), for its own colour.
+    ink: usize,
 }
 
 fn width_of(g: &[G]) -> f64 {
@@ -113,7 +115,7 @@ pub fn fill(m: &Mat, rgb: [u8; 3], origin: (f64, f64), w: f64, h: f64) -> Vec<u8
 /// width in points (0 = no wrap), lines wrap there and sit by `align`. `glyph` gives for a char its code (remapped glyph
 /// id) and advance in 1/1000 em, `None` = the font has no glyph.
 #[allow(clippy::too_many_arguments)]
-pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, style: u8, mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
+pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64), width: f64, align: Align, style: u8, tints: &[Vec<u8>], mut glyph: impl FnMut(char) -> Option<(u16, f64)>) -> Result<Laid, String> {
     if !(size.is_finite() && size > 0.0) {
         return Err("The text size is not usable.".to_owned());
     }
@@ -121,6 +123,9 @@ pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64),
     let mut body = String::new();
     let max = if width.is_finite() && width > 0.0 { width / size * 1000.0 } else { 0.0 };
     let mut k = 0usize;
+    let mut ink = 0usize;
+    // the colour in force inside the text object
+    let mut now: &[u8] = if colour.is_empty() { b"0 g" } else { colour };
     for para in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
         let mut glyphs: Vec<G> = Vec::new();
         for ch in para.chars() {
@@ -129,7 +134,8 @@ pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64),
                 Some((code, adv)) => {
                     widths.insert(code, adv);
                     unicode.entry(code).or_insert(ch);
-                    glyphs.push(G { code, adv, space: ch == ' ' });
+                    glyphs.push(G { code, adv, space: ch == ' ', ink });
+                    ink += usize::from(!ch.is_whitespace());
                 }
                 None if !missing.contains(ch) => missing.push(ch),
                 None => {}
@@ -141,7 +147,22 @@ pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64),
             if line.is_empty() {
                 continue;
             }
-            let hex: String = line.iter().map(|g| format!("{:04X}", g.code)).collect();
+            // one string per colour; each `Tj` goes on where the last one ended
+            let mut shown = String::new();
+            let mut hex = String::new();
+            for g in &line {
+                let tint = if g.space { None } else { tints.get(g.ink) };
+                if let Some(t) = tint.filter(|t| t.as_slice() != now) {
+                    if !hex.is_empty() {
+                        let _ = write!(shown, "<{hex}> Tj ");
+                        hex.clear();
+                    }
+                    now = if t.is_empty() { b"0 g" } else { t };
+                    let _ = write!(shown, "{} ", String::from_utf8_lossy(now).trim_end());
+                }
+                let _ = write!(hex, "{:04X}", g.code);
+            }
+            let _ = write!(shown, "<{hex}> Tj");
             let free = if max > 0.0 { ((max - width_of(&line)) * size / 1000.0).max(0.0) } else { 0.0 };
             let x = origin.0 + match align {
                 Align::Left => 0.0,
@@ -149,7 +170,7 @@ pub fn layout(text: &str, size: f64, colour: &[u8], m: &Mat, origin: (f64, f64),
                 Align::Right => free,
             };
             let y = origin.1 + (BASELINE + row as f64 * LINE_STEP) * size;
-            let _ = writeln!(body, "1 0 0 -1 {} {} Tm <{hex}> Tj", num(x), num(y));
+            let _ = writeln!(body, "1 0 0 -1 {} {} Tm {shown}", num(x), num(y));
         }
     }
     if !missing.is_empty() {
@@ -173,7 +194,7 @@ mod tests {
 
     #[test]
     fn two_lines_two_matrices() {
-        let l = layout("Hi\nyo", 10.0, b"1 0 0 rg", &ID, (100.0, 50.0), 0.0, Align::Left, 0, fake).unwrap();
+        let l = layout("Hi\nyo", 10.0, b"1 0 0 rg", &ID, (100.0, 50.0), 0.0, Align::Left, 0, &[], fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert!(t.starts_with("q 1 0 0 1 0 0 cm\n1 0 0 rg\nBT\n/RsEdit1 10 Tf\n"), "{t}");
         assert!(t.contains("1 0 0 -1 100 58 Tm <0029004A> Tj"), "{t}");
@@ -182,8 +203,16 @@ mod tests {
     }
 
     #[test]
+    fn each_colour_has_its_own_string() {
+        let tints = [b"1 0 0 rg\n".to_vec(), b"1 0 0 rg\n".to_vec(), Vec::new()];
+        let l = layout("ab c", 10.0, b"1 0 0 rg\n", &ID, (0.0, 0.0), 0.0, Align::Left, 0, &tints, fake).unwrap();
+        let t = String::from_utf8(l.content).unwrap();
+        assert!(t.contains("Tm <004200430001> Tj 0 g <0044> Tj\n"), "{t}");
+    }
+
+    #[test]
     fn tables_hold_each_code_once() {
-        let l = layout("aa a", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
+        let l = layout("aa a", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, &[], fake).unwrap();
         assert_eq!(l.widths.len(), 2);
         assert_eq!(l.unicode.get(&(b'a' as u16 - 31)), Some(&'a'));
         assert!(String::from_utf8(l.content).unwrap().contains("\n0 g\n"));
@@ -191,36 +220,36 @@ mod tests {
 
     #[test]
     fn missing_glyphs_are_listed_not_skipped() {
-        let e = layout("a\u{e9}\u{e9}b\u{20ac}", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap_err();
+        let e = layout("a\u{e9}\u{e9}b\u{20ac}", 12.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, &[], fake).unwrap_err();
         assert!(e.ends_with("\u{e9}\u{20ac}"), "{e}");
     }
 
     #[test]
     fn wraps_at_the_width_and_aligns() {
         // 5 pt a char at size 10: "ab cd" is 25 pt, so a width of 25 holds it and "ef" goes below
-        let l = layout("ab cd ef", 10.0, &[], &ID, (100.0, 0.0), 25.0, Align::Right, 0, fake).unwrap();
+        let l = layout("ab cd ef", 10.0, &[], &ID, (100.0, 0.0), 25.0, Align::Right, 0, &[], fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2, "{t}");
         assert!(t.contains("1 0 0 -1 100 8 Tm"), "{t}");
         assert!(t.contains("1 0 0 -1 115 20 Tm"), "{t}");
-        let c = layout("ab", 10.0, &[], &ID, (0.0, 0.0), 30.0, Align::Centre, 0, fake).unwrap();
+        let c = layout("ab", 10.0, &[], &ID, (0.0, 0.0), 30.0, Align::Centre, 0, &[], fake).unwrap();
         assert!(String::from_utf8(c.content).unwrap().contains("1 0 0 -1 10 8 Tm"));
     }
 
     #[test]
     fn long_word_stays_whole() {
-        let l = layout("abcdefgh ij", 10.0, &[], &ID, (0.0, 0.0), 20.0, Align::Left, 0, fake).unwrap();
+        let l = layout("abcdefgh ij", 10.0, &[], &ID, (0.0, 0.0), 20.0, Align::Left, 0, &[], fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2, "{t}");
     }
 
     #[test]
     fn empty_lines_and_bad_size() {
-        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
+        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, &[], fake).unwrap();
         let t = String::from_utf8(l.content).unwrap();
         assert_eq!(t.matches(" Tm ").count(), 2);
         assert!(t.contains("1 0 0 -1 0 32 Tm"), "{t}");
-        assert!(layout("a", 0.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).is_err());
+        assert!(layout("a", 0.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, &[], fake).is_err());
     }
 
     #[test]
@@ -228,7 +257,7 @@ mod tests {
         assert_eq!(font_name(0), "RsEdit1");
         assert_eq!(font_name(3), "RsEdit4");
         assert_eq!(font_name(9), "RsEdit10");
-        let l = layout("a", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 2, fake).unwrap();
+        let l = layout("a", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 2, &[], fake).unwrap();
         assert!(String::from_utf8_lossy(&l.content).contains("/RsEdit3 10 Tf"));
     }
 
@@ -236,7 +265,7 @@ mod tests {
     fn cover_rect_and_rows() {
         let c = cover(&ID, [255, 0, 0], (10.0, 20.0), 100.0, 2, 10.0);
         assert_eq!(String::from_utf8(c).unwrap(), "q 1 0 0 1 0 0 cm 1 0 0 rg 9 19 102 26 re f Q\n");
-        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, fake).unwrap();
+        let l = layout("a\n\nb", 10.0, &[], &ID, (0.0, 0.0), 0.0, Align::Left, 0, &[], fake).unwrap();
         assert_eq!(l.rows, 3);
     }
 

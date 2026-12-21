@@ -28,6 +28,7 @@ mod redlink;
 mod redpix;
 #[allow(dead_code)]
 mod redtext;
+mod tint;
 #[allow(dead_code)]
 mod typeset;
 mod xform;
@@ -73,6 +74,7 @@ pub fn edited_content(page: &hayro_syntax::page::Page<'_>, edits: &TextEdits) ->
     let content = walk::closed(page.page_stream().unwrap_or(&[]));
     let boxes = fontname::keep_look(&content, &page.resources().fonts, &edits.boxes);
     let mut done = apply::apply(&content, &found.frames, &found.init, &boxes)?;
+    fontname::keep_colours(&content, &found.calls, &boxes, &mut done.jobs);
     // pictures and drawing objects (P2): the text edits add no `Do`, so the places of the objects are those of the page
     if !edits.pics.is_empty() {
         done.content = pics::apply(&done.content, &found.init, &edits.pics)?;

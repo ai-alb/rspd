@@ -114,7 +114,7 @@ pub fn embed_all(jobs: &[Job]) -> Result<(Vec<u8>, Vec<EditFont>), String> {
         let charmap = font.charmap();
         let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
         let remap = &mut u.remap;
-        let laid = typeset::layout(&job.text, job.size, &job.colour, &job.m, (job.at.0, job.at.1 + job.drop), job.width, job.align, style, |ch| {
+        let laid = typeset::layout(&job.text, job.size, &job.colour, &job.m, (job.at.0, job.at.1 + job.drop), job.width, job.align, style, &job.tints, |ch| {
             let gid = charmap.map(ch).filter(|g| g.to_u32() != 0)?;
             let old = u16::try_from(gid.to_u32()).ok()?;
             let adv = f64::from(metrics.advance_width(gid)?) * per;

@@ -114,6 +114,7 @@ pub fn new_job(n: &NewBox, init: &Mat) -> Result<Job, &'static str> {
         text: n.text.clone(),
         size: n.size,
         colour: n.rgb.map(rg).unwrap_or_default(),
+        tints: Vec::new(),
         m: mul(&init_inv, &turned),
         at: n.at,
         drop: (ADDED_BASELINE - super::typeset::BASELINE) * n.size,
@@ -169,6 +170,9 @@ pub struct Job {
     pub size: f64,
     /// Raw fill colour operators of the box's first run (empty = black).
     pub colour: Vec<u8>,
+    /// Fill colour operators per letter that is not white space, when the old box had more than one colour; empty =
+    /// `colour` for all (v9.57).
+    pub tints: Vec<Vec<u8>>,
     /// Initial transform inverse x box transform: device space to the page's user space.
     pub m: Mat,
     pub at: (f64, f64),
@@ -187,6 +191,16 @@ pub struct Job {
 pub struct Applied {
     pub content: Vec<u8>,
     pub jobs: Vec<Job>,
+}
+
+/// The raw fill colour operators in force at a show operator (empty = black), `None` = out of range.
+pub(super) fn fill_of(content: &[u8], s: &walk::Show) -> Option<Vec<u8>> {
+    let mut colour = Vec::new();
+    for (a, b) in [s.cs, s.val].into_iter().flatten() {
+        colour.extend_from_slice(content.get(a..b)?);
+        colour.push(b'\n');
+    }
+    Some(colour)
 }
 
 /// `content` with the edits applied. `frames` and `init` come from the finder of the same page.
@@ -222,15 +236,11 @@ pub fn apply(content: &[u8], frames: &[Mat], init: &Mat, edits: &[BoxEdit]) -> R
         if let (true, Some(text)) = (e.keep, &e.text) {
             let k = first_show.ok_or("A text box of the edit was not found on the page.")?;
             let s = &w.shows[k];
-            let mut colour = Vec::new();
-            for (a, b) in [s.cs, s.val].into_iter().flatten() {
-                colour.extend_from_slice(content.get(a..b).ok_or("Colour of the text is out of range.")?);
-                colour.push(b'\n');
-            }
+            let mut colour = fill_of(content, s).ok_or("Colour of the text is out of range.")?;
             if let Some(c) = e.rgb {
                 colour = rg(c);
             }
-            jobs.push(Job { text: text.clone(), size: e.size, colour, m: mul(&init_inv, &e.t), at: e.at, drop: 0.0, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic), cover: None });
+            jobs.push(Job { text: text.clone(), size: e.size, colour, tints: Vec::new(), m: mul(&init_inv, &e.t), at: e.at, drop: 0.0, width: e.width, align: e.align, style: e.family.min(5) * 4 + u8::from(e.bold) + 2 * u8::from(e.italic), cover: None });
         }
     }
     let content = walk::rewrite(content, &w, &hide, &copies).ok_or("The page content could not be rewritten.")?;
