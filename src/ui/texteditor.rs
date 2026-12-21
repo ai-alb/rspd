@@ -755,7 +755,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 if let Some((i, b)) = at.and_then(|i| found.boxes.get(i).map(|b| (i, b))).filter(|(_, b)| editable(b, &edit.edits) && !picks::is_pic(b)) {
                     let old = slot(&edit.edits, &b.calls).map(|k| &edit.edits[k]).filter(|e| e.text.is_some());
                     let buf = old.and_then(|e| e.text.clone()).unwrap_or_else(|| b.text.clone());
-                    let (size, align) = old.map_or((b.size * v.h_pt, Align::Left), |e| (e.size as f32, e.align));
+                    let (size, align) = old.map_or((b.size * v.h_pt, b.align), |e| (e.size as f32, e.align));
                     let (own, rgb) = old.and_then(|e| e.rgb).map_or((false, [0, 0, 0]), |c| (true, c));
                     edit.picked = Some(i);
                     let (bold, italic, family) = old.map_or_else(|| { let (bold, italic) = typing::style_of(&b.font); (bold, italic, 0) }, |e| (e.bold, e.italic, e.family));

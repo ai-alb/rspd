@@ -23,7 +23,7 @@ pub(super) fn with_pics(mut found: Found, w: f32, h: f32) -> Found {
         if !(x1 - x0 > 1.0 && y1 - y0 > 1.0) {
             continue;
         }
-        add.push(TextBox { x0: (x0 / w) as f32, y0: (y0 / h) as f32, x1: (x1 / w) as f32, y1: (y1 / h) as f32, size: 0.0, lines: 1, text: String::new(), lock: None, calls: vec![BASE + p.n], font: String::new(), rgb: None, tints: Vec::new(), colours: Vec::new() });
+        add.push(TextBox { x0: (x0 / w) as f32, y0: (y0 / h) as f32, x1: (x1 / w) as f32, y1: (y1 / h) as f32, size: 0.0, lines: 1, text: String::new(), lock: None, calls: vec![BASE + p.n], font: String::new(), emb: 0, rgb: None, tints: Vec::new(), colours: Vec::new(), align: crate::textedit::Align::Left });
     }
     found.boxes.extend(add);
     found

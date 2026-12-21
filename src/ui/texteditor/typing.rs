@@ -295,7 +295,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     } else if let (true, Some(b)) = (ok || set, b) {
         let text = buf.replace("\r\n", "\n");
         // a changed size, alignment or look counts even when the words are the same
-        let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == Align::Left && !own && (bold, italic) == style_of(&b.font) && family == 0;
+        let same = text == b.text && (size - b.size * v.h_pt).abs() < 0.01 && align == b.align && !own && (bold, italic) == style_of(&b.font) && family == 0;
         let new = (!same).then_some(text);
         let r = bounds(b, &v);
         let (size, rgb) = (f64::from(size), own.then_some(rgb));
