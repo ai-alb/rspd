@@ -4,7 +4,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use eframe::egui::{self, pos2, vec2, Color32, Id, Rect};
+use eframe::egui::{self, pos2, vec2, Color32, Rect};
 use skrifa::outline::DrawSettings;
 use skrifa::prelude::{FontRef, LocationRef, MetadataProvider, Size};
 
