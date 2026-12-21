@@ -85,6 +85,7 @@ pub(super) fn typing_for(l: &ScanLine) -> Typing {
         // the soft edge of the old ink reaches a little past the line box
         erase: Some((textedit::Redact { at: (l.at.0 - ERASE_PAD, l.at.1 - ERASE_PAD), w: l.width + 2.0 * ERASE_PAD, h: l.height + 2.0 * ERASE_PAD }, true)),
         fresh: true,
+        auto: false,
     }
 }
 

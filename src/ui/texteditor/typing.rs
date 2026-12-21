@@ -32,6 +32,8 @@ pub(super) struct Typing {
     pub(super) erase: Option<(textedit::Redact, bool)>,
     /// The field still has to take the focus.
     pub(super) fresh: bool,
+    /// A new box (v9.35): its width fits the words and grows while they are typed; the right handle makes it fixed (it wraps then).
+    pub(super) auto: bool,
 }
 
 /// The words typed on the page itself (v8.2, design.md "v8.2"): a box at the place and width of the text, the letters at the
@@ -40,11 +42,20 @@ pub(super) struct Typing {
 /// (`BoxEdit::at`, `size`); the same text as the page's = no change. The letters shown are the program's own font: the font
 /// of the page shows after the words are kept.
 pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found, plain: &Page, fit: Rect) {
-    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, mut erase, fresh }) = edit.typing.take() else { return };
+    let Some(Typing { i, mut buf, mut size, mut align, mut own, mut rgb, mut bold, mut italic, mut family, at, which, mut wide, mut cover, mut cover_rgb, mut erase, fresh, mut auto }) = edit.typing.take() else { return };
     let b = found.boxes.get(i);
     let v = View { fit, w_pt: plain.w, h_pt: plain.h };
     // screen pixels in one point of the page
     let k = fit.width() / plain.w.max(1.0);
+    let px = (size * k).clamp(6.0, 240.0);
+    // the font that is chosen, for real (v9.35): the Windows file the export embeds, bold and italic at once
+    let font = theme::edit_font(ctx, family.min(5) * 4 + u8::from(bold) + 2 * u8::from(italic), px);
+    // a new box fits its words: the widest line (or the hint while empty) and a little room for the caret, up to the page edge
+    let auto_px = |left: f32, buf: &str| {
+        let sample = if buf.is_empty() { "Type here" } else { buf };
+        let w = ctx.fonts_mut(|f| f.layout_no_wrap(sample.to_owned(), font.clone(), Color32::WHITE).rect.width());
+        (w + 8.0).clamp(40.0 * k, (fit.right() - left - 4.0).max(40.0 * k))
+    };
     let (left, top, width_px, rows) = match (b, at) {
         (Some(b), _) => {
             let q = quad(b, &matrix_of(&edit.edits, &b.calls), &v);
@@ -55,6 +66,9 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
         }
         (None, Some(p)) => {
             let s = v.screen(p);
+            if auto {
+                wide = auto_px(s.x, &buf) / k.max(1e-3);
+            }
             (s.x, s.y, wide * k, 1)
         }
         (None, None) => return,
@@ -65,7 +79,6 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
     // a new box lets the page show through; the words of a box of the page hide the old words while they are typed
     let paper = if cover { Color32::from_rgb(cover_rgb[0], cover_rgb[1], cover_rgb[2]) } else { Color32::WHITE };
     let fill = if new_box && !cover { Color32::TRANSPARENT } else { paper };
-    let px = (size * k).clamp(6.0, 240.0);
     let mut field_id = None;
     let editor = egui::Area::new(Id::unique("text edit inline")).order(Order::Foreground).fixed_pos(pos2(left - 3.0, top - 3.0)).show(ctx, |ui| {
         let frame = egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.5, theme::ACCENT)).inner_margin(egui::Margin::same(2));
@@ -77,8 +90,16 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                 Align::Centre => egui::Align2::CENTER_TOP,
                 Align::Right => egui::Align2::RIGHT_TOP,
             };
+            // while the width follows the words nothing wraps (a typed letter would wrap for one frame before the box grows)
+            let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                let wrap = if auto { f32::INFINITY } else { wrap };
+                let mut job = egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), text_colour, wrap);
+                job.halign = place.x();
+                ui.ctx().fonts_mut(|f| f.layout_job(job))
+            };
             let out = egui::TextEdit::multiline(&mut buf)
-                .font(egui::FontId::proportional(px))
+                .font(font.clone())
+                .layouter(&mut layouter)
                 .text_color(text_colour)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
@@ -103,6 +124,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             ui.painter().rect_filled(grip.shrink2(vec2(2.0, 0.0)), 3.0, theme::ACCENT);
             if drag.dragged() {
                 wide = (wide + drag.drag_delta().x / k.max(1e-3)).clamp(20.0, 2000.0);
+                auto = false;
             }
         }
         r
@@ -135,8 +157,8 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
                     bar_changed = true;
                 }
                 ui.separator();
-                bar_changed |= ui.toggle_value(&mut bold, RichText::new("B").strong()).on_hover_text("Bold (shows on the page after Done)").changed();
-                bar_changed |= ui.toggle_value(&mut italic, RichText::new("I").italics()).on_hover_text("Italic (shows on the page after Done)").changed();
+                bar_changed |= ui.toggle_value(&mut bold, RichText::new("B").strong()).on_hover_text("Bold").changed();
+                bar_changed |= ui.toggle_value(&mut italic, RichText::new("I").italics()).on_hover_text("Italic").changed();
                 ui.separator();
                 for (a, tip) in [(Align::Left, "Lines start at the left edge of the box"), (Align::Centre, "Lines are centred in the box"), (Align::Right, "Lines end at the right edge of the box")] {
                     if align_button(ui, a, align == a).on_hover_text(tip).clicked() {
@@ -224,7 +246,7 @@ pub(super) fn typing_ui(ctx: &egui::Context, edit: &mut TextEdit, found: &Found,
             }
         }
     } else if !(cancel || esc) {
-        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false });
+        edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at, which, wide, cover, cover_rgb, erase, fresh: false, auto });
     }
 }
 

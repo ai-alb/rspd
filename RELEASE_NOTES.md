@@ -1,2 +1,3 @@
-# v9.34
-- Edit text: while a text box or picture object is moved, scaled or turned, the page itself is now drawn again with the box at its new place, as fast as the computer can draw it. The stand-in copy of the box that was painted over the old picture is gone, and with it the faint outlines, white patches and copied background. What overlaps what is now shown correctly during the drag too. On a heavy page the picture can follow the outline with a short delay.
+# v9.35
+- Edit text, Add text: the field now uses the font you chose (Arial, Segoe UI, Calibri, Times New Roman, Courier New, or Auto), at the size it will have, so the letters are sharp and look like the page. Bold and italic show at once, no need to press Done.
+- Edit text, Add text: a new box is only as wide as its words and grows while you type, up to the page edge. Drag the handle on its right edge to fix the width; then it wraps. A box you change again keeps its width.

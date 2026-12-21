@@ -1,7 +1,7 @@
 //! Dark theme: the colours and fonts of the html version.
 
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke};
 
@@ -156,10 +156,55 @@ fn build_fonts(ctx: &egui::Context, extra: u8) {
     }
     plain.extend(tail.iter().cloned());
     strong.extend(tail);
+    // the Windows fonts of the words field of the text tool (`edit_font`), each in front of the proportional fallbacks
+    for (key, bytes) in EDIT.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        let Some(bytes) = bytes else { continue };
+        let name = edit_name(*key);
+        defs.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes.to_vec())));
+        let mut chain = plain.clone();
+        chain.insert(0, name.clone());
+        defs.families.insert(FontFamily::Name(name.as_str().into()), chain);
+    }
     defs.families.insert(FontFamily::Proportional, plain);
     // always registered: using an unknown family would panic
     defs.families.insert(FontFamily::Name(SEMIBOLD.into()), strong);
     ctx.set_fonts(defs);
+}
+
+/// Windows font files read for the words field of the text tool (v9.35), by font key (family x 4 + bold + 2 x italic, as
+/// `textedit::system_font`). `None` = missing or damaged: the field keeps the proportional font and is not tried again.
+static EDIT: Mutex<Vec<(u8, Option<Arc<Vec<u8>>>)>> = Mutex::new(Vec::new());
+
+fn edit_name(key: u8) -> String {
+    format!("edit-{key}")
+}
+
+/// The font of the words field for font key `key` at `size` screen points: the same Windows font file the export puts into
+/// the PDF, so the letters typed are the letters of the page. The first call reads the file and loads it (the font works from
+/// the next frame; the proportional font stands in until then and a repaint is asked).
+pub fn edit_font(ctx: &egui::Context, key: u8, size: f32) -> FontId {
+    let family = FontFamily::Name(edit_name(key).as_str().into());
+    // using a family no font defines would panic: only a family egui already holds is used
+    if ctx.fonts(|f| f.definitions().families.contains_key(&family)) {
+        return FontId::new(size, family);
+    }
+    let state = EDIT.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(k, _)| *k == key).map(|(_, b)| b.is_some());
+    match state {
+        // asked before, the font is on its way
+        Some(true) => ctx.request_repaint(),
+        // failed before: no retry
+        Some(false) => {}
+        None => {
+            let bytes = crate::textedit::system_font(key).ok().filter(|b| sfnt_ok(b)).map(Arc::new);
+            let found = bytes.is_some();
+            EDIT.lock().unwrap_or_else(PoisonError::into_inner).push((key, bytes));
+            if found {
+                build_fonts(ctx, LOADED.load(Ordering::Relaxed));
+                ctx.request_repaint();
+            }
+        }
+    }
+    FontId::proportional(size)
 }
 
 /// A cheap check of a TrueType / OpenType file, or of the first font of a collection (`ttcf`): known start, and every

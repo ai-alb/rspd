@@ -518,7 +518,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                 edit.picked = None;
                 edit.error = None;
                 let (own, rgb) = n.rgb.map_or((false, [0, 0, 0]), |c| (true, c));
-                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), erase: n.erase.map(|r| (r, true)), fresh: true });
+                edit.typing = Some(Typing { i: usize::MAX, buf: n.text, size: n.size as f32, align: n.align, own, rgb, bold: n.bold, italic: n.italic, family: n.family, at: Some(n.at), which: Some(k), wide: n.width as f32, cover: n.cover.is_some(), cover_rgb: n.cover.unwrap_or([255; 3]), erase: n.erase.map(|r| (r, true)), fresh: true, auto: false });
             } else if let (true, true, Some(l)) = (bg.double_clicked() && plain_mode, edit.typing.is_none(), dbl_line.and_then(|k| lines.as_ref().and_then(|ls| ls.get(k)))) {
                 // E6b2: change the words of a line the OCR reader found (a text box of the page under it comes first)
                 edit.picked = None;
@@ -534,7 +534,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     let (own, rgb) = old.and_then(|e| e.rgb).map_or((false, [0, 0, 0]), |c| (true, c));
                     edit.picked = Some(i);
                     let (bold, italic, family) = old.map_or((false, false, 0), |e| (e.bold, e.italic, e.family));
-                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, wide: 0.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true });
+                    edit.typing = Some(Typing { i, buf, size, align, own, rgb, bold, italic, family, at: None, which: None, wide: 0.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: false });
                     edit.error = None;
                 }
             }
@@ -552,7 +552,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, _item: &Item, edit: &mut T
                     edit.picked = None;
                     edit.error = None;
                     let size = 12.0_f32.min(plain.h * 0.5);
-                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), which: None, wide: 200.0_f32.min((plain.w - v.point(p).0 as f32).max(20.0)), cover: false, cover_rgb: [255; 3], erase: None, fresh: true });
+                    edit.typing = Some(Typing { i: usize::MAX, buf: String::new(), size, align: Align::Left, own: false, rgb: [0, 0, 0], bold: false, italic: false, family: 0, at: Some(v.point(p)), which: None, wide: 40.0, cover: false, cover_rgb: [255; 3], erase: None, fresh: true, auto: true });
                 } else if edit.adding {
                     // a click outside the page keeps waiting
                 } else {
