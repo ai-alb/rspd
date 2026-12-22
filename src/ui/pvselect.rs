@@ -16,7 +16,7 @@ use crate::export::ocr;
 use crate::export::textlayer::PageText;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
-use crate::textedit::Found;
+use crate::textedit::{CallGlyphs, Found};
 
 /// Letters kept from one page at most (a hostile page).
 const MAX_CHARS: usize = 200_000;
@@ -208,12 +208,13 @@ impl Select {
             }
         }
         // right click: the menu (s116)
-        let have = self.selected(&chs);
+        // the text is only built when it is asked for, not every frame (R109)
+        let have = self.range(chs.len()).is_some();
         let mut all = false;
         bg.context_menu(|ui| {
-            if ui.add_enabled(have.is_some(), egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
-                if let Some(t) = &have {
-                    ui.ctx().copy_text(t.clone());
+            if ui.add_enabled(have, egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
+                if let Some(t) = self.selected(&chs) {
+                    ui.ctx().copy_text(t);
                 }
                 ui.close();
             }
@@ -347,16 +348,38 @@ fn line_range(chs: &[Ch], k: usize) -> (usize, usize) {
     (lo, hi)
 }
 
-/// The letters the finder saw, in reading order (box by box); a page with no visible words uses its invisible ones.
+/// The invisible runs that are not just a second copy of visible text: a run is one when the centre of its first letter
+/// lies in a visible letter of about the same height (a large watermark does not hide the words under it).
+fn uncovered<'a>(seen: &[CallGlyphs], hidden: &'a [CallGlyphs]) -> Vec<&'a CallGlyphs> {
+    let mid = |r: &[f64; 4]| (r[1] + r[3]) * 0.5;
+    let mut rects: Vec<[f64; 4]> = seen.iter().flat_map(|c| &c.glyphs).filter(|g| !g.text.trim().is_empty()).map(|g| g.rect).collect();
+    rects.sort_by(|a, b| mid(a).total_cmp(&mid(b)));
+    hidden
+        .iter()
+        .filter(|call| {
+            let Some(g) = call.glyphs.iter().find(|g| !g.text.trim().is_empty()) else { return false };
+            let (x, y, high) = ((g.rect[0] + g.rect[2]) * 0.5, mid(&g.rect), g.rect[3] - g.rect[1]);
+            let from = rects.partition_point(|r| mid(r) < y - high);
+            !rects[from..].iter().take_while(|r| mid(r) <= y + high).any(|r| {
+                let other = r[3] - r[1];
+                x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3] && other <= 2.0 * high && high <= 2.0 * other
+            })
+        })
+        .collect()
+}
+
+/// The letters the finder saw, in reading order.
 /// `w`, `h` = the page size the glyph boxes are in.
 fn from_found(found: &Found, w: f32, h: f32) -> Vec<Ch> {
     let (w, h) = (f64::from(w.max(1.0)), f64::from(h.max(1.0)));
-    let seen = found.calls.iter().any(|c| c.glyphs.iter().any(|g| !g.text.trim().is_empty()));
-    let groups: Vec<Vec<&crate::textedit::CallGlyphs>> = if seen {
-        found.boxes.iter().map(|b| b.calls.iter().filter_map(|c| found.calls.get(*c)).collect()).collect()
-    } else {
-        vec![found.hidden_calls.iter().collect()]
-    };
+    let mut groups: Vec<Vec<&CallGlyphs>> = found.boxes.iter().map(|b| b.calls.iter().filter_map(|c| found.calls.get(*c)).collect()).collect();
+    // invisible text (an OCR layer) counts too, also beside visible letters such as a stamp (R105); it goes after the
+    // visible boxes that start above it
+    let hidden = uncovered(&found.calls, &found.hidden_calls);
+    if let Some(top) = hidden.iter().filter_map(|c| c.glyphs.first()).map(|g| g.rect[1]).reduce(f64::min) {
+        let at = groups.iter().position(|g| g.first().and_then(|c| c.glyphs.first()).is_some_and(|g| g.rect[1] > top)).unwrap_or(groups.len());
+        groups.insert(at, hidden);
+    }
     let mut out: Vec<Ch> = Vec::new();
     let mut prev: Option<([f64; 4], bool)> = None;
     for group in groups {
