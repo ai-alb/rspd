@@ -121,7 +121,8 @@ impl Select {
     /// page was not given to the reader.
     pub fn scan_status(&self) -> Option<(String, bool)> {
         match &*lock(&self.scan) {
-            Job::Idle => None,
+            // a page without words waits while the reader is on another one
+            Job::Idle => (ocr::busy() && matches!(&*lock(&self.found), Job::Done(c) if c.is_empty())).then(|| ("Waiting for OCR\u{2026}".to_owned(), false)),
             Job::Running => Some((format!("Reading this page\u{2026}{}", self.clock.label()), false)),
             Job::Done(c) if c.is_empty() => Some((format!("OCR found no words{}", self.clock.label()), false)),
             Job::Done(_) => Some((format!("Text read (OCR){}", self.clock.label()), true)),
