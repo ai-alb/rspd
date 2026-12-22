@@ -59,7 +59,8 @@ impl App {
             self.close_preview();
             return;
         }
-        match preview::show(ctx, &mut self.pv_thumbs, &self.items, i, self.pv_save.is_some(), &mut self.pv_view) {
+        let reading = self.ocr_job.as_ref().map(|j| (j.done(), j.total.max(1)));
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items, i, self.pv_save.is_some(), reading, &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {

@@ -104,14 +104,12 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, reading: Option<(usize, usize)>, view: &mut PvView) -> Answer {
     let (item, total) = (&items[index], items.len());
     let screen = ctx.content_rect();
     let page = &item.page;
-    let place = match page.pdf_page_no() {
-        Some(n) => format!("Page {} of {} \u{b7} PDF p.{}", index + 1, total, n),
-        None => format!("Page {} of {}", index + 1, total),
-    };
+    let detail = page.pdf_page_no().map_or_else(String::new, |n| format!("PDF page {n}"));
+    let count = format!("{} / {}", index + 1, total);
     // top bar, bottom strip and side panel keep their place; the page takes the room between them
     let zones = chrome::zones(screen);
     let area = zones.area;
@@ -195,7 +193,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
 
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
-        let top = chrome::Top { title: page.name(), place, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving };
+        let mut status = select.scan_status().map(|(words, done)| (words.to_owned(), if done { theme::ACCENT_TEXT } else { theme::MUTED }));
+        if let Some((done, all)) = reading {
+            let run = format!("OCR {done} / {all}");
+            status = Some(match status {
+                Some((words, colour)) => (format!("{words} \u{b7} {run}"), colour),
+                None => (run, theme::MUTED),
+            });
+        }
+        let top = chrome::Top { title: page.name(), detail, count, status, can_prev: index > 0, can_next: index + 1 < total, can_save: !saving };
         match chrome::top_bar(ui, &zones, &top) {
             Some(TopAct::Close) => answer = Answer::Close,
             Some(TopAct::Prev) => answer = Answer::Step(-1),

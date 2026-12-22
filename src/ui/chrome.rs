@@ -20,8 +20,8 @@ pub const PANEL_W: f32 = 264.0;
 const PANEL_MIN_SCREEN: f32 = 980.0;
 /// Side of a flat button.
 const BTN: f32 = 34.0;
-/// Width of the title block (name and place) in the top bar.
-const TITLE_W: f32 = 210.0;
+/// Room for `12 / 340` between the page arrows.
+const COUNT_W: f32 = 92.0;
 const ICON: f32 = 16.0;
 const GAP: f32 = 7.0;
 /// The four zones of the window.
@@ -112,8 +112,12 @@ fn ghost(ui: &mut Ui, rect: Rect, icon: Option<Glyph>, label: &str, tip: &str, e
 pub struct Top<'a> {
     /// File name.
     pub title: &'a str,
-    /// Where the page is: `Page 3 of 12`.
-    pub place: String,
+    /// Line under the name (`PDF page 5`), can be empty.
+    pub detail: String,
+    /// Where the page is: `3 / 12`.
+    pub count: String,
+    /// What the OCR reader is doing or did: the words and their colour.
+    pub status: Option<(String, Color32)>,
     pub can_prev: bool,
     pub can_next: bool,
     pub can_save: bool,
@@ -127,7 +131,8 @@ pub enum TopAct {
     Save,
 }
 
-/// The top bar: Close, file name and place with the page arrows at the left (always at the same x), Save image at the right.
+/// The top bar: Close and file name at the left, page arrows in the middle (always at the same x), OCR state and Save
+/// image at the right.
 pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
     let bar = z.top;
     let cy = bar.center().y;
@@ -142,24 +147,41 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
     let div = x0 + cw + 10.0;
     ui.painter().line_segment([pos2(div, cy - 12.0), pos2(div, cy + 12.0)], Stroke::new(1.0, theme::LINE2));
     let tx = div + 12.0;
+    let nav_w = 2.0 * BTN + COUNT_W;
+    let nav_x = bar.center().x - nav_w / 2.0;
     {
         let painter = ui.painter();
-        let name = one_line(painter, top.title, theme::semibold(14.0), theme::TEXT, TITLE_W);
-        painter.galley(pos2(tx, cy - 17.0), name, theme::TEXT);
-        let place = one_line(painter, &top.place, theme::regular(12.0), theme::MUTED, TITLE_W);
-        painter.galley(pos2(tx, cy + 2.0), place, theme::MUTED);
+        let room = nav_x - 16.0 - tx;
+        let name = one_line(painter, top.title, theme::semibold(14.0), theme::TEXT, room);
+        let y = if top.detail.is_empty() { cy - name.size().y / 2.0 } else { cy - 17.0 };
+        painter.galley(pos2(tx, y), name, theme::TEXT);
+        let detail = one_line(painter, &top.detail, theme::regular(12.0), theme::MUTED, room);
+        painter.galley(pos2(tx, cy + 2.0), detail, theme::MUTED);
+        painter.text(pos2(bar.center().x, cy), Align2::CENTER_CENTER, &top.count, theme::semibold(13.0), theme::TEXT);
     }
-    let px = tx + TITLE_W + 6.0;
-    if ghost(ui, Rect::from_min_size(pos2(px, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Prev), "", "Previous page (Left arrow)", top.can_prev) {
+    let at = |x: f32| Rect::from_min_size(pos2(x, cy - BTN / 2.0), vec2(BTN, BTN));
+    if ghost(ui, at(nav_x), Some(Glyph::Prev), "", "Previous page (Left arrow)", top.can_prev) {
         out = Some(TopAct::Prev);
     }
-    if ghost(ui, Rect::from_min_size(pos2(px + BTN + 2.0, cy - BTN / 2.0), vec2(BTN, BTN)), Some(Glyph::Next), "", "Next page (Right arrow)", top.can_next) {
+    if ghost(ui, at(nav_x + BTN + COUNT_W), Some(Glyph::Next), "", "Next page (Right arrow)", top.can_next) {
         out = Some(TopAct::Next);
     }
     let sw = look::width(ui, true, "Save image");
     let save = Rect::from_min_size(pos2(bar.right() - 12.0 - sw, cy - look::HEIGHT / 2.0), vec2(sw, look::HEIGHT));
     if look::button(ui, save, Role::Secondary, Some(Glyph::Download), "Save image", "Save this page as an image (Export settings format and sharpness)", top.can_save) {
         out = Some(TopAct::Save);
+    }
+    // between the arrows and Save image; left out when there is no room
+    let room = save.left() - 12.0 - (nav_x + nav_w + 16.0) - 20.0;
+    if let Some((words, colour)) = &top.status {
+        if room >= 40.0 {
+            let painter = ui.painter();
+            let g = one_line(painter, words, theme::semibold(12.0), *colour, room);
+            let w = g.size().x + 20.0;
+            let pill = Rect::from_min_size(pos2(save.left() - 12.0 - w, cy - 13.0), vec2(w, 26.0));
+            painter.rect(pill, 13.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
+            painter.galley(pos2(pill.left() + 10.0, cy - g.size().y / 2.0), g, *colour);
+        }
     }
     out
 }

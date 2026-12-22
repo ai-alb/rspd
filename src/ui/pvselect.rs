@@ -111,6 +111,18 @@ impl Select {
         self.text().is_some()
     }
 
+    /// What the OCR reader is doing or did on this page, for the top bar; `true` = the words are read. `None` = the
+    /// page was not given to the reader.
+    pub fn scan_status(&self) -> Option<(&'static str, bool)> {
+        match &*lock(&self.scan) {
+            Job::Idle => None,
+            Job::Running => Some(("Reading this page\u{2026}", false)),
+            Job::Done(c) if c.is_empty() => Some(("OCR found no words", false)),
+            Job::Done(_) => Some(("Text read (OCR)", true)),
+            Job::Failed(_) => Some(("OCR failed (see side panel)", false)),
+        }
+    }
+
     /// Drops the selection. True when there was one.
     pub fn clear(&mut self) -> bool {
         self.sel.take().is_some()
