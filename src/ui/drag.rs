@@ -39,6 +39,8 @@ pub struct Marquee {
 pub struct Mouse {
     pub drag: Option<Drag>,
     pub marquee: Option<Marquee>,
+    /// The button strip shown last frame: its page and the area that keeps it open.
+    pub strip: Option<(u64, Rect)>,
 }
 
 /// Scrolls the grid while the pointer is within `EDGE` of the top or bottom of `view`.

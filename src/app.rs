@@ -529,8 +529,6 @@ impl App {
                 self.focus = Some(index);
                 self.ring = false;
             }
-            Action::Earlier(i) if i > 0 && i < len => self.move_page(i, i - 1),
-            Action::Later(i) if i + 1 < len => self.move_page(i, i + 1),
             Action::Rotate(i, quarters) if i < len => {
                 self.history.record(&self.items);
                 edit::rotate(&mut self.items[i], quarters);
