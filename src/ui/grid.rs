@@ -533,8 +533,8 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, danger:
     let response = ui.interact(hit, id, Sense::click());
     let painter = ui.painter();
     let (mut fill, mut line, mut colour) = if round {
-        // over the page: quiet until the pointer is on the button
-        (Color32::from_rgba_unmultiplied(14, 17, 22, 215), theme::EDGE, theme::TEXT)
+        // over the page: barely there until the pointer is on the button (user s160)
+        (Color32::from_rgba_unmultiplied(14, 17, 22, 55), Color32::TRANSPARENT, Color32::from_rgba_unmultiplied(255, 255, 255, 140))
     } else {
         (Color32::TRANSPARENT, Color32::TRANSPARENT, if danger { theme::ERR } else { theme::TEXT })
     };
