@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, PointerButton, Rect, Response, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Vec2};
 
 use super::drag::{self, Drag, Marquee, Mouse};
 use super::glyph::{self, Glyph};
@@ -309,7 +309,12 @@ fn ghost(ui: &egui::Ui, items: &[Item], d: &Drag, pointer: egui::Pos2, m: &Metri
     let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("drag ghost"));
     let mut painter = ui.ctx().layer_painter(layer);
     painter.multiply_opacity(0.88);
-    let rect = Rect::from_min_size(pointer - d.grab, vec2(m.card_w, m.card_h));
+    // held inside the window (user s161f): the card, with the stack behind it, stops at the edges
+    let size = vec2(m.card_w, m.card_h);
+    let screen = ui.ctx().content_rect();
+    let last = screen.max - size - Vec2::splat(6.0 * (count.clamp(1, 3) - 1) as f32);
+    let at = (pointer - d.grab).min(last).max(screen.min);
+    let rect = Rect::from_min_size(at, size);
     // the cards behind, for a block
     for back in (1..count.min(3)).rev() {
         let r = rect.translate(vec2(6.0, 6.0) * back as f32);
