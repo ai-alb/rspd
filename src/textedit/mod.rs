@@ -41,7 +41,7 @@ pub use redimg::{do_names, new_name, stencil_bits, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
 pub use fontembed::EditFont;
-pub use ocrbox::{paper_colour, to_points, PxBox};
+pub use ocrbox::{to_points, PxBox};
 pub use find::{find, Found};
 pub use formwalk::FormCut;
 pub use group::TextBox;

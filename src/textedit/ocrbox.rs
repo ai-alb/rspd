@@ -1,4 +1,4 @@
-//! OCR lines as editable boxes (E6b): pixel box to page points, and the page colour round a box (pure).
+//! OCR line boxes: pixel box to page points (pure).
 
 /// A line box in pixels of the page picture (y down), as the OCR reader gives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,38 +29,6 @@ pub fn to_points(b: PxBox, px: (f32, f32), pt: (f64, f64)) -> Option<PtBox> {
     Some(PtBox { at: (f64::from(b.x0) * sx, f64::from(b.y0) * sy), width: f64::from(b.x1 - b.x0) * sx, height: f64::from(b.y1 - b.y0) * sy })
 }
 
-/// The colour of the paper round the box `b`: per channel median of the pixels in a ring `ring` px wide just outside
-/// it. `rgb` = packed RGB, `w` x `h` px. `None` = no pixel in the ring (box fills the picture) or short buffer.
-pub fn paper_colour(rgb: &[u8], w: usize, h: usize, b: PxBox, ring: usize) -> Option<[u8; 3]> {
-    if w == 0 || h == 0 || rgb.len() < w.checked_mul(h)?.checked_mul(3)? || !b.x0.is_finite() || !b.y0.is_finite() || !b.x1.is_finite() || !b.y1.is_finite() {
-        return None;
-    }
-    let clamp = |v: f32, max: usize| (v.max(0.0).min(max as f32)) as usize;
-    let (x0, x1, y0, y1) = (clamp(b.x0.floor(), w), clamp(b.x1.ceil(), w), clamp(b.y0.floor(), h), clamp(b.y1.ceil(), h));
-    let (ox0, ox1, oy0, oy1) = (x0.saturating_sub(ring), (x1 + ring).min(w), y0.saturating_sub(ring), (y1 + ring).min(h));
-    let mut ch: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    for y in oy0..oy1 {
-        for x in ox0..ox1 {
-            if x >= x0 && x < x1 && y >= y0 && y < y1 {
-                continue;
-            }
-            let i = (y * w + x) * 3;
-            for (c, v) in ch.iter_mut().enumerate() {
-                v.push(rgb[i + c]);
-            }
-        }
-    }
-    if ch[0].is_empty() {
-        return None;
-    }
-    let mut out = [0u8; 3];
-    for (o, v) in out.iter_mut().zip(ch.iter_mut()) {
-        v.sort_unstable();
-        *o = v[v.len() / 2];
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,53 +47,5 @@ mod tests {
         assert!(to_points(PxBox { x1: f32::NAN, ..ok }, (10.0, 10.0), (1.0, 1.0)).is_none());
         assert!(to_points(ok, (0.0, 10.0), (1.0, 1.0)).is_none());
         assert!(to_points(ok, (10.0, 10.0), (1.0, 0.0)).is_none());
-    }
-
-    fn page(w: usize, h: usize, paper: [u8; 3]) -> Vec<u8> {
-        (0..w * h).flat_map(|_| paper).collect()
-    }
-
-    #[test]
-    fn paper_ignores_ink_inside_the_box() {
-        let (w, h) = (40, 20);
-        let mut img = page(w, h, [250, 240, 230]);
-        for y in 8..12 {
-            for x in 10..30 {
-                let i = (y * w + x) * 3;
-                img[i..i + 3].copy_from_slice(&[0, 0, 0]);
-            }
-        }
-        let b = PxBox { x0: 10.0, y0: 8.0, x1: 30.0, y1: 12.0 };
-        assert_eq!(paper_colour(&img, w, h, b, 3), Some([250, 240, 230]));
-    }
-
-    #[test]
-    fn paper_median_beats_a_few_specks() {
-        let (w, h) = (40, 20);
-        let mut img = page(w, h, [200, 200, 200]);
-        for x in 5..8 {
-            let i = (6 * w + x) * 3;
-            img[i..i + 3].copy_from_slice(&[0, 0, 0]);
-        }
-        let b = PxBox { x0: 10.0, y0: 8.0, x1: 30.0, y1: 12.0 };
-        assert_eq!(paper_colour(&img, w, h, b, 4), Some([200, 200, 200]));
-    }
-
-    #[test]
-    fn paper_none_when_box_fills_picture_or_buffer_short() {
-        let img = page(10, 10, [1, 2, 3]);
-        let all = PxBox { x0: 0.0, y0: 0.0, x1: 10.0, y1: 10.0 };
-        assert_eq!(paper_colour(&img, 10, 10, all, 3), None);
-        assert_eq!(paper_colour(&img[..10], 10, 10, all, 3), None);
-        assert_eq!(paper_colour(&img, 0, 10, all, 3), None);
-    }
-
-    #[test]
-    fn paper_box_at_edge_and_outside_is_safe() {
-        let img = page(10, 10, [9, 9, 9]);
-        let edge = PxBox { x0: -5.0, y0: -5.0, x1: 4.0, y1: 4.0 };
-        assert_eq!(paper_colour(&img, 10, 10, edge, 2), Some([9, 9, 9]));
-        let out = PxBox { x0: 50.0, y0: 50.0, x1: 60.0, y1: 60.0 };
-        assert_eq!(paper_colour(&img, 10, 10, out, 2), Some([9, 9, 9]));
     }
 }
