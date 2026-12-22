@@ -53,7 +53,7 @@ pub enum Answer {
 /// Empty room between the page and the bars / the panel.
 const MARGIN: f32 = 28.0;
 
-/// What the side panel shows while no tool is open: the facts of the page and what was changed on it.
+/// What the side panel shows while no tool is open: the facts of the page.
 fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) -> f32 {
     let page = &item.page;
     let mut y = chrome::section(painter, panel, panel.top() + 8.0, "DETAILS");
@@ -73,16 +73,6 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
     y = chrome::row(painter, panel, y, "Kind", kind, None);
     let unit = if matches!(page.src, PageSrc::Image { .. }) { "px" } else { "pt" };
     y = chrome::row(painter, panel, y, "Size", &format!("{:.0} \u{d7} {:.0} {}", pw, ph, unit), None);
-    y = chrome::section(painter, panel, y + 8.0, "CHANGES");
-    let blue = Some(theme::ACCENT_TEXT);
-    let mut any = false;
-    if item.rot != 0 {
-        y = chrome::row(painter, panel, y, "Turn", &format!("{}\u{b0}", item.rot), blue);
-        any = true;
-    }
-    if !any {
-        y = chrome::row(painter, panel, y, "None yet", "", None);
-    }
     y
 }
 
