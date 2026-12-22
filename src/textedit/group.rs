@@ -2,7 +2,14 @@
 //! size and alignment become boxes (one paragraph, like the boxes of Acrobat's Edit PDF). Pure geometry in one unit
 //! (the caller uses fractions of the page), no dependencies. Thresholds are first guesses: tune on user screenshots.
 
-use super::typeset::Align;
+/// How the lines of a box sit inside its width.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Align {
+    #[default]
+    Left,
+    Centre,
+    Right,
+}
 
 /// A piece of text with its box. A glyph run, a line or a box, by where it is used.
 #[derive(Clone, Debug)]
@@ -33,15 +40,6 @@ pub struct TextBox {
     pub text: String,
     pub lock: Option<&'static str>,
     pub calls: Vec<usize>,
-    /// The PDF's name of the font (no subset tag), empty = not told. Set by the finder.
-    pub font: String,
-    /// The copy of that font in the file (`embedded`), 0 = none.
-    pub emb: u16,
-    /// The colour of the text on screen, set by the finder.
-    pub rgb: Option<[u8; 3]>,
-    /// The letters (no white space) with an index into `colours`; both empty unless the box has several colours.
-    pub tints: Vec<(char, usize)>,
-    pub colours: Vec<[u8; 3]>,
     /// How the lines sit in the box (v9.73): the edge they agree on. One line: left (a lone line cannot tell).
     pub align: Align,
 }
@@ -208,7 +206,7 @@ pub fn boxes(mut ls: Vec<Run>) -> Vec<TextBox> {
                 *last = l;
             }
             None => {
-                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone(), font: String::new(), emb: 0, rgb: None, tints: Vec::new(), colours: Vec::new(), align: Align::Left };
+                let b = TextBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, size: l.size, lines: 1, text: l.text.clone(), lock: l.lock, calls: l.calls.clone(), align: Align::Left };
                 let edges = vec![(l.x0, l.x1)];
                 out.push((b, l, edges));
             }
