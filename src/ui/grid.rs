@@ -485,8 +485,8 @@ fn strip_rect(frame: Rect, area: Rect) -> Rect {
     Rect::from_min_size(pos2(x, frame.top()), vec2(STRIP_W, 5.0 * STRIP_BTN + 2.0 * STRIP_PAD))
 }
 
-/// Rotate clockwise, rotate counter-clockwise, delete (order of the reference), then duplicate and preview. Nothing
-/// lies on the page itself (user s160).
+/// Rotate clockwise, rotate counter-clockwise, preview, duplicate, delete last (user s160). Nothing lies on the page
+/// itself.
 fn strip(ui: &mut egui::Ui, at: Rect, index: usize, page: u64, action: &mut Option<Action>) {
     let id = Id::unique(("strip", page));
     // takes the pointer from whatever lies under the strip
@@ -495,9 +495,9 @@ fn strip(ui: &mut egui::Ui, at: Rect, index: usize, page: u64, action: &mut Opti
     let set: [(&str, Glyph, &str); 5] = [
         ("rotr", Glyph::RotR, "Rotate clockwise"),
         ("rotl", Glyph::RotL, "Rotate counter-clockwise"),
-        ("x", Glyph::Trash, "Remove"),
-        ("copy", Glyph::Copy, "Duplicate page"),
         ("expand", Glyph::Expand, "Preview"),
+        ("copy", Glyph::Copy, "Duplicate page"),
+        ("x", Glyph::Trash, "Remove"),
     ];
     let mut y = at.top() + STRIP_PAD;
     for (name, icon, tip) in set {
