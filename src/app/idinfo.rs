@@ -39,7 +39,7 @@ impl App {
             Act::Remove(kinds) => {
                 self.remove = kinds;
                 self.idinfo = None;
-                self.say(if kinds == 0 { "PDF exports keep all info again." } else { "PDF exports now leave out the chosen info, until you clear the list." }, false);
+                self.say(if kinds == 0 { "Exports keep all info again." } else { "Exports now leave out the chosen info, until you clear the list." }, false);
             }
         }
     }

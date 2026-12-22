@@ -54,7 +54,7 @@ pub fn show(ctx: &egui::Context, rows: Option<&[Row]>, ticks: &mut u8, active: u
             }
         });
         ui.add_space(8.0);
-        ui.label(RichText::new("Applies to PDF exports. Your files are not changed. Removed comments, form answers and signatures disappear from the pages.").font(theme::regular(12.0)).color(theme::MUTED));
+        ui.label(RichText::new("Applies to PDF exports; Picture data also to image exports. Your files are not changed. Removed comments, form answers and signatures disappear from the pages.").font(theme::regular(12.0)).color(theme::MUTED));
         ui.add_space(12.0);
         look::button_row(ui, |ui| {
             if look::flow(ui, Role::Secondary, None, "Done", "Close without changing the choice (Esc)", true) {

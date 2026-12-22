@@ -10,10 +10,11 @@ use image::codecs::png::PngEncoder;
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage};
 
+use super::clean;
 use super::imgs::{self, Dpi, Format};
 use super::orig;
 use super::webp;
-use crate::io::imghead::ImgKind;
+use crate::io::imghead::{ImgInfo, ImgKind};
 use crate::io::orient;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
@@ -25,6 +26,8 @@ pub struct Settings {
     pub dpi: Dpi,
     /// JPEG quality 1 to 100.
     pub quality: u8,
+    /// Private data is taken out of pictures that are saved without rendering (`clean`).
+    pub scrub: bool,
 }
 
 /// One finished file.
@@ -48,15 +51,33 @@ fn kind_ext(kind: ImgKind) -> &'static str {
 }
 
 /// Extension of the file the page will give (html `origExt` / `ext`), known before anything is made.
-pub fn ext_of(page: &Page, own: u16, format: Format) -> &'static str {
-    if format == Format::Originals && own % 360 == 0 {
+pub fn ext_of(page: &Page, own: u16, st: &Settings) -> &'static str {
+    if st.format == Format::Originals && own % 360 == 0 {
         if let PageSrc::Image { source } = &page.src {
             if let SourceKind::Image { info, .. } = &source.kind {
-                return kind_ext(info.kind);
+                // AVIF cannot be cleaned in place: it is saved as PNG (see `make_page`)
+                return if st.scrub && info.kind == ImgKind::Avif { "png" } else { kind_ext(info.kind) };
             }
         }
     }
-    format.ext()
+    st.format.ext()
+}
+
+/// The bytes of a picture file as they are saved; with `scrub`, without the private data in them. `None` = this kind
+/// cannot be cleaned without decoding it.
+fn as_is(data: &[u8], info: &ImgInfo, scrub: bool) -> Option<Vec<u8>> {
+    if !scrub {
+        return Some(data.to_vec());
+    }
+    match info.kind {
+        ImgKind::Jpeg => Some(clean::jpeg(data, info.orient)),
+        ImgKind::Png => Some(clean::png(data)),
+        ImgKind::Webp => Some(clean::webp(data)),
+        ImgKind::Gif => Some(clean::gif(data)),
+        // a BMP holds no names, places or dates
+        ImgKind::Bmp => Some(data.to_vec()),
+        ImgKind::Avif => None,
+    }
 }
 
 /// The page as a file: the original when that is allowed, else rendered and encoded.
@@ -76,7 +97,13 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
                 Format::Webp => info.kind == ImgKind::Webp && imgs::pic_as_is(st.dpi, info.w, info.h),
             };
             if wanted {
-                return Ok(Made { bytes: data.clone(), rendered: false, pixels: 0 });
+                if let Some(bytes) = as_is(data, info, st.scrub) {
+                    return Ok(Made { bytes, rendered: false, pixels: 0 });
+                }
+                // AVIF with private data removed: the same pixels, without loss, as PNG
+                let img = shown_rgb(page, own, Dpi::Full)?;
+                let bytes = encode(&img, Format::Png, st.quality)?;
+                return Ok(Made { bytes, rendered: false, pixels: u64::from(img.width()) * u64::from(img.height()) });
             }
         }
     }
@@ -95,6 +122,8 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
     // a PDF page that is one plain JPEG: the picture's own bytes
     if st.format == Format::Originals && !turned {
         if let Some(bytes) = raw_jpeg(page) {
+            // the turn inside a picture of a PDF page does not count: none is written back
+            let bytes = if st.scrub { clean::jpeg(&bytes, 0) } else { bytes };
             return Ok(Made { bytes, rendered: false, pixels: 0 });
         }
     }

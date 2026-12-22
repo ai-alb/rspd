@@ -87,6 +87,11 @@ impl App {
         }
     }
 
+    /// Picture data (GPS, camera, dates) is left out of exports.
+    pub(super) fn scrubs_pictures(&self) -> bool {
+        self.prefs.meta_strip || self.remove & inspect::bit(inspect::PICTURE) != 0
+    }
+
     /// The options for the export that starts now (html `readOpts`, read once). The title is set per file by the job.
     pub(super) fn pdf_options(&self) -> Options {
         let p = &self.prefs;
