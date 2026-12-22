@@ -1,0 +1,4 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+    Updating crates.io index
+   Compiling rspdf v0.1.0 (D:\a\rspd\rspd)
+    Finished `release` profile [optimized] target(s) in 4m 44s
