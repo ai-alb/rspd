@@ -6,7 +6,6 @@ use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2
 
 use super::chrome::{self, StripAct, TopAct};
 use super::pvselect::Select;
-use super::pvsharp::Sharp;
 use super::grid::draw_thumb;
 use super::theme;
 use crate::model::page::{Item, PageSrc};
@@ -20,13 +19,11 @@ pub struct PvView {
     pub pan: Vec2,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
-    /// The sharp part drawn at high zoom.
-    pub sharp: Sharp,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, select: None, sharp: Sharp::default() }
+        Self { zoom: 1.0, pan: Vec2::ZERO, select: None }
     }
 }
 
@@ -37,9 +34,8 @@ fn reset_view(view: &mut PvView) {
     view.select = keep;
 }
 
-/// Largest zoom (6400 %, s129). The page bitmap has no side over 4096 px (`thumbs.rs`): beyond that the part of a PDF
-/// page on screen is rendered on its own (`pvsharp.rs`), a picture is scaled up.
-const ZOOM_MAX: f32 = 64.0;
+/// Largest zoom (400 %). The page bitmap has no side over 4096 px (`thumbs.rs`): beyond that it is scaled up.
+const ZOOM_MAX: f32 = 4.0;
 /// One key press or button click.
 const STEP: f32 = 1.25;
 
@@ -186,7 +182,6 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
             }
             None => {}
         }
-        view.sharp.draw(ui.ctx(), &clipped, page, item.rot, image, area);
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
         let (selecting, on_text) = select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area);
         chrome::paint_frame(&painter, &zones);
