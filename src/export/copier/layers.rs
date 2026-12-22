@@ -48,7 +48,34 @@ impl Used<'_> {
         keys(a).iter().filter_map(|k| self.map.get(k).copied()).collect()
     }
 
-    /// Adds the entries of an `Order` array: layers, labels and nested groups.
+    /// Whether an `Order` group has a layer that is in the output, at any depth.
+    fn holds(&self, a: &Array<'_>, depth: usize, budget: &mut usize) -> bool {
+        for item in a.raw_iter() {
+            if *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
+            let nested = match item {
+                MaybeRef::Ref(r) => {
+                    if self.map.contains_key(&(r.obj_number, r.gen_number)) {
+                        return true;
+                    }
+                    self.pdf.xref().get::<Array<'_>>(ObjectIdentifier::new(r.obj_number, r.gen_number))
+                }
+                MaybeRef::NotRef(Object::Array(a)) => Some(a),
+                MaybeRef::NotRef(_) => None,
+            };
+            if let Some(n) = nested {
+                if depth < MAX_NEST && self.holds(&n, depth + 1, budget) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Adds the entries of an `Order` array: layers, labels and nested groups. A group with no layer in the
+    /// output is left out.
     fn order(&self, a: &Array<'_>, out: &mut pdf_writer::Array<'_>, depth: usize, budget: &mut usize) {
         for item in a.raw_iter() {
             if *budget == 0 {
@@ -70,8 +97,10 @@ impl Used<'_> {
                 MaybeRef::NotRef(Object::Array(a)) => Some(a),
                 MaybeRef::NotRef(_) => None,
             };
-            if let Some(n) = nested.filter(|_| depth < MAX_NEST) {
-                self.order(&n, &mut out.push().array(), depth + 1, budget);
+            if let Some(n) = nested {
+                if depth < MAX_NEST && self.holds(&n, depth + 1, budget) {
+                    self.order(&n, &mut out.push().array(), depth + 1, budget);
+                }
             }
         }
     }
