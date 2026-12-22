@@ -2,10 +2,13 @@
 //! One `Copier` per source file: objects are copied once and shared by every page that uses them, so a page
 //! used twice (or two pages with the same font) costs no extra bytes. Only what the page draws is copied:
 //! content, resources, `Group`, `UserUnit`, the `Link` annotations (I2, see `links`) and the other annotations
-//! (R81, `annots`). Forms and tags are not carried (html does the same).
+//! (R81, `annots`). Tags are not carried. Layer settings: `layers`.
 //! Over 500 lines: one writer whose methods share its object map; splitting it is its own slice.
 
 mod annots;
+mod layers;
+
+pub use layers::write as write_layers;
 
 use std::collections::HashMap;
 
@@ -36,7 +39,7 @@ const MAX_ANNOTS: usize = 10_000;
 const MAX_QUADS: usize = 1_000;
 
 /// Keys of a link annotation that are copied as they are.
-const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
+const LINK_KEYS: [&[u8]; 10] = [b"OC", b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
 
 /// A hidden text layer for a copied page: its content stream (written already) and the shared font object.
 #[derive(Clone, Copy)]
@@ -509,7 +512,8 @@ impl<'a> Copier<'a> {
             // falls back to the dpi cap
             let px = if worth { pixels_of(s) } else { None };
             if let Some((pixels, comps, pw, ph)) = &px {
-                if cfg.text {
+                // the form that replaces the picture has no `OC`: a picture on a layer stays a picture
+                if cfg.text && !s.dict().contains_key(b"OC") {
                     let bg_dpi = if cfg.dpi <= 150 { 100 } else { 150 };
                     if let Some(parts) = super::mrc::split(pixels, *comps, *pw, *ph, w_pt, h_pt, bg_dpi, cfg.quality) {
                         if parts.bg.len() + parts.mask.len() < data.len() {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
 
 use super::forms::Forms;
-use super::copier::{Alloc, Copier, Layer};
+use super::copier::{write_layers, Alloc, Copier, Layer};
 use super::imgpage::{self, Img};
 use super::inspect;
 use crate::io::imghead::ImgKind;
@@ -253,6 +253,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
             copier.finish(&mut out, &mut alloc)?;
         }
     }
+    // layers that were off stay off (after `finish`: it reaches the last of them)
+    let layers = write_layers(&mut out, &mut alloc, &copiers, &order);
     // R10: a stream that did not decrypt would leave blank or broken pages with no word: nothing is saved instead
     if copiers.values().any(|c| c.unreadable() > 0) {
         return Err("A page of a protected PDF could not be read (its contents did not decrypt). Nothing was saved.".to_owned());
@@ -273,6 +275,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         }
         if let Some(r) = outlines {
             cat.outlines(r);
+        }
+        if let Some(r) = layers {
+            cat.insert(Name(b"OCProperties")).primitive(r);
         }
     }
     out.pages(tree).kids(kids.iter().copied()).count(kids.len() as i32);
