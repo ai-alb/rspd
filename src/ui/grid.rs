@@ -156,7 +156,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
             let ring = nav.ring && nav.focus == Some(index);
             let faded = from_drag.is_some_and(|from| index == from || (block && item.sel));
             let hovered = held.map_or_else(|| ui.rect_contains_pointer(rect), |id| id == item.page.id);
-            let cell = Cell { m: &m, index, number: place, show_orig, ring, faded, idle, hovered };
+            let cell = Cell { m: &m, index, number: place, show_orig, ring, faded, hovered };
             let frame = card(ui, rect, &cell, item, thumb, &mut action, &mut started);
             if idle && hovered {
                 top = Some((index, strip_rect(frame, area)));
@@ -344,8 +344,6 @@ struct Cell<'a> {
     ring: bool,
     /// Part of what is being dragged (html `li.drag`).
     faded: bool,
-    /// No drag or marquee running: hover buttons and the grab cursor show.
-    idle: bool,
     /// The pointer is on the card or on its strip.
     hovered: bool,
 }
