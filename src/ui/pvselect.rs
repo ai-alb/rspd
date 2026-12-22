@@ -263,7 +263,7 @@ impl Select {
         if let Some(n) = news {
             y = chrome::note(&painter, panel, y, &n);
         }
-        let (go, below) = chrome::action(ui, panel, y, "Recognize text", "Read the words on this page with the OCR reader, so that they can be selected and copied", !running);
+        let (go, below) = chrome::action(ui, panel, y, "Recognize text", "Read the words on this page with the OCR reader, so that they can be selected and copied", !running && !ocr::busy());
         if go {
             begin_ocr(ctx, page, own, &self.scan);
         }

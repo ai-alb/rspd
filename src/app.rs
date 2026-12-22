@@ -36,6 +36,8 @@ mod preview;
 pub struct App {
     items: Vec<Item>,
     next_page_id: u64,
+    /// The OCR button's run: in the background, shown in the top bar.
+    ocr_job: Option<crate::export::job::Job>,
     adder: Adder,
     thumbs: Thumbs,
     history: History,
@@ -108,6 +110,7 @@ impl App {
         Self {
             items: Vec::new(),
             next_page_id: 1,
+            ocr_job: None,
             adder: Adder::new(),
             thumbs: Thumbs::new(&cc.egui_ctx),
             history: History::default(),
@@ -462,6 +465,11 @@ impl App {
             self.start_ocr(ctx);
             return;
         }
+        if a.ocr_stop {
+            if let Some(job) = &self.ocr_job {
+                job.cancel();
+            }
+        }
         if a.help {
             self.help = !self.help;
         }
@@ -622,6 +630,7 @@ impl eframe::App for App {
             can_redo: self.history.can_redo(),
             can_clear: !self.adder.busy(),
             can_export: self.can_export(),
+            ocr: self.ocr_job.as_ref().map(|j| toolbar::Reading { done: j.done(), total: j.total.max(1), stopping: j.cancelled() }),
             zoom: &mut self.zoom,
             range: &mut self.range,
         };

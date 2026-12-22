@@ -19,8 +19,19 @@ pub struct Bar<'a> {
     pub can_clear: bool,
     /// Nothing else is running, so `Export selected` works.
     pub can_export: bool,
+    /// The OCR run in the background, when there is one.
+    pub ocr: Option<Reading>,
     pub zoom: &'a mut f32,
     pub range: &'a mut RangeBox,
+}
+
+/// How far the OCR run is.
+#[derive(Clone, Copy)]
+pub struct Reading {
+    pub done: usize,
+    pub total: usize,
+    /// Stop was pressed; the page in work is finished first.
+    pub stopping: bool,
 }
 
 /// The "Pages: 3-7, 10" box of the Select menu.
@@ -47,6 +58,8 @@ pub struct BarAction {
     pub sort: Option<Sort>,
     /// The OCR button.
     pub ocr: bool,
+    /// Stop next to its progress bar.
+    pub ocr_stop: bool,
     pub rot_left: bool,
     pub rot_right: bool,
     pub duplicate: bool,
@@ -62,10 +75,24 @@ fn separator(ui: &mut egui::Ui) {
     ui.painter().rect_filled(rect, 0.0, theme::LINE2);
 }
 
+/// The progress bar of the OCR run, with the pages done in it.
+fn progress(ui: &mut egui::Ui, r: Reading) {
+    let (rect, response) = ui.allocate_exact_size(vec2(120.0, 22.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, theme::SURF2);
+    let share = (r.done as f32 / r.total.max(1) as f32).min(1.0);
+    let filled = egui::Rect::from_min_size(rect.min, vec2(rect.width() * share, rect.height()));
+    painter.rect_filled(filled, 6.0, theme::mix(theme::ACCENT, theme::SURF2, 0.55));
+    painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+    let text = if r.stopping { "Stopping\u{2026}".to_owned() } else { format!("OCR {} / {}", r.done, r.total) };
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, theme::semibold(12.0), theme::TEXT);
+    response.on_hover_text(format!("Reading text: {} of {} pages done", r.done, r.total));
+}
+
 pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
     let frame = egui::Frame::new().fill(theme::SURF).inner_margin(Margin::symmetric(20, 10));
     let mut a = BarAction::default();
-    let Bar { pages, selected, can_undo, can_redo, can_clear, can_export, zoom, range } = bar;
+    let Bar { pages, selected, can_undo, can_redo, can_clear, can_export, ocr, zoom, range } = bar;
     egui::Panel::top("count bar").frame(frame).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let s = if pages == 1 { "" } else { "s" };
@@ -78,7 +105,11 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             a.redo = look::icon_flow(ui, Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
             separator(ui);
             ui.add_enabled_ui(pages > 0, |ui| sort_menu(ui, &mut a));
-            a.ocr = look::flow(ui, Role::Secondary, None, "OCR", "Read the text of all pages that have none (scans and pictures), so it can be selected and searched", can_export && pages > 0);
+            a.ocr = look::flow(ui, Role::Secondary, None, "OCR", "Read the text of all pages that have none (scans and pictures), so it can be selected and searched", can_export && pages > 0 && ocr.is_none());
+            if let Some(r) = ocr {
+                progress(ui, r);
+                a.ocr_stop = look::flow(ui, Role::Secondary, None, "Stop", "Stop OCR. Pages already read stay read", !r.stopping);
+            }
             let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
             look::slider(ui, zoom, grid::ZOOM_MIN, grid::ZOOM_MAX, 110.0, "Thumbnail size (Ctrl + mouse wheel)");

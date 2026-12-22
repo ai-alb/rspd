@@ -216,6 +216,27 @@ fn unread(list: &[(Arc<Page>, u16)]) -> Vec<(Arc<Page>, u16)> {
     list.iter().filter(|(p, own)| once.insert((p.key, *own)) && !store().contains_key(&(p.key, *own)) && needs(p)).cloned().collect()
 }
 
+/// True while the OCR button's run is at work.
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Waits for another reader to finish: as long as the button's run lasts, else `WAIT` at most (a stuck reader is then
+/// reported by `read_all`).
+fn wait_free(cancel: &AtomicBool) -> Result<(), String> {
+    let mut since = Instant::now();
+    while busy() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(pdf::CANCELLED.to_owned());
+        }
+        if BACKGROUND.load(Ordering::SeqCst) {
+            since = Instant::now();
+        } else if since.elapsed() > WAIT {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 /// Reads `wanted` on a worker thread and stores each page as it comes. `progress(done)` counts the pages finished.
 /// `Err(pdf::CANCELLED)` when `cancel` was set (the worker stops after the page it is on).
 fn read_all(wanted: Vec<(Arc<Page>, u16)>, cfg: &Cfg, cancel: &AtomicBool, progress: &mut dyn FnMut(usize)) -> Result<(), String> {
@@ -271,6 +292,10 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
     // pdf.rs writes no layer for a resized PDF page
     let fits = |p: &Page| !(pdf::resizes(o) && matches!(p.src, PageSrc::Pdf { .. }));
     let list: Vec<(Arc<Page>, u16)> = list.iter().filter(|(p, _)| fits(p)).cloned().collect();
+    // the button's run may hold the reader: what it reads is not read again
+    if !unread(&list).is_empty() {
+        wait_free(cancel)?;
+    }
     let wanted = unread(&list);
     let total = wanted.len();
     if total > 0 {
@@ -286,16 +311,22 @@ pub fn start_all(list: Vec<(Arc<Page>, u16)>, cfg: Cfg, repaint: Arc<dyn Fn() + 
     let total = list.len();
     Job::spawn(total, "Reading text", repaint, move |done, cancel, repaint| {
         let began = Instant::now();
+        // the preview may still be reading its page
+        if wait_free(cancel).is_err() {
+            return Outcome::Read { read: 0, want: total, secs: began.elapsed().as_secs(), cancelled: true };
+        }
         let wanted = unread(&list);
         let (skipped, want) = (total - wanted.len(), wanted.len());
         done.store(skipped, Ordering::Relaxed);
         repaint();
         let mut read = 0;
+        BACKGROUND.store(true, Ordering::SeqCst);
         let end = read_all(wanted, &cfg, cancel, &mut |n| {
             read = n;
             done.store(skipped + n, Ordering::Relaxed);
             repaint();
         });
+        BACKGROUND.store(false, Ordering::SeqCst);
         let secs = began.elapsed().as_secs();
         match end {
             Ok(()) => Outcome::Read { read, want, secs, cancelled: false },

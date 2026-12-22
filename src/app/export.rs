@@ -113,7 +113,7 @@ impl App {
 
     /// The OCR button: reads every page without text, with the options of Export settings, OCR.
     pub(super) fn start_ocr(&mut self, ctx: &egui::Context) {
-        if !self.can_export() {
+        if !self.can_export() || self.ocr_job.is_some() {
             return;
         }
         let cfg = match self.ocr_config() {
@@ -123,11 +123,22 @@ impl App {
                 return;
             }
         };
-        self.stop_estimate();
         let list = self.items.iter().map(|it| (it.page.clone(), it.rot)).collect();
         let again = ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || again.request_repaint());
-        self.export = Some(Export::Running(ocr::start_all(list, cfg, repaint)));
+        self.ocr_job = Some(ocr::start_all(list, cfg, repaint));
+    }
+
+    /// Once a frame: the background OCR run. It stops when the list is emptied.
+    fn poll_ocr(&mut self) {
+        let Some(job) = &self.ocr_job else { return };
+        if self.items.is_empty() {
+            job.cancel();
+        }
+        if let Some(outcome) = job.poll() {
+            self.ocr_job = None;
+            self.export_done(outcome);
+        }
     }
 
     /// Opens the Save window in a thread (S8: starts in the folder of the first file).
@@ -157,6 +168,7 @@ impl App {
 
     /// Once a frame: moves the export on and reports the end.
     pub(super) fn poll_export(&mut self, ctx: &egui::Context) {
+        self.poll_ocr();
         match self.export.take() {
             None => {}
             Some(Export::Choosing(rx, plan)) => match rx.try_recv() {
@@ -263,6 +275,8 @@ impl App {
                 let per = job.per_page.max(1);
                 let detail = if job.cancelled() {
                     "Cancelling\u{2026}".to_owned()
+                } else if per > 1 && done == 0 && self.ocr_job.is_some() {
+                    "Waiting for OCR to finish (see the top bar)".to_owned()
                 } else if per > 1 {
                     format!("{} of {} pages (reading text first)", done / per, total / per)
                 } else {
@@ -270,7 +284,6 @@ impl App {
                 };
                 let tip = match job.title {
                     "Creating images" => "Stop. Images already saved in a folder stay",
-                    "Reading text" => "Stop. Pages already read stay read (Esc)",
                     _ => "Stop and save nothing (Esc)",
                 };
                 let busy = Busy { title: job.title, detail: &detail, fraction: Some(done as f32 / total as f32), can_cancel: !job.cancelled(), cancel_tip: tip };
