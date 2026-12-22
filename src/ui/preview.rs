@@ -75,8 +75,12 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
     painter.galley(egui::pos2(panel.right() - 16.0, y), name, theme::TEXT);
     y += (high + 9.0).max(26.0);
     y = chrome::row(painter, panel, y, "Kind", kind, None);
-    let unit = if matches!(page.src, PageSrc::Image { .. }) { "px" } else { "pt" };
-    y = chrome::row(painter, panel, y, "Size", &format!("{:.0} \u{d7} {:.0} {}", pw, ph, unit), None);
+    if matches!(page.src, PageSrc::Image { .. }) {
+        y = chrome::row(painter, panel, y, "Size", &format!("{pw:.0} \u{d7} {ph:.0} px"), None);
+    } else {
+        y = chrome::row(painter, panel, y, "Size", &format!("{pw:.0} \u{d7} {ph:.0} pt"), None);
+        y = chrome::row(painter, panel, y, "", &format!("{:.0} \u{d7} {:.0} mm", pw * 25.4 / 72.0, ph * 25.4 / 72.0), None);
+    }
     y
 }
 

@@ -292,7 +292,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
         TextState::Missing(why) => {
             muted(ui, why);
             ui.add_space(6.0);
-            if look::dialog_button(ui, Role::Primary, "Download OCR files", "About 50 MB for the small model, 140 MB more for the medium model. Needs the internet, once") {
+            if look::dialog_button(ui, Role::Primary, "Download OCR files", "About 60 MB for the small model, 140 MB more for the medium model. Needs the internet, once") {
                 fetch = true;
             }
         }

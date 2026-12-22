@@ -1,6 +1,6 @@
 //! Gets the text files that are not on the PC yet (models and the 3 runtime dlls) into the models folder, on a
 //! thread of its own, with the `curl.exe` and `tar.exe` that come with Windows (design.md s67). The models come from the
-//! oar-ocr release, the dlls from `text-runtime.zip` of the latest rspd release (made by the build, same files as
+//! oar-ocr release, the dlls from Microsoft's `onnxruntime-directml` wheel on PyPI (a zip, same source as
 //! `update.ps1 -Text`). A file is downloaded to a `.part` file, its size is checked, then it is renamed.
 
 use std::path::{Path, PathBuf};
@@ -11,7 +11,10 @@ use std::thread;
 use super::ocr_engine::RUNTIME_FILES;
 
 const MODELS_URL: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/";
-const RUNTIME_URL: &str = "https://github.com/ai-alb/rspd/releases/latest/download/text-runtime.zip";
+/// `onnxruntime-directml` 1.24.4; change together with `update.ps1`.
+const RUNTIME_URL: &str = "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl";
+/// Where the dlls sit inside the wheel.
+const RUNTIME_DIR: &str = "onnxruntime/capi";
 /// `CREATE_NO_WINDOW`: no console window flashes up.
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -83,7 +86,7 @@ fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), Strin
     }
     if !dlls.is_empty() {
         set(state, State::Running("Downloading the OCR runtime".to_owned()));
-        let zip = dir.join("text-runtime.zip");
+        let zip = dir.join("text-runtime.whl");
         let tmp = dir.join("text-runtime.tmp");
         let _ = std::fs::remove_dir_all(&tmp);
         let done = runtime(dir, &zip, &tmp, &dlls);
@@ -95,17 +98,18 @@ fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), Strin
 }
 
 fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), String> {
-    download(RUNTIME_URL, zip, 1_000_000)?;
+    download(RUNTIME_URL, zip, 20_000_000)?;
     std::fs::create_dir_all(tmp).map_err(|e| format!("Could not make a temp folder: {e}"))?;
     let mut cmd = Command::new("tar.exe");
     cmd.arg("-xf").arg(zip).arg("-C").arg(tmp);
+    cmd.args(dlls.iter().map(|name| format!("{RUNTIME_DIR}/{name}")));
     quiet(&mut cmd);
     let out = cmd.output().map_err(|e| format!("Could not start tar.exe to open the runtime file: {e}"))?;
     if !out.status.success() {
         return Err("The runtime file could not be opened.".to_owned());
     }
     for name in dlls {
-        let from = tmp.join(name);
+        let from = tmp.join(RUNTIME_DIR).join(name);
         let size = std::fs::metadata(&from).map_or(0, |m| m.len());
         if size < min_size(name) {
             return Err(format!("{name} is missing or too small in the runtime file."));
