@@ -12,6 +12,8 @@ use super::ocr_engine::RUNTIME_FILES;
 const MODELS_URL: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/";
 /// `onnxruntime-directml` 1.24.4.
 const RUNTIME_URL: &str = "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl";
+/// SHA-256 of that wheel (PyPI, checked 2026-12-22); change with the URL.
+const RUNTIME_SHA256: &str = "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614";
 /// Where the dlls sit inside the wheel.
 const RUNTIME_DIR: &str = "onnxruntime/capi";
 /// `CREATE_NO_WINDOW`: no console window flashes up.
@@ -98,6 +100,7 @@ fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), Strin
 
 fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), String> {
     download(RUNTIME_URL, zip, 20_000_000)?;
+    check_hash(zip, RUNTIME_SHA256)?;
     std::fs::create_dir_all(tmp).map_err(|e| format!("Could not make a temp folder: {e}"))?;
     let mut cmd = Command::new("tar.exe");
     cmd.arg("-xf").arg(zip).arg("-C").arg(tmp);
@@ -122,6 +125,25 @@ fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), S
         }
     }
     Ok(())
+}
+
+/// The file is the expected one, by the `certutil.exe` that comes with Windows.
+fn check_hash(file: &Path, want: &str) -> Result<(), String> {
+    let mut cmd = Command::new("certutil.exe");
+    cmd.arg("-hashfile").arg(file).arg("SHA256");
+    quiet(&mut cmd);
+    cmd.stdout(Stdio::piped());
+    let out = cmd.output().map_err(|e| format!("Could not start certutil.exe to check the runtime file: {e}"))?;
+    if out.status.success() && hash_in(&String::from_utf8_lossy(&out.stdout)).is_some_and(|got| got == want) {
+        Ok(())
+    } else {
+        Err("The downloaded runtime file failed its check and was not used. Try again.".to_owned())
+    }
+}
+
+/// The hash in `certutil` output: the line of 64 hex digits (older Windows puts spaces between the bytes).
+fn hash_in(text: &str) -> Option<String> {
+    text.lines().map(|l| l.split_whitespace().collect::<String>()).find(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit())).map(|l| l.to_ascii_lowercase())
 }
 
 fn quiet(cmd: &mut Command) {
@@ -159,6 +181,14 @@ fn download(url: &str, to: &Path, min: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hash_from_certutil() {
+        let h = "ab".repeat(32);
+        assert_eq!(hash_in(&format!("SHA256 hash of x:\r\n{h}\r\nCertUtil: done.")), Some(h.clone()));
+        assert_eq!(hash_in(&"AB ".repeat(32)), Some(h));
+        assert_eq!(hash_in("CertUtil: failed"), None);
+    }
 
     #[test]
     fn every_text_file_has_a_size_floor() {
