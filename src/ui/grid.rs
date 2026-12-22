@@ -40,7 +40,6 @@ const STRIP_PAD: f32 = 3.0;
 const STRIP_OFF: f32 = 6.0;
 /// Space between the page and its frame.
 const FRAME: f32 = 4.0;
-const DISC_PREVIEW: f32 = 32.0;
 /// Thumbnails are asked for this far above and below the view (html `rootMargin` 1200 px).
 const AHEAD: f32 = 1200.0;
 
@@ -373,7 +372,6 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
     if cell.faded {
         painter.multiply_opacity(drag::DRAG_OPACITY);
     }
-    let row = hovered && cell.idle;
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
     let name_box = Rect::from_min_size(pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP), vec2(m.card_w - 2.0 * PAD - 4.0, LINE_H));
     let name = page.name();
@@ -440,9 +438,6 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         }
     }
 
-    if row && preview_button(ui, thumb, id) {
-        *action = Some(Action::Preview(index));
-    }
     // name line: file name, then page number or pixel size in muted text
     let mut job = LayoutJob::default();
     job.wrap = TextWrapping::truncate_at_width(name_box.width());
@@ -484,39 +479,36 @@ fn card_tip(page: &Page) -> String {
     }
 }
 
-/// The preview button in the middle of the page while the pointer is on the card.
-fn preview_button(ui: &mut egui::Ui, thumb: Rect, id: Id) -> bool {
-    let at = Rect::from_center_size(thumb.center(), vec2(DISC_PREVIEW, DISC_PREVIEW));
-    button(ui, at, id.with("expand"), Glyph::Expand, "Preview", false, true)
-}
-
 /// Where the strip goes: right of the frame, inside the grid at its right edge.
 fn strip_rect(frame: Rect, area: Rect) -> Rect {
     let x = (frame.right() + STRIP_OFF).min(area.right() - STRIP_W);
-    Rect::from_min_size(pos2(x, frame.top()), vec2(STRIP_W, 4.0 * STRIP_BTN + 2.0 * STRIP_PAD))
+    Rect::from_min_size(pos2(x, frame.top()), vec2(STRIP_W, 5.0 * STRIP_BTN + 2.0 * STRIP_PAD))
 }
 
-/// Rotate clockwise, rotate counter-clockwise, delete (order of the reference), then duplicate.
+/// Rotate clockwise, rotate counter-clockwise, delete (order of the reference), then duplicate and preview. Nothing
+/// lies on the page itself (user s160).
 fn strip(ui: &mut egui::Ui, at: Rect, index: usize, page: u64, action: &mut Option<Action>) {
     let id = Id::unique(("strip", page));
     // takes the pointer from whatever lies under the strip
     ui.interact(at, id, Sense::click_and_drag());
     ui.painter().rect(at, 5.0, theme::SURF, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
-    let set: [(&str, Glyph, &str); 4] = [
+    let set: [(&str, Glyph, &str); 5] = [
         ("rotr", Glyph::RotR, "Rotate clockwise"),
         ("rotl", Glyph::RotL, "Rotate counter-clockwise"),
         ("x", Glyph::Trash, "Remove"),
         ("copy", Glyph::Copy, "Duplicate page"),
+        ("expand", Glyph::Expand, "Preview"),
     ];
     let mut y = at.top() + STRIP_PAD;
     for (name, icon, tip) in set {
         let rect = Rect::from_min_size(pos2(at.center().x - STRIP_BTN / 2.0, y), vec2(STRIP_BTN, STRIP_BTN));
         // delete is red at rest (destructive buttons rule)
-        if button(ui, rect, id.with(name), icon, tip, name == "x", false) {
+        if button(ui, rect, id.with(name), icon, tip, name == "x") {
             *action = Some(match name {
                 "rotr" => Action::Rotate(index, 1),
                 "rotl" => Action::Rotate(index, 3),
                 "x" => Action::Remove(index),
+                "expand" => Action::Preview(index),
                 _ => Action::Duplicate(index),
             });
         }
@@ -524,20 +516,12 @@ fn strip(ui: &mut egui::Ui, at: Rect, index: usize, page: u64, action: &mut Opti
     }
 }
 
-/// One card button. `round` = soft translucent rounded square over the page (html `.mvs .ib`); else a plain icon on
-/// the strip. Hover: blue tint and white icon, red tint and red icon for delete, which is red at rest too.
-/// The icon fills the button less the same share of margin at any size (6 of 24 on the strip).
-fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, danger: bool, round: bool) -> bool {
-    // over the page the hit area is 2 px larger than the drawn button
-    let hit = if round { rect.expand(2.0) } else { rect };
-    let response = ui.interact(hit, id, Sense::click());
+/// One button of the strip: a plain icon. Hover: blue tint and white icon; delete is red at rest, with a red tint on
+/// hover.
+fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, danger: bool) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
     let painter = ui.painter();
-    let (mut fill, mut line, mut colour) = if round {
-        // over the page: barely there until the pointer is on the button (user s160)
-        (Color32::from_rgba_unmultiplied(14, 17, 22, 55), Color32::TRANSPARENT, Color32::from_rgba_unmultiplied(255, 255, 255, 140))
-    } else {
-        (Color32::TRANSPARENT, Color32::TRANSPARENT, if danger { theme::ERR } else { theme::TEXT })
-    };
+    let (mut fill, mut line, mut colour) = (Color32::TRANSPARENT, Color32::TRANSPARENT, if danger { theme::ERR } else { theme::TEXT });
     if response.hovered() {
         if danger {
             (fill, line, colour) = (theme::mix(theme::ERR, theme::SURF2, 0.22), theme::ERR, theme::ERR);
@@ -545,15 +529,8 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, danger:
             (fill, line, colour) = (theme::mix(theme::ACCENT, theme::SURF2, 0.38), theme::ACCENT_TEXT, Color32::WHITE);
         }
     }
-    let short = rect.width().min(rect.height());
-    let radius = if round { (short * 0.3).min(10.0) } else { 8.0 };
-    painter.rect(rect, radius, fill, Stroke::new(1.0, line), StrokeKind::Inside);
-    if round {
-        // icon = 70 % of the short side, centred, thin line (1.6 px)
-        glyph::draw_with(painter, Rect::from_center_size(rect.center(), vec2(short * 0.7, short * 0.7)), icon, colour, 1.6);
-    } else {
-        glyph::draw(painter, rect.shrink(rect.width() * 6.0 / 24.0), icon, colour);
-    }
+    painter.rect(rect, 8.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    glyph::draw(painter, rect.shrink(rect.width() * 6.0 / 24.0), icon, colour);
     let clicked = response.clicked();
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
     clicked
