@@ -4,6 +4,7 @@
 //! (s160): one frame around the page, name and page number below, rotate / delete strip at the right.
 
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
+use eframe::egui::Galley;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,8 +22,8 @@ use crate::thumbs::{bucket, Thumb, Thumbs};
 
 const GAP: f32 = 14.0;
 const PAD: f32 = 8.0;
-/// Height under the thumb: the name line, then the page number.
-const NAME_H: f32 = 36.0;
+/// Height under the thumb: the file name (up to two lines), then the page number.
+const NAME_H: f32 = 54.0;
 const LINE_H: f32 = 18.0;
 /// Space between the thumb box and the name line.
 const INNER_GAP: f32 = 6.0;
@@ -325,13 +326,8 @@ fn ghost(ui: &egui::Ui, items: &[Item], d: &Drag, pointer: egui::Pos2, m: &Metri
     } else if matches!(item.page.src, PageSrc::Blank { .. }) {
         painter.text(thumb.center(), Align2::CENTER_CENTER, "Blank", theme::regular(22.4), theme::MUTED);
     }
-    painter.text(
-        pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP + NAME_H / 2.0),
-        Align2::LEFT_CENTER,
-        item.page.name(),
-        theme::regular(12.48),
-        theme::TEXT,
-    );
+    let name = name_galley(&painter, &item.page, m.card_w - 2.0 * PAD - 4.0);
+    painter.galley(pos2(rect.center().x, thumb.bottom() + INNER_GAP), name, theme::TEXT);
     if count > 1 {
         let c = pos2(rect.right() - 14.0 - 13.0, rect.top() + 14.0 + 13.0);
         painter.circle_filled(c, 13.0, theme::ACCENT);
@@ -377,8 +373,6 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         painter.multiply_opacity(drag::DRAG_OPACITY);
     }
     let thumb = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(m.card_w - 2.0 * PAD, m.thumb_h));
-    let name_box = Rect::from_min_size(pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP), vec2(m.card_w - 2.0 * PAD - 4.0, LINE_H));
-    let name = page.name();
     // the page as fitted in the thumb box: frame, tint and tick follow it
     let sheet = thumb_img.as_ref().map_or(thumb, |img| fit(thumb, img, item.rot));
     if let Some(img) = thumb_img {
@@ -412,7 +406,11 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         tick_box(&painter, sheet.min + vec2(6.0, 6.0));
     }
 
-    // page number, centred below the name
+    // file name, then the page number right under it
+    let name_w = m.card_w - 2.0 * PAD - 4.0;
+    let galley = name_galley(&painter, page, name_w);
+    let name_box = Rect::from_min_size(pos2(rect.left() + PAD + 2.0, thumb.bottom() + INNER_GAP), vec2(name_w, galley.size().y));
+    painter.galley(pos2(rect.center().x, name_box.top()), galley, theme::TEXT);
     let number_at = pos2(rect.center().x, name_box.bottom() + LINE_H / 2.0);
     let number_colour = if item.sel { theme::ACCENT_TEXT } else { theme::TEXT };
     painter.text(number_at, Align2::CENTER_CENTER, (cell.number + 1).to_string(), theme::semibold(12.5), number_colour);
@@ -442,18 +440,22 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
         }
     }
 
-    // name line: file name, then page number or pixel size in muted text
-    let mut job = LayoutJob::default();
-    job.wrap = TextWrapping::truncate_at_width(name_box.width());
-    let font = theme::regular(12.48);
-    job.append(name, 0.0, TextFormat { font_id: font.clone(), color: theme::TEXT, ..Default::default() });
-    job.append(&name_suffix(page), 0.0, TextFormat { font_id: font, color: theme::MUTED, ..Default::default() });
-    let galley = painter.layout_job(job);
-    painter.galley(pos2(name_box.center().x - galley.size().x / 2.0, name_box.center().y - galley.size().y / 2.0), galley, theme::TEXT);
     ui.interact(name_box, id.with("name"), Sense::hover()).on_hover_ui(|ui| {
         ui.label(card_tip(page));
     });
     frame
+}
+
+/// The file name, then page number or pixel size in muted text: centred, on two lines at most inside `width`, ending
+/// in an ellipsis when it is longer. Shared by the card and the dragged card.
+fn name_galley(painter: &egui::Painter, page: &Page, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap = TextWrapping { max_width: width.max(1.0), max_rows: 2, ..Default::default() };
+    job.halign = egui::Align::Center;
+    let font = theme::regular(12.48);
+    job.append(page.name(), 0.0, TextFormat { font_id: font.clone(), color: theme::TEXT, ..Default::default() });
+    job.append(&name_suffix(page), 0.0, TextFormat { font_id: font, color: theme::MUTED, ..Default::default() });
+    painter.layout_job(job)
 }
 
 /// Muted text after the file name on the card: page number of a PDF page, pixel size of a picture.
