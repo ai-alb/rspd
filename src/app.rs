@@ -1,5 +1,5 @@
 //! The window state and what happens on each frame.
-//! Over 500 lines on purpose: state, keys and the frame loop belong together; the export code is in `app/export.rs`.
+//! State and the frame loop; keys and actions are in `app/actions.rs`, the export code in `app/export.rs`.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
