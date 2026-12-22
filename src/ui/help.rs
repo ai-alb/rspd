@@ -176,12 +176,6 @@ pub fn show(ctx: &egui::Context, st: &mut HelpState, km: &mut KeyMap) -> Out {
                 } else {
                     egui::Grid::new("help keys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                         for (caps, what) in rows(km) {
-                            // a row without keys is a heading
-                            if caps.is_empty() {
-                                ui.label(RichText::new(what).font(theme::semibold(11.2)).color(theme::TEXT));
-                                ui.end_row();
-                                continue;
-                            }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 for cap in &caps {

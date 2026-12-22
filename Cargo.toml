@@ -2,7 +2,7 @@
 name = "rspdf"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.98"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }

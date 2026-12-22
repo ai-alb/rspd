@@ -102,7 +102,7 @@ fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), S
     download(RUNTIME_URL, zip, 20_000_000)?;
     check_hash(zip, RUNTIME_SHA256)?;
     std::fs::create_dir_all(tmp).map_err(|e| format!("Could not make a temp folder: {e}"))?;
-    let mut cmd = Command::new("tar.exe");
+    let mut cmd = Command::new(system("tar.exe"));
     cmd.arg("-xf").arg(zip).arg("-C").arg(tmp);
     cmd.args(dlls.iter().map(|name| format!("{RUNTIME_DIR}/{name}")));
     quiet(&mut cmd);
@@ -129,7 +129,7 @@ fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), S
 
 /// The file is the expected one, by the `certutil.exe` that comes with Windows.
 fn check_hash(file: &Path, want: &str) -> Result<(), String> {
-    let mut cmd = Command::new("certutil.exe");
+    let mut cmd = Command::new(system("certutil.exe"));
     cmd.arg("-hashfile").arg(file).arg("SHA256");
     quiet(&mut cmd);
     cmd.stdout(Stdio::piped());
@@ -144,6 +144,12 @@ fn check_hash(file: &Path, want: &str) -> Result<(), String> {
 /// The hash in `certutil` output: the line of 64 hex digits (older Windows puts spaces between the bytes).
 fn hash_in(text: &str) -> Option<String> {
     text.lines().map(|l| l.split_whitespace().collect::<String>()).find(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit())).map(|l| l.to_ascii_lowercase())
+}
+
+/// A tool that comes with Windows, by its full path: by bare name Windows looks next to the exe first (R99).
+fn system(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    Path::new(&root).join("System32").join(name)
 }
 
 fn quiet(cmd: &mut Command) {
@@ -161,7 +167,7 @@ fn quiet(cmd: &mut Command) {
 fn download(url: &str, to: &Path, min: u64) -> Result<(), String> {
     let part = PathBuf::from(format!("{}.part", to.display()));
     let _ = std::fs::remove_file(&part);
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(system("curl.exe"));
     cmd.args(["-sS", "-L", "--fail", "--max-time", "3600", "-o"]).arg(&part).arg(url);
     quiet(&mut cmd);
     let out = cmd.output().map_err(|e| format!("Could not start curl.exe: {e}"))?;

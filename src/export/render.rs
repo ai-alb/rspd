@@ -49,10 +49,16 @@ fn kind_ext(kind: ImgKind) -> &'static str {
 
 /// Extension of the file the page will give (html `origExt` / `ext`), known before anything is made.
 pub fn ext_of(page: &Page, own: u16, format: Format) -> &'static str {
-    if format == Format::Originals && own % 360 == 0 {
+    if format == Format::Originals {
         if let PageSrc::Image { source } = &page.src {
             if let SourceKind::Image { info, .. } = &source.kind {
-                return kind_ext(info.kind);
+                if own % 360 == 0 {
+                    return kind_ext(info.kind);
+                }
+                // turned: a JPEG stays a JPEG, every other kind becomes a PNG (`turned_png`)
+                if info.kind != ImgKind::Jpeg {
+                    return "png";
+                }
             }
         }
     }
@@ -88,6 +94,17 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
                     if let Some(bytes) = super::lossless::turn_jpeg(&data[..], info.orient, own) {
                         return Ok(Made { bytes, rendered: false, pixels: 0 });
                     }
+                }
+            }
+        }
+    }
+    // `Originals`: a turned picture that is not a JPEG stays lossless, as a PNG with its transparency (R91)
+    if st.format == Format::Originals && turned {
+        if let PageSrc::Image { source } = &page.src {
+            if let SourceKind::Image { data, info } = &source.kind {
+                if info.kind != ImgKind::Jpeg {
+                    let bytes = turned_png(data, info.orient, own)?;
+                    return Ok(Made { bytes, rendered: false, pixels: 0 });
                 }
             }
         }
@@ -235,6 +252,21 @@ fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi) -> Result<RgbImage, Stri
     }
     let rgb = orient::apply(DynamicImage::ImageRgb8(rgb), exif).into_rgb8();
     Ok(turn(rgb, own))
+}
+
+/// A picture with its EXIF turn and own turn, as PNG: colour type and transparency stay.
+fn turned_png(data: &[u8], exif: u8, own: u16) -> Result<Vec<u8>, String> {
+    let img = crate::io::decode::load(data).map_err(|e| format!("Could not read the picture: {e}"))?;
+    let img = orient::apply(img, exif);
+    let img = match own % 360 {
+        90 => img.rotate90(),
+        180 => img.rotate180(),
+        270 => img.rotate270(),
+        _ => img,
+    };
+    let mut out = Vec::new();
+    img.write_with_encoder(PngEncoder::new(&mut out)).map_err(|e| format!("Could not encode the picture ({} x {} pixels): {e}", img.width(), img.height()))?;
+    Ok(out)
 }
 
 fn encode(img: &RgbImage, format: Format, quality: u8) -> Result<Vec<u8>, String> {
