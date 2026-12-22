@@ -53,8 +53,6 @@ struct Item {
 pub struct Out {
     items: Vec<Item>,
     top: Vec<usize>,
-    /// Bookmarks left out because of a black box: their title quotes cut text, or their page has a box (R6a).
-    pub lost: usize,
 }
 
 fn read_item(d: &Dict<'_>, parent: Option<usize>, names: &mut Names<'_>) -> Node {
@@ -123,48 +121,16 @@ fn read_nodes(pdf: &Pdf, names: &mut Names<'_>) -> Vec<Node> {
 }
 
 /// Reads the bookmarks of one source and adds the ones that survive to `out`.
-/// The text of a PDF text string: UTF-16 with a byte order mark, else one byte a character (close enough to PDFDocEncoding
-/// for a word match).
-fn title_text(t: &[u8]) -> String {
-    if let Some(rest) = t.strip_prefix(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        String::from_utf16_lossy(&units)
-    } else {
-        t.iter().map(|&b| char::from(b)).collect()
-    }
-}
-
-/// Does the title share a word (4 or more letters or digits, case-insensitive) with the cut words `cut` (R6a)?
-fn quotes(title: &[u8], cut: &[String]) -> bool {
-    if cut.is_empty() {
-        return false;
-    }
-    let text = title_text(title).to_lowercase();
-    text.split(|c: char| !c.is_alphanumeric()).any(|w| w.chars().count() >= 4 && cut.iter().any(|c| c == w))
-}
-
-pub fn collect(pdf: &Pdf, names: &mut Names<'_>, source: u64, targets: &Targets, cut: &[String], out: &mut Out) {
+pub fn collect(pdf: &Pdf, names: &mut Names<'_>, source: u64, targets: &Targets, out: &mut Out) {
     let nodes = read_nodes(pdf, names);
     let n = nodes.len();
     let mut keep = vec![false; n];
-    // an item whose title quotes a cut word goes with everything below it (a parent has the lower index)
-    let mut dead = vec![false; n];
-    for i in 0..n {
-        dead[i] = quotes(&nodes[i].title, cut) || nodes[i].parent.is_some_and(|p| dead[p]);
-    }
-    for i in 0..n {
-        let boxed = matches!(&nodes[i].go, Go::Page(d) if targets.get(source, d.page).is_some() && targets.covered(source, d.page));
-        if dead[i] || boxed {
-            out.lost += 1;
-        }
-    }
     for i in (0..n).rev() {
-        let own = !dead[i]
-            && match &nodes[i].go {
-                Go::Page(d) => targets.get(source, d.page).is_some() && !targets.covered(source, d.page),
-                Go::Uri(_) => true,
-                Go::None => false,
-            };
+        let own = match &nodes[i].go {
+            Go::Page(d) => targets.get(source, d.page).is_some(),
+            Go::Uri(_) => true,
+            Go::None => false,
+        };
         if own {
             keep[i] = true;
         }
@@ -176,7 +142,7 @@ pub fn collect(pdf: &Pdf, names: &mut Names<'_>, source: u64, targets: &Targets,
     }
     let mut new_at = vec![usize::MAX; n];
     for (i, node) in nodes.iter().enumerate() {
-        if !keep[i] || dead[i] {
+        if !keep[i] {
             continue;
         }
         let to = match &node.go {

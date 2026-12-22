@@ -27,8 +27,6 @@ pub struct GlyphInfo {
 #[derive(Clone, Debug, Default)]
 pub struct CallGlyphs {
     pub glyphs: Vec<GlyphInfo>,
-    /// Why the run cannot be edited (Type 3, vertical, turned), `None` = it can.
-    pub lock: Option<&'static str>,
 }
 
 /// Glyph space units per em (hayro-font `UNITS_PER_EM`).
@@ -136,10 +134,10 @@ impl<'a> Device<'a> for Collect {
         }
         if hidden {
             // an invisible run (an OCR layer) is not a text box; Select reads its glyphs when the page shows no other text
-            self.hidden_calls.push(CallGlyphs { glyphs: infos, lock });
+            self.hidden_calls.push(CallGlyphs { glyphs: infos });
             return;
         }
-        self.calls.push(CallGlyphs { glyphs: infos, lock });
+        self.calls.push(CallGlyphs { glyphs: infos });
         if x0 > x1 || y0 > y1 || !size.is_finite() || size <= 0.0 || text.trim().is_empty() {
             return;
         }

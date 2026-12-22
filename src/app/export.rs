@@ -182,12 +182,9 @@ impl App {
 
     fn export_done(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Saved { path, pages, files, bytes, made, dropped, marks, notes, signs } => {
+            Outcome::Saved { path, pages, files, bytes, made, dropped, notes, signs } => {
                 let s = if pages == 1 { "" } else { "s" };
                 let mut note = String::new();
-                if marks > 0 {
-                    note.push_str(&format!(" {marks} bookmark{} left out (under a black box, or quoting text that was cut).", if marks == 1 { "" } else { "s" }));
-                }
                 // R81: comments and drawings that are not in the saved file
                 if notes > 0 {
                     note.push_str(&format!(" {notes} comment{s2}, drawing{s2} or form field{s2} left out (the export has a black box, or it cannot be carried).", s2 = if notes == 1 { "" } else { "s" }));

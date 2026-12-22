@@ -94,8 +94,8 @@ impl<'a> Copier<'a> {
     }
 
     /// Adds the bookmarks of this source that survive to `into`.
-    pub fn outline(&mut self, targets: &Targets, cut: &[String], into: &mut outline::Out) {
-        outline::collect(self.pdf, &mut self.names, self.source_id, targets, cut, into);
+    pub fn outline(&mut self, targets: &Targets, into: &mut outline::Out) {
+        outline::collect(self.pdf, &mut self.names, self.source_id, targets, into);
     }
 
     /// What a link annotation does: `None` when it does nothing or is not allowed (Launch, JavaScript, SubmitForm,

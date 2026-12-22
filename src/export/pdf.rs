@@ -120,11 +120,10 @@ pub const CANCELLED: &str = "Cancelled";
 
 /// Writes the PDF to `w` as it is made (R8: the file is never whole in memory) and returns its size.
 /// `progress(done, total)` is called before each page; return false to stop. On `Err` what `w` got is garbage.
-/// What an export left out (shown in its note): links (I2), bookmarks (R6a), comments, drawings and form widgets; signatures kept as pictures (R81).
+/// What an export left out (shown in its note): links (I2), comments, drawings and form widgets; signatures kept as pictures (R81).
 #[derive(Default)]
 pub struct Left {
     pub links: usize,
-    pub marks: usize,
     pub notes: usize,
     pub signs: usize,
 }
@@ -140,8 +139,6 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let catalog = alloc.next();
     let tree = alloc.next();
     let info = alloc.next();
-    // no page has text cut out any more (the redaction tools are gone): no bookmark is left out for quoting cut words
-    let cut: Vec<String> = Vec::new();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
     // a picture is embedded once per source
     let mut images: HashMap<u64, Img> = HashMap::new();
@@ -259,10 +256,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let mut tree_out = outline::Out::default();
     for sid in &order {
         if let Some(c) = copiers.get_mut(sid) {
-            c.outline(&targets, &cut, &mut tree_out);
+            c.outline(&targets, &mut tree_out);
         }
     }
-    dropped.marks += tree_out.lost;
     let outlines = outline::write(&mut out, &mut alloc, &tree_out)?;
     {
         let mut cat = out.catalog(catalog);

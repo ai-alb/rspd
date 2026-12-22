@@ -33,7 +33,7 @@ pub struct Dest {
 
 /// (source id, source page object number) -> the first output page that is that page.
 #[derive(Default)]
-pub struct Targets(HashMap<(u64, u32), Ref>, HashSet<(u64, u32)>);
+pub struct Targets(HashMap<(u64, u32), Ref>);
 
 impl Targets {
     pub fn new() -> Self {
@@ -47,15 +47,6 @@ impl Targets {
 
     pub fn get(&self, source: u64, page: u32) -> Option<Ref> {
         self.0.get(&(source, page)).copied()
-    }
-
-    /// Notes that the source page has a black box (R6a: a bookmark to it is left out, its title may quote the cut words).
-    pub fn cover(&mut self, source: u64, page: u32) {
-        self.1.insert((source, page));
-    }
-
-    pub fn covered(&self, source: u64, page: u32) -> bool {
-        self.1.contains(&(source, page))
     }
 }
 
