@@ -68,14 +68,6 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
     y = chrome::section(painter, panel, y + 8.0, "CHANGES");
     let blue = Some(theme::ACCENT_TEXT);
     let mut any = false;
-    if page.crop.is_some() || page.keep.is_some() {
-        y = chrome::row(painter, panel, y, "Crop", "Set", blue);
-        any = true;
-    }
-    if page.skew != 0 {
-        y = chrome::row(painter, panel, y, "Straighten", &format!("{:.2}\u{b0}", page.skew_deg()), blue);
-        any = true;
-    }
     if item.rot != 0 {
         y = chrome::row(painter, panel, y, "Turn", &format!("{}\u{b0}", item.rot), blue);
         any = true;

@@ -286,8 +286,8 @@ impl<'a> Copier<'a> {
                 }
             }
         }
-        // `UserUnit` only scales the page size: not copied when the page is put on another size (kept when it is only turned)
-        let keys: &[&[u8]] = if place.is_some_and(|pl| pl.resized) { &[b"Group"] } else { &[b"Group", b"UserUnit"] };
+        // `UserUnit` only scales the page size: not copied when the page is put on another size (kept otherwise)
+        let keys: &[&[u8]] = if place.is_some() { &[b"Group"] } else { &[b"Group", b"UserUnit"] };
         for key in keys {
             if let Some(value) = raw.get_raw::<Object<'_>>(key) {
                 self.value(value, w.insert(Name(key)), alloc, 0);

@@ -425,32 +425,11 @@ fn card(ui: &mut egui::Ui, rect: Rect, cell: &Cell, item: &Item, thumb_img: Opti
             PageSrc::Image { source } => match &source.kind {
                 SourceKind::Image { info, .. } => {
                     let tip = format!("Original picture: {} \u{b7} {} \u{d7} {} px \u{b7} {}", info.kind.label(), info.w, info.h, fmt_size(source.bytes));
-                    if page.crop.is_none() && page.skew == 0 {
-                        Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))), Cow::Owned(tip)))
-                    } else {
-                        // a crop or a straightening: the badge says so, the file size is the whole picture's
-                        let mut notes = Vec::new();
-                        let mut tip = tip;
-                        if let Some(c) = page.crop {
-                            notes.push("cropped");
-                            tip += &format!(". Cropped to {} \u{d7} {} px: the rest is cut away when you export", c.w, c.h);
-                        }
-                        if page.skew != 0 {
-                            notes.push("straightened");
-                            tip += &format!(". Turned {:.2}\u{b0} to straighten: the picture is resampled when you export", page.skew_deg().abs());
-                        }
-                        Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), notes.join(" \u{b7} "))), Cow::Owned(tip)))
-                    }
+                    Some((Cow::Owned(format!("{} \u{b7} {}", info.kind.label(), fmt_size(source.bytes))), Cow::Owned(tip)))
                 }
                 _ => None,
             },
             // read from the page, not cloned: the tip is only copied when it is shown (R44)
-            PageSrc::Pdf { .. } if page.skew != 0 => {
-                // straightened: the picture inside is kept as it is, the page content is turned (lossless)
-                let (t, tip) = page.badge.get().and_then(|b| b.as_ref()).map_or(("", ""), |(t, tip)| (t.as_str(), tip.as_str()));
-                let text = if t.is_empty() { "straightened".to_owned() } else { format!("{t} \u{b7} straightened") };
-                Some((Cow::Owned(text), Cow::Owned(format!("{}Turned {:.2}\u{b0} to straighten: the page content is turned, nothing is resampled in the PDF", if tip.is_empty() { String::new() } else { format!("{tip}. ") }, page.skew_deg().abs()))))
-            }
             PageSrc::Pdf { .. } => page.badge.get().and_then(|b| b.as_ref()).map(|(t, tip)| (Cow::Borrowed(t.as_str()), Cow::Borrowed(tip.as_str()))),
             PageSrc::Blank { .. } => None,
         };

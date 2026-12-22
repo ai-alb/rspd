@@ -16,7 +16,6 @@ use super::sink::Sink;
 use super::copier::Alloc;
 use super::pdf::Mode;
 use crate::io::imghead::{ImgInfo, ImgKind};
-use crate::model::crop::Crop;
 
 /// A picture written into the output.
 #[derive(Clone, Copy)]
@@ -157,19 +156,6 @@ fn upright(data: &[u8], info: &ImgInfo) -> Result<DynamicImage, String> {
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orient);
     Ok(img)
-}
-
-/// A reshaped picture (I12 crop, deskew): decoded, turned upright, straightened by `skew` degrees, `crop` cut out, stored as a
-/// new picture. A JPEG (or `Compressed JPEG` mode) is encoded as a JPEG of `quality` once; every other type is stored
-/// lossless. The pixels outside the crop are not in the file.
-#[allow(clippy::too_many_arguments)]
-pub fn embed_shown(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, skew: f32, crop: Option<Crop>, mode: Mode, quality: u8, cap: Cap<'_>) -> Result<Img, String> {
-    let img = crate::io::orient::shown(upright(data, info)?, 1, skew, crop);
-    if mode == Mode::Jpeg || info.kind == ImgKind::Jpeg {
-        store_jpeg(out, alloc, img, quality, cap)
-    } else {
-        store_decoded(out, alloc, img)
-    }
 }
 
 /// `img` (already upright) as an RGB JPEG of `quality`, transparent parts over white.

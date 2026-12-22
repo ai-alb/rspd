@@ -44,8 +44,6 @@ pub struct Facts {
     pub h: f64,
     /// The own turn is not 0.
     pub turned: bool,
-    /// The page shows a crop of its picture.
-    pub crop: bool,
 }
 
 /// Flat pages (text, drawings, blank) come out far smaller than pages with a picture.
@@ -110,7 +108,7 @@ pub fn jpg_bpp(q: f64) -> f64 {
 /// Bytes when the page is saved without making a new picture (the same cases as `render::make`): exact, except a JPEG
 /// turned by the lossless DCT turn (I7), which comes out a little smaller than the file (`optimize`, R58).
 pub fn as_is(f: &Facts, format: Format, dpi: Dpi) -> Option<u64> {
-    if f.turned && !f.crop && format == Format::Originals {
+    if f.turned && format == Format::Originals {
         // the turn works on whole blocks: both sides on the 16 px grid always pass (`lossless::turn_jpeg`, `perfect`)
         if let What::Picture { file: ImgKind::Jpeg, bytes } = &f.what {
             if *bytes > 0 && f.w >= 16.0 && f.h >= 16.0 && f.w % 16.0 == 0.0 && f.h % 16.0 == 0.0 {
@@ -118,7 +116,7 @@ pub fn as_is(f: &Facts, format: Format, dpi: Dpi) -> Option<u64> {
             }
         }
     }
-    if f.turned || f.crop {
+    if f.turned {
         return None;
     }
     match &f.what {
@@ -264,7 +262,7 @@ mod tests {
     use super::*;
 
     fn pdf(w: f64, h: f64, pic: Option<Pic>, raw: Option<u64>) -> Facts {
-        Facts { what: What::Pdf { pic, native: None, raw }, w, h, turned: false, crop: false }
+        Facts { what: What::Pdf { pic, native: None, raw }, w, h, turned: false }
     }
 
     fn scan() -> Pic {
@@ -282,7 +280,7 @@ mod tests {
 
     #[test]
     fn exact_when_as_is() {
-        let jpg = Facts { what: What::Picture { file: ImgKind::Jpeg, bytes: 5000 }, w: 1000.0, h: 800.0, turned: false, crop: false };
+        let jpg = Facts { what: What::Picture { file: ImgKind::Jpeg, bytes: 5000 }, w: 1000.0, h: 800.0, turned: false };
         assert_eq!(as_is(&jpg, Format::Jpeg, Dpi::Full), Some(5000));
         assert_eq!(as_is(&jpg, Format::Originals, Dpi::Auto), Some(5000));
         // too big for Auto: made again
@@ -295,7 +293,6 @@ mod tests {
         let grid = Facts { w: 1024.0, h: 768.0, turned: true, ..jpg.clone() };
         assert_eq!(as_is(&grid, Format::Originals, Dpi::Full), Some(5000));
         assert_eq!(as_is(&grid, Format::Jpeg, Dpi::Full), None);
-        assert_eq!(as_is(&Facts { crop: true, ..grid }, Format::Originals, Dpi::Full), None);
         let page = pdf(595.0, 842.0, Some(scan()), Some(600_000));
         assert_eq!(as_is(&page, Format::Originals, Dpi::Full), Some(600_000));
         assert_eq!(as_is(&page, Format::Jpeg, Dpi::Full), None);
@@ -304,13 +301,13 @@ mod tests {
     #[test]
     fn models() {
         // blank page, JPEG: flat figure
-        let blank = Facts { what: What::Blank, w: 595.0, h: 842.0, turned: false, crop: false };
+        let blank = Facts { what: What::Blank, w: 595.0, h: 842.0, turned: false };
         let px = pixels(&blank, Dpi::At(72));
         assert!((px - 595.0 * 842.0).abs() < 1.0);
         assert!((page_bytes(&blank, Format::Jpeg, Dpi::At(72), 92, None) - px * 0.008).abs() < 1e-6);
         assert!((page_bytes(&blank, Format::Png, Dpi::At(72), 92, None) - px * 0.02).abs() < 1e-6);
         // JPEG scan to JPEG: stored size x pixel ratio x .92 x quality factor
-        let page = Facts { what: What::Pdf { pic: Some(scan()), native: Some(2480.0 / 595.0), raw: None }, w: 595.0, h: 842.0, turned: false, crop: false };
+        let page = Facts { what: What::Pdf { pic: Some(scan()), native: Some(2480.0 / 595.0), raw: None }, w: 595.0, h: 842.0, turned: false };
         let b = page_bytes(&page, Format::Jpeg, Dpi::Full, 80, None);
         assert!((b - 600_000.0 * 0.92).abs() < 600_000.0 * 0.02, "{b}");
         // not a one-picture JPEG: photo figure
@@ -332,13 +329,13 @@ mod tests {
         let b = page_bytes(&page, Format::Jpeg, Dpi::Full, 92, Some(&cal));
         assert!((b - pixels(&page, Dpi::Full) * 0.2).abs() < 1e-6);
         // a flat page has no figure: the model stays
-        let blank = Facts { what: What::Blank, w: 100.0, h: 100.0, turned: false, crop: false };
+        let blank = Facts { what: What::Blank, w: 100.0, h: 100.0, turned: false };
         assert!((page_bytes(&blank, Format::Jpeg, Dpi::At(72), 92, Some(&cal)) - pixels(&blank, Dpi::At(72)) * 0.008).abs() < 1e-9);
     }
 
     #[test]
     fn sums_and_warning() {
-        let png = Facts { what: What::Picture { file: ImgKind::Jpeg, bytes: 100_000 }, w: 2000.0, h: 1500.0, turned: false, crop: false };
+        let png = Facts { what: What::Picture { file: ImgKind::Jpeg, bytes: 100_000 }, w: 2000.0, h: 1500.0, turned: false };
         let list = [png.clone(), png];
         let size = estimate(list.iter(), Format::Png, Dpi::Full, 92, None);
         assert_eq!(size.orig, 200_000);
@@ -347,13 +344,13 @@ mod tests {
         assert!((size.bytes - 6_000_000.0).abs() < 1.0);
         assert!(png_ratio(&size, Format::Png).unwrap() > 29.0);
         assert_eq!(png_ratio(&size, Format::Jpeg), None);
-        let none = estimate([Facts { what: What::Blank, w: 100.0, h: 100.0, turned: false, crop: false }].iter(), Format::Png, Dpi::At(72), 92, None);
+        let none = estimate([Facts { what: What::Blank, w: 100.0, h: 100.0, turned: false }].iter(), Format::Png, Dpi::At(72), 92, None);
         assert_eq!(png_ratio(&none, Format::Png), None);
     }
 
     #[test]
     fn sample_pick() {
-        let blank = Facts { what: What::Blank, w: 100.0, h: 100.0, turned: false, crop: false };
+        let blank = Facts { what: What::Blank, w: 100.0, h: 100.0, turned: false };
         let page = pdf(595.0, 842.0, Some(scan()), None);
         let raw = pdf(595.0, 842.0, Some(scan()), Some(600_000));
         let mut list = vec![blank.clone()];

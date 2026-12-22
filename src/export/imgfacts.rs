@@ -15,10 +15,7 @@ pub fn facts(page: &Page, own: u16) -> Facts {
         PageSrc::Blank { .. } => What::Blank,
         PageSrc::Image { source } => match &source.kind {
             SourceKind::Image { data, info } => {
-                // a crop keeps its share of the pixels, so its share of the bytes (a guess for the scan model)
-                let full = f64::from(info.w) * f64::from(info.h);
-                let share = if page.crop.is_some() && full > 0.0 { (w * h / full).min(1.0) } else { 1.0 };
-                What::Picture { file: info.kind, bytes: (data.len() as f64 * share).round() as u64 }
+                What::Picture { file: info.kind, bytes: data.len() as u64 }
             }
             SourceKind::Pdf { .. } => What::Blank,
         },
@@ -28,8 +25,7 @@ pub fn facts(page: &Page, own: u16) -> Facts {
                 match pages.get(*index) {
                     Some(p) => {
                         let (pic, native) = orig::picture_facts(p);
-                        // a straightened or cropped page is no longer the stored picture
-                        let raw = if page.skew == 0 && page.keep.is_none() { orig::raw_jpeg(p).map(|bytes| bytes.len() as u64) } else { None };
+                        let raw = orig::raw_jpeg(p).map(|bytes| bytes.len() as u64);
                         What::Pdf { pic, native, raw }
                     }
                     None => What::Pdf { pic: None, native: None, raw: None },
@@ -38,8 +34,8 @@ pub fn facts(page: &Page, own: u16) -> Facts {
             SourceKind::Image { .. } => What::Blank,
         },
     };
-    // a cropped or straightened picture is never saved as the file it is; a turned one only by the lossless turn (R58)
-    Facts { what, w, h, turned: own % 360 != 0, crop: page.crop.is_some() || page.keep.is_some() || page.skew != 0 }
+    // a turned picture is saved as the file it is only by the lossless turn (R58)
+    Facts { what, w, h, turned: own % 360 != 0 }
 }
 
 /// Facts of every page, `None` when `stop` says so.

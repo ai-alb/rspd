@@ -35,14 +35,12 @@ pub fn pdf_bytes(list: &[(Arc<Page>, u16)], jpeg: bool, quality: u8, stop: &dyn 
     let mut seen = HashSet::new();
     for (page, _) in list {
         let PageSrc::Image { source } = &page.src else { continue };
-        if !seen.insert((source.id, page.crop, page.skew)) {
+        if !seen.insert(source.id) {
             continue;
         }
         let SourceKind::Image { data, info } = &source.kind else { continue };
-        // a crop keeps its share of the pixels, so about its share of the bytes (`page.w * page.h` is the cropped size)
-        let full = f64::from(info.w) * f64::from(info.h);
-        let pixels = if page.crop.is_some() { f64::from(page.w) * f64::from(page.h) } else { full };
-        let bytes = data.len() as f64 * if full > 0.0 { (pixels / full).min(1.0) } else { 1.0 };
+        let pixels = f64::from(info.w) * f64::from(info.h);
+        let bytes = data.len() as f64;
         total += if jpeg {
             pixels * jpg_bpp(f64::from(quality) / 100.0)
         } else {

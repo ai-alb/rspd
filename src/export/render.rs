@@ -15,8 +15,6 @@ use super::orig;
 use super::webp;
 use crate::io::imghead::ImgKind;
 use crate::io::orient;
-use crate::model::crop::Crop;
-use crate::model::keep::Keep;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -51,7 +49,7 @@ fn kind_ext(kind: ImgKind) -> &'static str {
 
 /// Extension of the file the page will give (html `origExt` / `ext`), known before anything is made.
 pub fn ext_of(page: &Page, own: u16, format: Format) -> &'static str {
-    if format == Format::Originals && own % 360 == 0 && page.crop.is_none() && page.skew == 0 {
+    if format == Format::Originals && own % 360 == 0 {
         if let PageSrc::Image { source } = &page.src {
             if let SourceKind::Image { info, .. } = &source.kind {
                 return kind_ext(info.kind);
@@ -68,10 +66,8 @@ pub fn make(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
 
 fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
     let turned = own % 360 != 0;
-    // a cropped or straightened picture is never the file as it is: the pixels outside the crop are cut, the rest is resampled
-    let cropped = page.crop.is_some() || page.skew != 0;
     // a picture already in the wanted shape is saved as it is: no re-encoding, no size growth
-    if let (PageSrc::Image { source }, false) = (&page.src, turned || cropped) {
+    if let (PageSrc::Image { source }, false) = (&page.src, turned) {
         if let SourceKind::Image { data, info } = &source.kind {
             let wanted = match st.format {
                 Format::Originals => true,
@@ -85,7 +81,7 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
         }
     }
     // a turned JPEG picture: `Originals` moves the DCT blocks, no pixel is re-encoded (I7); sides off the block grid render below
-    if st.format == Format::Originals && turned && !cropped {
+    if st.format == Format::Originals && turned {
         if let PageSrc::Image { source } = &page.src {
             if let SourceKind::Image { data, info } = &source.kind {
                 if info.kind == ImgKind::Jpeg {
@@ -96,8 +92,8 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
             }
         }
     }
-    // a PDF page that is one plain JPEG: the picture's own bytes (not when only a part of the page is kept)
-    if st.format == Format::Originals && !turned && page.skew == 0 && page.keep.is_none() {
+    // a PDF page that is one plain JPEG: the picture's own bytes
+    if st.format == Format::Originals && !turned {
         if let Some(bytes) = raw_jpeg(page) {
             return Ok(Made { bytes, rendered: false, pixels: 0 });
         }
@@ -107,7 +103,7 @@ fn make_page(page: &Page, own: u16, st: &Settings) -> Result<Made, String> {
     Ok(Made { bytes, rendered: st.format == Format::Originals, pixels: u64::from(img.width()) * u64::from(img.height()) })
 }
 
-/// The page as pixels, as shown (own turn, crop and straightening applied), never the original bytes. For the text
+/// The page as pixels, as shown (own turn applied), never the original bytes. For the text
 /// reader (`ocr.rs`): no encode, no decode in between.
 pub fn make_rgb(page: &Page, own: u16, dpi: u32) -> Result<RgbImage, String> {
     crate::guard::run(|| shown_rgb(page, own, Dpi::At(dpi))).unwrap_or_else(|_| Err("The page could not be made (internal error).".to_owned()))
@@ -117,11 +113,11 @@ fn shown_rgb(page: &Page, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
     Ok(match &page.src {
         PageSrc::Blank { .. } => blank_image(page, own, dpi),
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, dpi, page.skew_deg(), page.keep.as_ref())?,
+            SourceKind::Pdf { pdf, .. } => pdf_image(pdf, *index, own, dpi)?,
             SourceKind::Image { .. } => return Err("The page has no source.".to_owned()),
         },
         PageSrc::Image { source } => match &source.kind {
-            SourceKind::Image { data, info } => pic_image(data, info.orient, own, dpi, page.skew_deg(), page.crop)?,
+            SourceKind::Image { data, info } => pic_image(data, info.orient, own, dpi)?,
             SourceKind::Pdf { .. } => return Err("The page has no source.".to_owned()),
         },
     })
@@ -162,9 +158,8 @@ fn blank_image(page: &Page, own: u16, dpi: Dpi) -> RgbImage {
     RgbImage::from_pixel(pw, ph, Rgb([255, 255, 255]))
 }
 
-/// The page as a picture, `keep` cut out (I12 crop of a PDF page), turned by `own`, then straightened by `skew` degrees about
-/// its middle (white corners). The sharpness follows the kept part, the whole page stays inside the size limits.
-fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32, keep: Option<&Keep>) -> Result<RgbImage, String> {
+/// The page as a picture, turned by `own`.
+fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
     let pages = pdf.pages();
     let page = pages.get(index).ok_or_else(|| "The page was not found in its file.".to_owned())?;
     let (w, h) = page.render_dimensions();
@@ -174,11 +169,8 @@ fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32, keep: Optio
         return Err("The page has no size.".to_owned());
     }
     let (tw, th) = turned_size(w, h, own);
-    // the part that is kept, as a share of the whole page (the sharpness is worked out on it)
-    let (kw, kh) = keep.map_or((w, h), |k| (w * f64::from(k.w) / f64::from(k.fw).max(1e-6), h * f64::from(k.h) / f64::from(k.fh).max(1e-6)));
-    let (ktw, kth) = turned_size(kw.max(1.0), kh.max(1.0), own);
     let native = if matches!(dpi, Dpi::Full) { orig::native_scale(page) } else { None };
-    let sc = imgs::fit_scale(imgs::pdf_scale(dpi, ktw, kth, native), tw, th) as f32;
+    let sc = imgs::fit_scale(imgs::pdf_scale(dpi, tw, th, native), tw, th) as f32;
     let cache = RenderCache::new();
     let pixmap = render(
         page,
@@ -206,18 +198,7 @@ fn pdf_image(pdf: &Pdf, index: usize, own: u16, dpi: Dpi, skew: f32, keep: Optio
     }
     rgb.truncate(n * 3);
     let img = RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| "The page came out damaged.".to_owned())?;
-    let img = match keep {
-        Some(k) => {
-            let (x, y, cw, ch) = k.px(pw, ph);
-            imageops::crop_imm(&img, x, y, cw, ch).to_image()
-        }
-        None => img,
-    };
-    let img = turn(img, own);
-    if skew == 0.0 {
-        return Ok(img);
-    }
-    Ok(crate::io::skew::rotate(DynamicImage::ImageRgb8(img), skew).into_rgb8())
+    Ok(turn(img, own))
 }
 
 /// A picture on white (transparent parts become white, as the html canvas does).
@@ -240,20 +221,8 @@ fn on_white(img: DynamicImage) -> Result<RgbImage, String> {
 /// A picture: EXIF turn, own turn, shrunk to the limit of `dpi`, never enlarged (html `pageCanvas`, kind `img`).
 /// R19: the picture is shrunk first, the turns run on the small copy (resize and turn commute), so no full-size
 /// oriented or turned copy exists.
-fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi, skew: f32, crop: Option<Crop>) -> Result<RgbImage, String> {
+fn pic_image(data: &[u8], exif: u8, own: u16, dpi: Dpi) -> Result<RgbImage, String> {
     let img = crate::io::decode::load(data).map_err(|e| format!("Could not read the picture: {e}"))?;
-    if crop.is_some() || skew != 0.0 {
-        // a crop or a skew turns the full picture first (the crop is in pixels as shown), then cuts, shrinks and turns the part
-        let img = orient::shown(img, exif, skew, crop);
-        let (fw, fh) = if own % 180 != 0 { (img.height(), img.width()) } else { (img.width(), img.height()) };
-        let k = imgs::pic_scale(dpi, f64::from(fw), f64::from(fh));
-        let mut rgb = on_white(img)?;
-        if k < 1.0 {
-            let (nw, nh) = (((f64::from(rgb.width()) * k).round() as u32).max(1), ((f64::from(rgb.height()) * k).round() as u32).max(1));
-            rgb = imageops::resize(&rgb, nw, nh, FilterType::Lanczos3);
-        }
-        return Ok(turn(rgb, own));
-    }
     let (w, h) = (img.width(), img.height());
     // EXIF 5 to 8 and a quarter own turn each swap the sides
     let swap = (5..=8).contains(&exif) != (own % 180 != 0);

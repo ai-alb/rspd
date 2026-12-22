@@ -285,7 +285,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
             ui.add_space(6.0);
             choose(ui, &[(false, "Small model", "Fast, about 0.3 s a page on a graphics card"), (true, "Medium model", "Slower, a little more memory")], &mut prefs.ocr_medium);
             ui.add_space(4.0);
-            muted(ui, "English text. Pages that are resized or straightened get no text yet. Reading takes a few seconds a page.");
+            muted(ui, "English text. Pages that are resized get no text yet. Reading takes a few seconds a page.");
         }
         TextState::Ready => muted(ui, "Off. Turn on to make scans searchable (OCR)."),
     }

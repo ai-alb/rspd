@@ -16,7 +16,6 @@ use super::outline;
 use super::place;
 use super::sink::Sink;
 use super::textlayer::{self, Geometry, PageText, TextSource, FONT_NAME};
-use crate::model::crop::Crop;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 
@@ -72,7 +71,7 @@ pub struct Options {
     /// Also put the pages of PDFs (and blank pages) on pages of the chosen size (A4, Letter, Legal), as the pictures.
     pub fit_pdf: bool,
     pub title: String,
-    /// Hidden text layer (recognised text) for pages that give some; pages that are resized or straightened get none.
+    /// Hidden text layer (recognised text) for pages that give some; pages that are resized get none.
     pub text: Option<TextSource>,
     /// Read the text of pages without text inside the app before the file is written (`export::ocr`, run by the job).
     pub ocr: Option<super::ocr::Cfg>,
@@ -144,8 +143,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     // no page has text cut out any more (the redaction tools are gone): no bookmark is left out for quoting cut words
     let cut: Vec<String> = Vec::new();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
-    // a picture is embedded once per source, crop and skew
-    let mut images: HashMap<(u64, Option<Crop>, i16), Img> = HashMap::new();
+    // a picture is embedded once per source
+    let mut images: HashMap<u64, Img> = HashMap::new();
     // I16: the dpi cap of Shrink scans for picture files: the points a picture is drawn at on its page give the pixels it needs
     let cap_fn = o.shrink.filter(|s| s.dpi > 0).map(|s| {
         move |w: u32, h: u32| -> Option<(u32, u32)> {
@@ -202,7 +201,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
                 let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, o.shrink));
-                let place = place::place(src_page, *own, o, page.skew_deg(), page.keep.as_ref()).map_err(|why| format!("\"{}\" page {} cannot be cropped. {why}", source.name, index + 1))?;
+                let place = place::place(src_page, *own, o);
                 let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref());
                 annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut form, dropped));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
@@ -221,17 +220,13 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 let SourceKind::Image { data, info } = &source.kind else {
                     return Err(format!("\"{}\" is not a picture.", source.name));
                 };
-                let img = match images.get(&(source.id, page.crop, page.skew)) {
+                let img = match images.get(&source.id) {
                     Some(img) => *img,
                     None => {
                         let cap: Option<&dyn Fn(u32, u32) -> Option<(u32, u32)>> = cap_fn.as_ref().map(|f| f as &dyn Fn(u32, u32) -> Option<(u32, u32)>);
-                        let made = if page.crop.is_some() || page.skew != 0 {
-                            imgpage::embed_shown(&mut out, &mut alloc, data, info, page.skew_deg(), page.crop, o.mode, o.quality, cap)
-                        } else {
-                            imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality, cap)
-                        };
+                        let made = imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality, cap);
                         let img = made.map_err(|e| format!("\"{}\": {e}", source.name))?;
-                        images.insert((source.id, page.crop, page.skew), img);
+                        images.insert(source.id, img);
                         img
                     }
                 };

@@ -174,22 +174,17 @@ impl App {
             Some(Export::Running(job)) => match job.poll() {
                 None => self.export = Some(Export::Running(job)),
                 Some(outcome) => {
-                    let hidden = job.hidden;
-                    self.export_done(outcome, hidden);
+                    self.export_done(outcome);
                 }
             },
         }
     }
 
-    fn export_done(&mut self, outcome: Outcome, hidden: usize) {
+    fn export_done(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Saved { path, pages, files, bytes, made, dropped, marks, notes, signs } => {
                 let s = if pages == 1 { "" } else { "s" };
                 let mut note = String::new();
-                // I12: a crop of a PDF page in hide mode only hides: the rest of the page is still in the saved file
-                if hidden > 0 {
-                    note.push_str(&format!(" Cropped area is still in the file on {hidden} page{}: it is only hidden. Crop with mode Remove or Picture to get rid of it.", if hidden == 1 { "" } else { "s" }));
-                }
                 if marks > 0 {
                     note.push_str(&format!(" {marks} bookmark{} left out (under a black box, or quoting text that was cut).", if marks == 1 { "" } else { "s" }));
                 }
