@@ -4,6 +4,26 @@
 use super::pdf::{Mode, Options};
 use super::shrink::Shrink;
 
+/// Largest target size in kB (2 GB); 1 MB = 1000 kB = 1 000 000 bytes.
+pub const MAX_KB: u32 = 2_000_000;
+
+/// A typed size in MB (`1.5`, `1,5`) as kB; 0 = no limit, also for anything that is not a size.
+pub fn parse_mb(text: &str) -> u32 {
+    match text.trim().replace(',', ".").parse::<f64>() {
+        Ok(mb) if mb.is_finite() && mb > 0.0 => (mb * 1000.0).round().min(f64::from(MAX_KB)) as u32,
+        _ => 0,
+    }
+}
+
+/// `kb` as the MB figure of the box and the chip; empty when there is no limit.
+pub fn show_mb(kb: u32) -> String {
+    if kb == 0 {
+        String::new()
+    } else {
+        (f64::from(kb) / 1000.0).to_string()
+    }
+}
+
 /// (pixels per inch, JPEG quality) of the steps, strongest last.
 const STEPS: [(u32, u8); 5] = [(200, 80), (150, 70), (120, 55), (96, 40), (72, 30)];
 
@@ -58,6 +78,21 @@ mod tests {
             let s = o.shrink.expect("shrink");
             assert!(s.dpi <= 150 && s.quality <= 60 && s.text && o.quality == s.quality);
         }
+    }
+
+    #[test]
+    fn typed_sizes() {
+        assert_eq!(parse_mb("1.5"), 1500);
+        assert_eq!(parse_mb(" 1,5 "), 1500);
+        assert_eq!(parse_mb("1."), 1000);
+        assert_eq!(parse_mb("9999999"), MAX_KB);
+        for bad in ["", "0", "-1", "abc", "inf", "NaN"] {
+            assert_eq!(parse_mb(bad), 0, "{bad}");
+        }
+        assert_eq!(show_mb(0), "");
+        assert_eq!(show_mb(2000), "2");
+        assert_eq!(show_mb(1500), "1.5");
+        assert_eq!(parse_mb(&show_mb(1234)), 1234);
     }
 
     #[test]

@@ -19,11 +19,13 @@ pub struct PvView {
     pub pan: Vec2,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
+    /// The hidden side panel is shown because the pointer went to the right edge.
+    peek: bool,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, select: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, select: None, peek: false }
     }
 }
 
@@ -52,6 +54,8 @@ pub enum Answer {
 
 /// Empty room between the page and the bars / the panel.
 const MARGIN: f32 = 28.0;
+/// How close to the right edge of the window the pointer calls the hidden side panel back.
+const EDGE: f32 = 16.0;
 
 /// What the side panel shows while no tool is open: the facts of the page.
 fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) -> f32 {
@@ -122,7 +126,12 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     // auto-hide: the panel is out of the way while the zoomed page reaches past its left edge
     let edge = zones.panel.map(|p| p.left());
     let reaches = |v: &PvView, on: bool| on && edge.is_some_and(|e| fit.center().x + v.pan.x + fit.width() * v.zoom / 2.0 > e + 0.5);
-    let hide = reaches(view, *autohide);
+    let covered = reaches(view, *autohide);
+    // hidden, it comes back when the pointer is at the right edge and stays while the pointer is over it; a drag
+    // that runs into the edge does not call it
+    let (pointer, down) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_down()));
+    view.peek = covered && zones.panel.zip(pointer).is_some_and(|(panel, p)| if view.peek { p.x >= panel.left() } else { !down && p.x >= screen.right() - EDGE });
+    let hide = covered && !view.peek;
     let slid = ctx.animate_bool_with_time(Id::unique("preview panel slide"), hide, SLIDE);
     // the bottom bar goes the same way, and is back while the pointer is where it was
     let low = |v: &PvView, on: bool| on && fit.center().y + v.pan.y + fit.height() * v.zoom / 2.0 > zones.strip.top() + 0.5;
@@ -156,7 +165,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     }
     clamp_pan(view, fit, area);
     // this frame's zoom changed the answer: draw again so the panel starts to move
-    if reaches(view, *autohide) != hide || (!near && low(view, *autohide) != sink) {
+    if reaches(view, *autohide) != covered || (!near && low(view, *autohide) != sink) {
         ctx.request_repaint();
     }
     let image = Rect::from_center_size(fit.center() + view.pan, fit.size() * view.zoom);

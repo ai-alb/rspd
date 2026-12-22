@@ -234,7 +234,7 @@ pub fn strip(ui: &mut Ui, z: &Zones, s: &Strip) -> Option<StripAct> {
     let mut right = minus_x;
     if let Some(on) = s.autohide {
         right -= 10.0;
-        for (hide, label, tip) in [(true, "Auto-hide", "The side panel and this bar slide away when the zoomed page reaches them. Move the pointer to the bottom edge to get the bar back"), (false, "Keep", "The side panel and this bar always stay")] {
+        for (hide, label, tip) in [(true, "Auto-hide", "The side panel and this bar slide away when the zoomed page reaches them. Move the pointer to the right edge to get the panel back, to the bottom edge for the bar"), (false, "Keep", "The side panel and this bar always stay")] {
             let w = text_w(ui, label, theme::regular(12.0)) + 18.0;
             right -= w + 4.0;
             let rect = at(right, w);

@@ -8,6 +8,7 @@ use eframe::egui::{self, pos2, Align2, Rect, RichText};
 use super::images::{Info, DPIS};
 use super::look::{self, Role};
 use super::theme;
+use crate::export::fit;
 use crate::export::imgs::{self, Dpi, Format};
 use crate::export::names;
 use crate::export::pdf::{Mode, Orient, Size};
@@ -29,11 +30,11 @@ const SHRINKS: [(u32, &str, &str); 4] = [(0, "Off", "Scans are copied as they ar
 
 const TARGETS: [(u32, &str, &str); 6] = [
     (0, "Off", "The file is as big as the settings above make it"),
-    (1, "1 MB", "At most 1 000 000 bytes"),
-    (2, "2 MB", "At most 2 000 000 bytes"),
-    (5, "5 MB", "At most 5 000 000 bytes"),
-    (10, "10 MB", "At most 10 000 000 bytes"),
-    (20, "20 MB", "At most 20 000 000 bytes"),
+    (1_000, "1 MB", "At most 1 000 000 bytes"),
+    (2_000, "2 MB", "At most 2 000 000 bytes"),
+    (5_000, "5 MB", "At most 5 000 000 bytes"),
+    (10_000, "10 MB", "At most 10 000 000 bytes"),
+    (20_000, "20 MB", "At most 20 000 000 bytes"),
 ];
 
 /// Click-to-insert pieces of the file name pattern, with what each one stands for.
@@ -112,7 +113,7 @@ pub fn summary(p: &Prefs, name: &str) -> String {
         let fit = if p.pdf_fit && !matches!(p.pdf_size, Size::FitA4 | Size::Fit) { " \u{b7} PDF pages resized" } else { "" };
         let text = if p.pdf_ocr { " \u{b7} OCR text added" } else { "" };
         let info = if p.meta_strip { " \u{b7} no document info" } else { "" };
-        let cap = if p.pdf_target > 0 { format!(" \u{b7} max {} MB", p.pdf_target) } else { String::new() };
+        let cap = if p.pdf_target > 0 { format!(" \u{b7} max {} MB", fit::show_mb(p.pdf_target)) } else { String::new() };
         return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}{info}{cap}");
     }
     let mut parts: Vec<String> = Vec::new();
@@ -280,7 +281,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState, inspect: &mut boo
     muted(ui, "Scanned pages (a PDF page that is one picture, and picture files) are shrunk to no more than this many pixels per inch and never bigger than before. Other pages are not changed by this setting.");
 
     heading(ui, &mut first, "Target size");
-    choose(ui, &TARGETS, &mut prefs.pdf_target);
+    target_row(ui, &mut prefs.pdf_target);
     ui.add_space(4.0);
     muted(ui, if prefs.pdf_target == 0 { "Each PDF can be held under a size. Detail of scans and pictures is lowered step by step until it fits." } else { "Scans and pictures lose detail step by step until the file fits. Takes longer. The size shown at the bottom is before this." });
 
@@ -335,6 +336,27 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState, inspect: &mut boo
     ui.add_space(12.0);
     look::note(ui, "Links, bookmarks, comments and drawings of source PDFs are kept with their page and so are form fields (none of these in a file with a black box). Form scripts and button actions are not kept.", true);
     fetch
+}
+
+/// The preset sizes and a box for any other one, in MB.
+fn target_row(ui: &mut egui::Ui, value: &mut u32) {
+    let items: Vec<(&str, &str)> = TARGETS.iter().map(|(_, label, tip)| (*label, *tip)).collect();
+    // a typed size that is no preset highlights none of them
+    let at = TARGETS.iter().position(|(v, _, _)| v == value).unwrap_or(usize::MAX);
+    if let Some(i) = look::segmented(ui, &items, at) {
+        *value = TARGETS[i].0;
+    }
+    ui.add_space(6.0);
+    let id = egui::Id::unique("xo target text");
+    // what is typed is kept as it is while it still says the value (`1.` on the way to `1.5`)
+    let mut text = ui.data(|d| d.get_temp::<(u32, String)>(id)).filter(|(v, _)| v == value).map_or_else(|| fit::show_mb(*value), |(_, t)| t);
+    ui.horizontal(|ui| {
+        if look::text_field(ui, "xo target box", &mut text, 90.0, 8, "other", false).on_hover_text("Any other size in MB, for example 1.5").changed() {
+            *value = fit::parse_mb(&text);
+        }
+        ui.label(RichText::new("MB").font(theme::semibold(13.0)).color(theme::TEXT));
+    });
+    ui.data_mut(|d| d.insert_temp(id, (*value, text)));
 }
 
 /// A slider with its figure after it.

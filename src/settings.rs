@@ -35,7 +35,7 @@ pub struct Prefs {
     pub shrink_quality: f32,
     /// Shrink scans as Text scan: text as a mask over a low resolution background (I14 S2).
     pub shrink_text: bool,
-    /// Export settings, PDF: target size of a saved file in MB (0 = off).
+    /// Export settings, PDF: target size of a saved file in kB of 1000 bytes (0 = off).
     pub pdf_target: u32,
     /// Also put the pages of PDFs on pages of the chosen size (beyond html).
     pub pdf_fit: bool,
@@ -148,7 +148,7 @@ pub fn to_text(p: &Prefs) -> String {
         out.push_str(&format!("shrink_text = {}\n", p.shrink_text));
     }
     if p.pdf_target != d.pdf_target {
-        out.push_str(&format!("pdf_target = {}\n", p.pdf_target));
+        out.push_str(&format!("pdf_target_kb = {}\n", p.pdf_target));
     }
     if p.pdf_fit != d.pdf_fit {
         out.push_str(&format!("pdf_fit = {}\n", p.pdf_fit));
@@ -306,9 +306,9 @@ pub fn from_text(text: &str) -> Prefs {
                     }
                 }
             }
-            "pdf_target" => {
+            "pdf_target_kb" => {
                 if let Ok(n) = value.parse::<u32>() {
-                    if matches!(n, 0 | 1 | 2 | 5 | 10 | 20) {
+                    if n <= crate::export::fit::MAX_KB {
                         p.pdf_target = n;
                     }
                 }
