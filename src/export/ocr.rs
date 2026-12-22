@@ -1,6 +1,7 @@
-//! Reads the text of pages without text, inside the app (design.md s65 slice C, s66d C2). Runs on the export thread
-//! before the PDF is written: one worker thread loads the models, renders every wanted page (150 dpi, as shown: own
-//! turn, crop and straightening applied) and reads it; the export thread counts the pages, sees Cancel at once and
+//! Reads the text of pages without text, inside the app (design.md s65 slice C, s66d C2, s152). Three callers share one
+//! store, so a page is read once: the OCR button of the main window, the open preview page, and the export (before the
+//! PDF is written). One worker thread loads the models, renders every wanted page (150 dpi, as shown: own
+//! turn applied) and reads it; the calling thread counts the pages, sees Cancel at once and
 //! gives up when a page takes too long (a graphics card that hangs, research s61k). The lines become the `TextSource`
 //! the PDF writer uses. A missing runtime or model file is reported before the export starts (`find`).
 
@@ -8,17 +9,17 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::job::{Job, Outcome};
 use super::ocr_engine::{Reader, RUNTIME_FILES};
 use super::pdf::{self, Options};
 use super::render;
 use super::textlayer::{PageText, TextSource};
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
-use crate::textedit::{to_points, PxBox};
 
 /// Sharpness of the pages that are read (design.md OCR engine: no gain at 300 dpi).
 const DPI: u32 = 150;
@@ -97,15 +98,33 @@ pub fn find(model: Model, gpu: bool) -> Result<Cfg, String> {
     }
 }
 
-/// A page that should get a text layer: a picture, or a PDF page without text of its own. PDF pages that are resized get none (pdf.rs writes no layer for them), and pages with text keep theirs.
-fn wants(page: &Page, o: &Options) -> bool {
+/// A page is stored under its key (copies share it) and the turn it was read at.
+type Key = (u64, u16);
+
+/// What was read since the start (`None` = the page has no words). Page ids are never used twice.
+static STORE: LazyLock<Mutex<HashMap<Key, Option<PageText>>>> = LazyLock::new(Mutex::default);
+
+fn store() -> MutexGuard<'static, HashMap<Key, Option<PageText>>> {
+    STORE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What was read from `page`, at the turn `own` if there is one, else at another turn: the turn it was read at and its lines.
+pub fn stored(page: &Page, own: u16) -> Option<(u16, Option<PageText>)> {
+    let all = store();
+    [own % 360, 0, 90, 180, 270].into_iter().find_map(|turn| all.get(&(page.key, turn)).map(|t| (turn, t.clone())))
+}
+
+/// The text layer of an export without the OCR option: what was read already, at the turn the page has.
+pub fn stored_source() -> TextSource {
+    TextSource::new(|page, own| store().get(&(page.key, own)).cloned().flatten())
+}
+
+/// A page without text of its own: a picture, or a PDF page that holds none.
+fn needs(page: &Page) -> bool {
     match &page.src {
         PageSrc::Blank { .. } => false,
         PageSrc::Image { .. } => true,
         PageSrc::Pdf { source, index } => {
-            if pdf::resizes(o) {
-                return false;
-            }
             let SourceKind::Pdf { pdf, .. } = &source.kind else { return false };
             pdf.pages().get(*index).is_some_and(|p| !super::orig::has_text(p))
         }
@@ -115,7 +134,7 @@ fn wants(page: &Page, o: &Options) -> bool {
 /// What the worker tells the export thread.
 enum Msg {
     /// One page is done: its key (page key, own turn) and its lines (`None` = no text found).
-    Page((u64, u16), Option<PageText>),
+    Page(Key, Option<PageText>),
     /// Every page is done.
     Done,
     /// The worker stopped with this reason.
@@ -161,53 +180,46 @@ impl Drop for Free {
     }
 }
 
-/// One recognised line: its box in points of the page as stored (top left origin, y down) and its text.
-#[derive(Clone, Debug)]
-pub struct ScanLine {
-    pub at: (f64, f64),
-    pub width: f64,
-    pub height: f64,
-    pub text: String,
+/// True while a reader is at work: a second one cannot start.
+pub fn busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
 }
 
-/// Reads one page for the text tool, on the calling thread (E6b): the models load first, then the page is read as
-/// the export reads it. Shares the one-reader guard with the export.
-pub fn read_scan(cfg: &Cfg, page: &Page) -> Result<Vec<ScanLine>, String> {
+/// Reads one page for the preview, on the calling thread, and stores it.
+pub fn read_page(cfg: &Cfg, page: &Page, own: u16) -> Result<(u16, Option<PageText>), String> {
+    if let Some(found) = stored(page, own) {
+        return Ok(found);
+    }
     if BUSY.swap(true, Ordering::SeqCst) {
         return Err("The OCR reader is busy. Wait a moment and try again.".to_owned());
     }
     let _free = Free;
     let reader = Reader::new(&cfg.dir, cfg.model == Model::Small, cfg.gpu)?;
-    let img = render::make_rgb(page, 0, DPI)?;
+    let img = render::make_rgb(page, own, DPI)?;
+    let (px_w, px_h) = (img.width() as f32, img.height() as f32);
     let lines = reader.read(&img)?;
-    let (px, pt) = ((img.width() as f32, img.height() as f32), (f64::from(page.w), f64::from(page.h)));
-    Ok(lines
-        .into_iter()
-        .filter_map(|l| {
-            let b = PxBox { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 };
-            let p = to_points(b, px, pt)?;
-            Some(ScanLine { at: p.at, width: p.width, height: p.height, text: l.text })
-        })
-        .collect())
+    let text = (!lines.is_empty()).then_some(PageText { lines, px_w, px_h });
+    store().insert((page.key, own), text.clone());
+    Ok((own, text))
 }
 
 /// The sentence that ends every failure of the text step.
 const TAIL: &str = "Nothing was saved. Switch off the OCR option to export without it.";
 
-/// Reads the text of the pages of `list` that need it. `progress(done, total)` counts the pages the reader has
-/// finished. `Ok(None)` = no page needs a layer. `Err(pdf::CANCELLED)` when `cancel` was set (the worker stops after
-/// the page it is on).
-pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBool, progress: &mut dyn FnMut(usize, usize)) -> Result<Option<TextSource>, String> {
-    // a duplicated page has the key of its original and the same picture, crop and straightening: read once (R62)
-    let mut once: std::collections::HashSet<(u64, u16)> = std::collections::HashSet::new();
-    let wanted: Vec<(Arc<Page>, u16)> = list.iter().filter(|(p, own)| wants(p, o) && once.insert((p.key, *own))).cloned().collect();
+/// The pages of `list` still to be read: without text of their own, not in the store, copies once (R62).
+fn unread(list: &[(Arc<Page>, u16)]) -> Vec<(Arc<Page>, u16)> {
+    let mut once: std::collections::HashSet<Key> = std::collections::HashSet::new();
+    list.iter().filter(|(p, own)| once.insert((p.key, *own)) && !store().contains_key(&(p.key, *own)) && needs(p)).cloned().collect()
+}
+
+/// Reads `wanted` on a worker thread and stores each page as it comes. `progress(done)` counts the pages finished.
+/// `Err(pdf::CANCELLED)` when `cancel` was set (the worker stops after the page it is on).
+fn read_all(wanted: Vec<(Arc<Page>, u16)>, cfg: &Cfg, cancel: &AtomicBool, progress: &mut dyn FnMut(usize)) -> Result<(), String> {
     if wanted.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
-    let total = wanted.len();
-    progress(0, total);
     if BUSY.swap(true, Ordering::SeqCst) {
-        return Err(format!("The OCR reader is still busy with the last export. Wait a moment and try again. {TAIL}"));
+        return Err("The OCR reader is still busy. Wait a moment and try again.".to_owned());
     }
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = channel::<Msg>();
@@ -220,9 +232,8 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
                 let _free = free;
                 work(&wanted, &cfg, &stop, &tx);
             })
-            .map_err(|e| format!("Could not start the OCR reader: {e}. {TAIL}"))?;
+            .map_err(|e| format!("Could not start the OCR reader: {e}."))?;
     }
-    let mut found: HashMap<(u64, u16), PageText> = HashMap::new();
     let mut done = 0;
     let mut last = Instant::now();
     loop {
@@ -231,15 +242,13 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
             Ok(Msg::Page(key, text)) => {
                 done += 1;
                 last = Instant::now();
-                progress(done, total);
-                if let Some(t) = text {
-                    found.insert(key, t);
-                }
+                store().insert(key, text);
+                progress(done);
             }
-            Ok(Msg::Done) => break,
-            Ok(Msg::Failed(e)) => return Err(format!("The OCR step failed: {e} {TAIL}")),
+            Ok(Msg::Done) => return Ok(()),
+            Ok(Msg::Failed(e)) => return Err(format!("The OCR step failed: {e}")),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Err(format!("The OCR reader stopped without an answer. {TAIL}")),
+            Err(RecvTimeoutError::Disconnected) => return Err("The OCR reader stopped without an answer.".to_owned()),
         }
         if cancel.load(Ordering::Relaxed) {
             stop.store(true, Ordering::Relaxed);
@@ -247,13 +256,49 @@ pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBo
         }
         if last.elapsed() > WAIT {
             stop.store(true, Ordering::Relaxed);
-            return Err(format!("The OCR reader gave no answer for {} seconds (a stuck graphics card?). Try the processor only in Export settings. {TAIL}", WAIT.as_secs()));
+            return Err(format!("The OCR reader gave no answer for {} seconds (a stuck graphics card?). Try the processor only in Export settings.", WAIT.as_secs()));
         }
     }
-    if found.is_empty() {
-        return Ok(None);
+}
+
+/// The text step of an export: reads the pages of `list` that need it. `progress(done, total)` counts the pages the
+/// reader has finished. `Ok(None)` = no page gets a layer.
+pub fn read(list: &[(Arc<Page>, u16)], o: &Options, cfg: &Cfg, cancel: &AtomicBool, progress: &mut dyn FnMut(usize, usize)) -> Result<Option<TextSource>, String> {
+    // pdf.rs writes no layer for a resized PDF page
+    let fits = |p: &Page| !(pdf::resizes(o) && matches!(p.src, PageSrc::Pdf { .. }));
+    let list: Vec<(Arc<Page>, u16)> = list.iter().filter(|(p, _)| fits(p)).cloned().collect();
+    let wanted = unread(&list);
+    let total = wanted.len();
+    if total > 0 {
+        progress(0, total);
     }
-    Ok(Some(TextSource::new(move |page, own| found.get(&(page.key, own)).cloned())))
+    read_all(wanted, cfg, cancel, &mut |done| progress(done, total)).map_err(|e| if e == pdf::CANCELLED { e } else { format!("{e} {TAIL}") })?;
+    let any = list.iter().any(|(p, own)| store().get(&(p.key, *own)).is_some_and(Option::is_some));
+    Ok(any.then(stored_source))
+}
+
+/// The OCR button of the main window: reads every page of `list` that needs it, and times it.
+pub fn start_all(list: Vec<(Arc<Page>, u16)>, cfg: Cfg, repaint: Arc<dyn Fn() + Send + Sync>) -> Job {
+    let total = list.len();
+    Job::spawn(total, "Reading text", repaint, move |done, cancel, repaint| {
+        let began = Instant::now();
+        let wanted = unread(&list);
+        let (skipped, want) = (total - wanted.len(), wanted.len());
+        done.store(skipped, Ordering::Relaxed);
+        repaint();
+        let mut read = 0;
+        let end = read_all(wanted, &cfg, cancel, &mut |n| {
+            read = n;
+            done.store(skipped + n, Ordering::Relaxed);
+            repaint();
+        });
+        let secs = began.elapsed().as_secs();
+        match end {
+            Ok(()) => Outcome::Read { read, want, secs, cancelled: false },
+            Err(e) if e == pdf::CANCELLED => Outcome::Read { read, want, secs, cancelled: true },
+            Err(e) => Outcome::Failed(e),
+        }
+    })
 }
 
 #[cfg(test)]

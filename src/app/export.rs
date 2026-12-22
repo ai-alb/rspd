@@ -11,7 +11,7 @@ use eframe::egui;
 use super::images::ImgPlan;
 use super::App;
 use crate::export::job::{Job, Made, Outcome, Part, Target};
-use crate::export::{names, split};
+use crate::export::{names, ocr, split};
 use crate::model::page::Page;
 use crate::model::source::SourceKind;
 use crate::ui::busy::{self, Busy};
@@ -111,6 +111,25 @@ impl App {
         !self.items.is_empty() && self.export.is_none() && self.split.is_none() && self.scan.is_none() && !self.adder.busy()
     }
 
+    /// The OCR button: reads every page without text, with the options of Export settings, OCR.
+    pub(super) fn start_ocr(&mut self, ctx: &egui::Context) {
+        if !self.can_export() {
+            return;
+        }
+        let cfg = match self.ocr_config() {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                self.say(format!("{e} Download them in Export settings, OCR."), true);
+                return;
+            }
+        };
+        self.stop_estimate();
+        let list = self.items.iter().map(|it| (it.page.clone(), it.rot)).collect();
+        let again = ctx.clone();
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || again.request_repaint());
+        self.export = Some(Export::Running(ocr::start_all(list, cfg, repaint)));
+    }
+
     /// Opens the Save window in a thread (S8: starts in the folder of the first file).
     fn ask_for_file(&mut self, ctx: &egui::Context, plan: Plan, default_name: &str) {
         self.stop_estimate();
@@ -208,6 +227,18 @@ impl App {
                 self.say(text, false);
             }
             Outcome::Images(saved) => self.images_done(saved),
+            Outcome::Read { read, want, secs, cancelled } => {
+                let took = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
+                let s = if read == 1 { "" } else { "s" };
+                let text = if cancelled {
+                    format!("OCR stopped after {took}: {read} of {want} pages read. They stay read.")
+                } else if want == 0 {
+                    "OCR: nothing to read. Every page has text already.".to_owned()
+                } else {
+                    format!("OCR read {read} page{s} in {took}. Select text in the preview; an exported PDF is searchable.")
+                };
+                self.say(text, false);
+            }
             Outcome::Cancelled => self.say("Export cancelled. Nothing was saved.", false),
             Outcome::Failed(text) => self.say(text, true),
         }
@@ -237,7 +268,11 @@ impl App {
                 } else {
                     format!("{done} of {total} pages")
                 };
-                let tip = if job.title == "Creating images" { "Stop. Images already saved in a folder stay" } else { "Stop and save nothing (Esc)" };
+                let tip = match job.title {
+                    "Creating images" => "Stop. Images already saved in a folder stay",
+                    "Reading text" => "Stop. Pages already read stay read (Esc)",
+                    _ => "Stop and save nothing (Esc)",
+                };
                 let busy = Busy { title: job.title, detail: &detail, fraction: Some(done as f32 / total as f32), can_cancel: !job.cancelled(), cancel_tip: tip };
                 busy::show(ctx, &busy)
             }

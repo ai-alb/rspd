@@ -158,7 +158,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
 
     // the words of the page and the selection (v9.74)
     let mut select = view.select.take().unwrap_or_else(|| Select::new(page));
-    select.tick(ctx, page);
+    select.tick(ctx, page, item.rot);
     let can_select = select.has_text();
     let mut answer = Answer::Waiting;
     let mut button_zoom = 1.0_f32;
@@ -218,7 +218,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
         }
         if let Some(panel) = zones.panel {
             let below = page_panel(&painter, panel, item, pw, ph);
-            select.panel(ui, ctx, panel, below + 8.0, page);
+            select.panel(ui, ctx, panel, below + 8.0, page, item.rot);
         }
         // a click on the empty room beside the page closes (html: the click must hit the dialog itself)
         if bg.clicked() && !popup && matches!(answer, Answer::Waiting) {

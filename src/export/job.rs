@@ -42,6 +42,8 @@ pub enum Made {
 /// How a job ended.
 pub enum Outcome {
     Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made, dropped: usize, notes: usize, signs: usize },
+    /// The OCR button ended: `read` of `want` pages, in `secs` seconds.
+    Read { read: usize, want: usize, secs: u64, cancelled: bool },
     /// An image export ended (done, or cancelled with some files already saved).
     Images(super::imgjob::Saved),
     Cancelled,

@@ -2,7 +2,8 @@
 //! word, triple click a line, Ctrl+A all, Ctrl+C copies (as Acrobat's Select tool). Words come from the finder (`find.rs`
 //! glyph boxes); invisible text (an OCR layer) counts too. A page without words (a picture) offers `Recognize text`: the
 //! OCR reader of the text tool reads the page, and its lines are split into letters by width (the reader gives lines,
-//! not words), so a drag can start and end inside a line.
+//! not words), so a drag can start and end inside a line. A page without words is read by itself when it was not read
+//! already (s149); what is read stays in `export::ocr`.
 //! Over 500 lines: the selection, its mouse and keys, its panel and the readers share one state (a split is its own slice).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -10,7 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use eframe::egui::{self, pos2, Color32, CursorIcon, Key, Modifiers, Painter, Pos2, Rect, Response, Ui};
 
 use super::chrome;
-use crate::export::ocr::{self, ScanLine};
+use crate::export::ocr;
+use crate::export::textlayer::PageText;
 use crate::model::page::{Page, PageSrc};
 use crate::model::source::SourceKind;
 use crate::textedit::Found;
@@ -71,14 +73,25 @@ impl Select {
         Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why }
     }
 
-    /// Starts reading the words of the page the first time.
-    pub fn tick(&self, ctx: &egui::Context, page: &Page) {
+    /// Starts reading the words of the page the first time; a page without any goes to the OCR reader. `own` = the turn
+    /// of the card.
+    pub fn tick(&self, ctx: &egui::Context, page: &Arc<Page>, own: u16) {
         if self.why.is_some() {
             return;
         }
         let idle = matches!(*lock(&self.found), Job::Idle);
         if idle {
             begin_find(ctx, page, &self.found);
+        }
+        let none = matches!(&*lock(&self.found), Job::Done(c) if c.is_empty());
+        if none && matches!(*lock(&self.scan), Job::Idle) {
+            if let Some((turn, text)) = ocr::stored(page, own) {
+                *lock(&self.scan) = Job::Done(Arc::new(from_lines(text.as_ref(), turn)));
+            } else if ocr::busy() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            } else {
+                begin_ocr(ctx, page, own, &self.scan);
+            }
         }
     }
 
@@ -216,7 +229,7 @@ impl Select {
 
     /// The part of the side panel for the text: what to do, the selection, the Copy and Recognize buttons. `y` = where it
     /// starts.
-    pub fn panel(&mut self, ui: &mut Ui, ctx: &egui::Context, panel: Rect, y: f32, page: &Arc<Page>) -> f32 {
+    pub fn panel(&mut self, ui: &mut Ui, ctx: &egui::Context, panel: Rect, y: f32, page: &Arc<Page>, own: u16) -> f32 {
         let painter = ui.painter().clone();
         let mut y = chrome::section(&painter, panel, y, "TEXT");
         if let Some(why) = self.why {
@@ -252,7 +265,7 @@ impl Select {
         }
         let (go, below) = chrome::action(ui, panel, y, "Recognize text", "Read the words on this page with the OCR reader, so that they can be selected and copied", !running);
         if go {
-            begin_ocr(ctx, page, &self.scan);
+            begin_ocr(ctx, page, own, &self.scan);
         }
         below
     }
@@ -380,21 +393,35 @@ fn weight(c: char) -> f64 {
     }
 }
 
-/// The OCR lines of a page `w` x `h` points as letters: each line cut by the widths of its letters.
-fn from_lines(lines: &[ScanLine], w: f32, h: f32) -> Vec<Ch> {
-    let (w, h) = (f64::from(w.max(1.0)), f64::from(h.max(1.0)));
+/// The point (`x`, `y`) of the page as shown at the turn `turn`, as fractions of the page as stored.
+fn unturn(turn: u16, x: f32, y: f32) -> (f32, f32) {
+    match turn % 360 {
+        90 => (y, 1.0 - x),
+        180 => (1.0 - x, 1.0 - y),
+        270 => (1.0 - y, x),
+        _ => (x, y),
+    }
+}
+
+/// The OCR lines of a page, read at the turn `turn`, as letters: each line cut by the widths of its letters.
+fn from_lines(text: Option<&PageText>, turn: u16) -> Vec<Ch> {
+    let Some(page) = text else { return Vec::new() };
+    let (w, h) = (f64::from(page.px_w.max(1.0)), f64::from(page.px_h.max(1.0)));
     let mut out: Vec<Ch> = Vec::new();
-    for (n, l) in lines.iter().enumerate() {
+    for l in page.lines.iter().filter(|l| !l.text.trim().is_empty()) {
         let weights: Vec<f64> = l.text.chars().map(weight).collect();
         let total: f64 = weights.iter().sum();
         if total <= 0.0 || out.len() >= MAX_CHARS {
             continue;
         }
-        let mut x = l.at.0;
+        let first = out.is_empty();
+        let mut x = f64::from(l.x0);
         for (k, (c, wt)) in l.text.chars().zip(weights).enumerate() {
-            let dx = l.width * wt / total;
-            let r = [(x / w) as f32, (l.at.1 / h) as f32, ((x + dx) / w) as f32, ((l.at.1 + l.height) / h) as f32];
-            out.push(Ch { r, t: c.to_string(), sep: if k == 0 && n > 0 { Sep::Line } else { Sep::None } });
+            let dx = f64::from(l.x1 - l.x0) * wt / total;
+            let a = unturn(turn, (x / w) as f32, (f64::from(l.y0) / h) as f32);
+            let b = unturn(turn, ((x + dx) / w) as f32, (f64::from(l.y1) / h) as f32);
+            let r = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
+            out.push(Ch { r, t: c.to_string(), sep: if k == 0 && !first { Sep::Line } else { Sep::None } });
             x += dx;
         }
     }
@@ -425,7 +452,7 @@ fn begin_find(ctx: &egui::Context, page: &Page, job: &Shared) {
 }
 
 /// Starts the OCR reader on the page, with the options the person remembered (Export settings, OCR).
-fn begin_ocr(ctx: &egui::Context, page: &Arc<Page>, job: &Shared) {
+fn begin_ocr(ctx: &egui::Context, page: &Arc<Page>, own: u16, job: &Shared) {
     let prefs = crate::settings::load();
     let model = if prefs.ocr_medium { ocr::Model::Medium } else { ocr::Model::Small };
     let cfg = match ocr::find(model, !prefs.ocr_cpu) {
@@ -438,12 +465,9 @@ fn begin_ocr(ctx: &egui::Context, page: &Arc<Page>, job: &Shared) {
     *lock(job) = Job::Running;
     let (page, job, again) = (page.clone(), job.clone(), ctx.clone());
     std::thread::spawn(move || {
-        let answer = crate::guard::run(|| ocr::read_scan(&cfg, &page));
+        let answer = crate::guard::run(|| ocr::read_page(&cfg, &page, own));
         *lock(&job) = match answer {
-            Ok(Ok(lines)) => {
-                let lines: Vec<ScanLine> = lines.into_iter().filter(|l| !l.text.trim().is_empty()).collect();
-                Job::Done(Arc::new(from_lines(&lines, page.w, page.h)))
-            }
+            Ok(Ok((turn, text))) => Job::Done(Arc::new(from_lines(text.as_ref(), turn))),
             Ok(Err(why)) => Job::Failed(why),
             Err(e) => Job::Failed(format!("The OCR reader failed ({e}).")),
         };

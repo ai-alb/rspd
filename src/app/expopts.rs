@@ -101,12 +101,19 @@ impl App {
         }
     }
 
+    pub(super) fn ocr_config(&self) -> Result<ocr::Cfg, String> {
+        ocr::find(self.ocr_model(), !self.prefs.ocr_cpu)
+    }
+
     /// The options of a PDF export, with the text step when it is on. `Err` = the text step cannot run (runtime or model files
-    /// missing): the export does not start, so the person never gets a file without the text they asked for.
+    /// missing): the export does not start, so the person never gets a file without the text they asked for. With the
+    /// option off, pages read already (OCR button, preview) keep their text.
     pub(super) fn export_options(&self) -> Result<Options, String> {
         let mut o = self.pdf_options();
         if self.prefs.pdf_ocr {
-            o.ocr = Some(ocr::find(self.ocr_model(), !self.prefs.ocr_cpu).map_err(|e| format!("{e} Nothing was saved. Switch off the OCR option in Export settings to export without it."))?);
+            o.ocr = Some(self.ocr_config().map_err(|e| format!("{e} Nothing was saved. Switch off the OCR option in Export settings to export without it."))?);
+        } else {
+            o.text = Some(ocr::stored_source());
         }
         Ok(o)
     }

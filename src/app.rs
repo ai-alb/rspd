@@ -458,6 +458,10 @@ impl App {
             self.start_selected(ctx);
             return;
         }
+        if a.ocr {
+            self.start_ocr(ctx);
+            return;
+        }
         if a.help {
             self.help = !self.help;
         }

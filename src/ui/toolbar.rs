@@ -45,6 +45,8 @@ pub struct BarAction {
     /// `Select duplicate pages` in the Select menu.
     pub scan_dupes: bool,
     pub sort: Option<Sort>,
+    /// The OCR button.
+    pub ocr: bool,
     pub rot_left: bool,
     pub rot_right: bool,
     pub duplicate: bool,
@@ -76,6 +78,7 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             a.redo = look::icon_flow(ui, Glyph::Redo, "Redo (Ctrl+Shift+Z)", can_redo);
             separator(ui);
             ui.add_enabled_ui(pages > 0, |ui| sort_menu(ui, &mut a));
+            a.ocr = look::flow(ui, Role::Secondary, None, "OCR", "Read the text of all pages that have none (scans and pictures), so it can be selected and searched", can_export && pages > 0);
             let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
             look::slider(ui, zoom, grid::ZOOM_MIN, grid::ZOOM_MAX, 110.0, "Thumbnail size (Ctrl + mouse wheel)");
