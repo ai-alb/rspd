@@ -76,10 +76,6 @@ fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f3
         y = chrome::row(painter, panel, y, "Straighten", &format!("{:.2}\u{b0}", page.skew_deg()), blue);
         any = true;
     }
-    if page.edits.is_some() {
-        y = chrome::row(painter, panel, y, "Text", "Edited", blue);
-        any = true;
-    }
     if item.rot != 0 {
         y = chrome::row(painter, panel, y, "Turn", &format!("{}\u{b0}", item.rot), blue);
         any = true;

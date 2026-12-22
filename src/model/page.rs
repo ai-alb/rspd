@@ -7,7 +7,6 @@ use std::time::SystemTime;
 use super::crop::Crop;
 use super::keep::Keep;
 use super::source::{Source, SourceKind};
-use crate::textedit::TextEdits;
 
 #[derive(Clone)]
 pub enum PageSrc {
@@ -36,9 +35,6 @@ pub struct Page {
     /// A picture is turned whole (same canvas size) before the crop, so a crop stays valid; a PDF page keeps its box and its
     /// content is turned about the middle. A new angle is a new page.
     pub skew: i16,
-    /// What was done to the text boxes of a PDF page (move, turn, delete), `None` = the page as it is. Applied to the content
-    /// stream by the export (`textedit::edited_content`). An edit is a new page, like a crop.
-    pub edits: Option<Arc<TextEdits>>,
     /// Card badge of a PDF page (biggest picture): `(text, tooltip)` = (`JPEG \u{b7} 1.2 MB`, `Original picture: JPEG \u{b7} 800 \u{d7} 600 px \u{b7} 1.2 MB`); `Some(None)` = read, no picture.
     pub badge: OnceLock<Option<(String, String)>>,
     badge_asked: AtomicBool,
@@ -46,7 +42,7 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: u64, src: PageSrc, w: f32, h: f32) -> Self {
-        Self { id, key: id, src, w, h, crop: None, keep: None, skew: 0, edits: None, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
+        Self { id, key: id, src, w, h, crop: None, keep: None, skew: 0, badge: OnceLock::new(), badge_asked: AtomicBool::new(false) }
     }
 
     /// A copy for a duplicated card: same source, size, thumbnail key and badge (when read already), new id.
@@ -56,7 +52,6 @@ impl Page {
         copy.crop = self.crop;
         copy.keep = self.keep;
         copy.skew = self.skew;
-        copy.edits = self.edits.clone();
         if let Some(badge) = self.badge.get() {
             let _ = copy.badge.set(badge.clone());
             copy.badge_asked.store(true, Ordering::Relaxed);

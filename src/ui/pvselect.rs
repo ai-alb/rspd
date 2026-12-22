@@ -65,8 +65,6 @@ impl Select {
     pub fn new(page: &Page) -> Self {
         let why = if matches!(page.src, PageSrc::Blank { .. }) {
             Some("A blank page has no text.")
-        } else if page.edits.is_some() {
-            Some("The text of a page with text edits cannot be selected yet.")
         } else if page.crop.is_some() || page.keep.is_some() || page.skew != 0 {
             Some("The text of a cropped or straightened page cannot be selected yet.")
         } else {

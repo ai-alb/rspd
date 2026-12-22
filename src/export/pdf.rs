@@ -6,11 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::Arc;
 
-use pdf_writer::{Content, Filter, Finish, Name, Rect, Ref, Str, TextStr};
+use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
 
 use super::forms::Forms;
-use super::copier::{Alloc, Copier, Edit, Layer};
-use super::editfont;
+use super::copier::{Alloc, Copier, Layer};
 use super::imgpage::{self, Img};
 use super::links::Targets;
 use super::outline;
@@ -142,10 +141,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
     let catalog = alloc.next();
     let tree = alloc.next();
     let info = alloc.next();
-    // scrub mode (R6a): any black box in the export = no hidden-text carriers (XMP, thumbnails, structure text) on any page
-    let scrub = list.iter().any(|(page, _)| super::keepcut::edits_of(page).is_some_and(|e| !e.redact.is_empty()));
-    // words cut by black boxes on any page: bookmarks that quote one are left out (R6a)
-    let mut cut: Vec<String> = Vec::new();
+    // no page has text cut out any more (the redaction tools are gone): no bookmark is left out for quoting cut words
+    let cut: Vec<String> = Vec::new();
     let mut copiers: HashMap<u64, Copier<'_>> = HashMap::new();
     // a picture is embedded once per source, crop and skew
     let mut images: HashMap<(u64, Option<Crop>, i16), Img> = HashMap::new();
@@ -174,9 +171,6 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
         if let SourceKind::Pdf { pdf, .. } = &source.kind {
             if let Some(num) = pdf.pages().get(*index).and_then(|p| p.raw().obj_id()) {
                 targets.add(source.id, num.obj_number, *id);
-                if super::keepcut::edits_of(page).is_some_and(|e| !e.redact.is_empty()) {
-                    targets.cover(source.id, num.obj_number);
-                }
             }
         }
     }
@@ -207,12 +201,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     return Err(format!("\"{}\" is not a PDF.", source.name));
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
-                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, scrub, o.shrink));
+                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, false, o.shrink));
                 let place = place::place(src_page, *own, o, page.skew_deg(), page.keep.as_ref()).map_err(|why| format!("\"{}\" page {} cannot be cropped. {why}", source.name, index + 1))?;
-                // black boxes (R5b): links under one are left out
-                let page_edits = super::keepcut::edits_of(page);
-                let covered = page_edits.as_deref().filter(|e| !e.redact.is_empty()).map(|e| (crate::textedit::device_matrix(src_page), e.redact.clone()));
-                let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), covered.as_ref().map(|(m, r)| (m, r.as_slice())));
+                let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), None);
                 annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut form, dropped));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
@@ -224,68 +215,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     }),
                     _ => None,
                 };
-                // text edits (E2b): the page's content rewritten, written before the page object; an edit that cannot be applied
-                // stops the export with the reason (never dropped silently)
-                let edited = match page_edits.as_deref() {
-                    Some(e) => {
-                        let done = super::redpass::content(page, src_page, e).map_err(|why| if page.keep.is_some() { format!("The crop of \"{}\" page {} cannot be saved in remove mode. {why} Use hide mode, or take the crop off.", source.name, index + 1) } else { format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1) })?;
-                        let stream = alloc.next();
-                        out.stream(stream, &imgpage::flate(&done.content)).filter(Filter::FlateDecode);
-                        for word in &done.cut_words {
-                            if !cut.contains(word) {
-                                cut.push(word.clone());
-                            }
-                        }
-                        let fonts: Vec<(String, Ref)> = done.fonts.iter().map(|f| (f.name.clone(), editfont::write(&mut out, &mut alloc, f))).collect();
-                        // pictures painted under black boxes (R3c): new objects, flate RGB; the old ones are left out by the copier
-                        let mut images: Vec<(String, Ref)> = Vec::new();
-                        for (k, p) in done.pics.iter().enumerate() {
-                            // a stencil (R6d-2): new 1 bit image mask, the coverage under the boxes is gone
-                            if p.stencil {
-                                let bits = p.alpha.as_ref().map(crate::textedit::stencil_bits).unwrap_or_else(|| Err("A stencil picture lost its data.".to_owned()));
-                                let bits = bits.map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
-                                let (w, h) = p.alpha.as_ref().map_or((0, 0), |a| (a.w, a.h));
-                                let (id, z) = (alloc.next(), imgpage::flate(&bits));
-                                let mut x = out.image_xobject(id, &z);
-                                x.width(w as i32).height(h as i32).bits_per_component(1).image_mask(true);
-                                x.filter(Filter::FlateDecode);
-                                x.finish();
-                                images.push((crate::textedit::new_name(k), id));
-                                continue;
-                            }
-                            // transparency (R6d): a new gray soft mask of its own size, painted opaque under the boxes
-                            let mask = p.alpha.as_ref().map(|a| {
-                                let (mid, mz) = (alloc.next(), imgpage::flate(&a.data));
-                                let mut m = out.image_xobject(mid, &mz);
-                                m.width(a.w as i32).height(a.h as i32).bits_per_component(8);
-                                m.color_space().device_gray();
-                                m.filter(Filter::FlateDecode);
-                                m.finish();
-                                mid
-                            });
-                            let (id, z) = (alloc.next(), imgpage::flate(&p.rgb));
-                            let mut x = out.image_xobject(id, &z);
-                            x.width(p.w as i32).height(p.h as i32).bits_per_component(8);
-                            x.color_space().device_rgb();
-                            x.filter(Filter::FlateDecode);
-                            if let Some(m) = mask {
-                                x.s_mask(m);
-                            }
-                            x.finish();
-                            images.push((crate::textedit::new_name(k), id));
-                        }
-                        // forms written again with their glyphs cut (R6c-3c): new objects, the originals left out
-                        let (form_adds, form_gone) = copier.cut_forms(&mut out, &mut alloc, &src_page.resources().x_objects, &done.forms, &done.content).map_err(|why| format!("Text edits of \"{}\" page {} cannot be saved. {why}", source.name, index + 1))?;
-                        images.extend(form_adds);
-                        let mut replaced = done.replaced.clone();
-                        replaced.extend(form_gone);
-                        // scrub mode (R6a): the XObjects this page does not draw are not copied
-                        let used = if scrub { Some(crate::textedit::do_names(&done.content)) } else { None };
-                        Some(Edit { stream, fonts, images, dropped: replaced, used, font_cuts: done.font_cuts.clone() })
-                    }
-                    None => None,
-                };
-                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer, edited);
+                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer, None);
             }
             PageSrc::Image { source } => {
                 let SourceKind::Image { data, info } = &source.kind else {

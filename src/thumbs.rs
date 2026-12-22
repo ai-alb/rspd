@@ -229,14 +229,7 @@ fn make(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
 fn make_thumb(page: &Page, bucket: u32) -> Option<(u32, u32, Vec<u8>)> {
     match &page.src {
         PageSrc::Pdf { source, index } => match &source.kind {
-            SourceKind::Pdf { pdf, .. } if page.edits.is_none() => pdf_thumb(pdf, *index, bucket, page.skew_deg(), page.keep.as_ref()),
-            // a page with text edits is drawn from the one-page file the export would write
-            SourceKind::Pdf { .. } => {
-                let bytes = crate::export::onepage::bytes(page).ok()?;
-                let one = Pdf::new_with_password(Arc::new(bytes), "").ok()?;
-                // text edits and a crop do not combine (`Page::with_edits`), so `keep` is none here
-                pdf_thumb(&one, 0, bucket, page.skew_deg(), None)
-            }
+            SourceKind::Pdf { pdf, .. } => pdf_thumb(pdf, *index, bucket, page.skew_deg(), page.keep.as_ref()),
             SourceKind::Image { .. } => None,
         },
         PageSrc::Image { source } => match &source.kind {

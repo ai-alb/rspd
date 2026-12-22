@@ -12,7 +12,7 @@ pub struct Keep {
     /// The whole page.
     pub fw: f32,
     pub fh: f32,
-    /// Remove mode: what lies outside is deleted from the file on export (black bands, `export/keepcut.rs`). Off = hide mode:
+    /// Remove mode: what lies outside is deleted from the file on export (black bands). Off = hide mode:
     /// the page box moves, the content stays in the file.
     pub remove: bool,
 }
