@@ -79,6 +79,22 @@ jobs:
             n=$((n+1)); [ "$n" -le 2 ] && continue
             gh release delete "$t" --yes --cleanup-tag || true
           done
+      - name: Tests (after the release, so they never hold it back)
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          # the runner may not be an AMD CPU: tests are built without `znver1`
+          RUSTFLAGS: -C target-feature=+crt-static
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          cargo test --locked --target x86_64-pc-windows-msvc 2>&1 | tee test.log || rc=$?
+          bl="$RUNNER_TEMP/bl"
+          cp test.log "$bl/test.log"
+          git -C "$bl" add test.log
+          git -C "$bl" commit -qm "test log for $GITHUB_SHA"
+          git -C "$bl" push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" buildlog
+          exit $rc
       - name: Keep two runs (this one and the previous one)
         if: always()
         shell: bash

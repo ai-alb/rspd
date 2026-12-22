@@ -99,7 +99,6 @@ impl<'a> Device<'a> for Collect {
             text.push_str(&s);
             let o = t * Point::new(0.0, 0.0);
             let up = t * Point::new(0.0, EM);
-            let along = t * Point::new(EM, 0.0);
             let em = ((up.x - o.x).powi(2) + (up.y - o.y).powi(2)).sqrt();
             size = size.max(em);
             let adv_font = f64::from(advance(g).unwrap_or(500.0)).max(0.0);

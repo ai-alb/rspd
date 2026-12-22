@@ -293,6 +293,16 @@ fn decode_plain(d: &Dict<'_>) -> bool {
     }
 }
 
+/// The unit square under `m` has its edges on the edges of `area` (`x0 y0 x1 y1`), each within 10 % of that side.
+fn on_box(m: &[f64; 6], area: &[f64; 4]) -> bool {
+    let xs = [m[4], m[4] + m[0], m[4] + m[2], m[4] + m[0] + m[2]];
+    let ys = [m[5], m[5] + m[1], m[5] + m[3], m[5] + m[1] + m[3]];
+    let low = |v: &[f64; 4]| v.iter().copied().fold(f64::MAX, f64::min);
+    let high = |v: &[f64; 4]| v.iter().copied().fold(f64::MIN, f64::max);
+    let (dx, dy) = ((area[2] - area[0]).abs() * 0.1, (area[3] - area[1]).abs() * 0.1);
+    (low(&xs) - area[0]).abs() <= dx && (high(&xs) - area[2]).abs() <= dx && (low(&ys) - area[1]).abs() <= dy && (high(&ys) - area[3]).abs() <= dy
+}
+
 /// The picture's own bytes when the page is one plain JPEG and nothing else is visible (html `rawOk` + `rawVerify`).
 /// The caller has checked that the own turn is 0. `None` = render the page instead.
 pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
@@ -332,6 +342,13 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
     let (mut cover, mut text, mut paint, mut upright) = (false, false, false, false);
     // the probe walk runs in device space (y flipped), the operator walk in user space (R52)
     let flipped = needs_probe(page);
+    // the page box in the space of the walk in use
+    let area = if flipped {
+        [0.0, 0.0, pw, ph]
+    } else {
+        let c = page.intersected_crop_box();
+        [c.x0, c.y0, c.x1, c.y1]
+    };
     // R22: every picture drawn counts (inline ones too), and the one drawn must be this stream
     let (mut images, mut drawn) = (0_usize, 0_u64);
     let complete = scan(page, &mut |s| match s {
@@ -343,7 +360,8 @@ pub fn raw_jpeg(page: &Page<'_>) -> Option<Vec<u8>> {
             drawn = pic.bytes;
             let (sw, sh) = (m[0].hypot(m[1]), m[2].hypot(m[3]));
             // sides between 90 % and 110 % of the page: a small logo or a picture that shows only a part is no scan
-            if sw >= pw * 0.9 && sw <= pw * 1.1 && sh >= ph * 0.9 && sh <= ph * 1.1 {
+            // and it lies on the page, not beside it (R96)
+            if sw >= pw * 0.9 && sw <= pw * 1.1 && sh >= ph * 0.9 && sh <= ph * 1.1 && on_box(&m, &area) {
                 cover = true;
             }
             // no turn, no mirror: the bare JPEG would come out sideways or flipped

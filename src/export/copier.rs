@@ -225,7 +225,9 @@ impl<'a> Copier<'a> {
             // a picture used as the mask of another picture must stay a picture (R75)
             self.blocked.extend(masks);
             if let Some((key, w, h)) = super::orig::sole_picture(page) {
-                let k = place.map_or(1.0, |pl| pl.m[0].hypot(pl.m[1]));
+                // R95: `UserUnit` makes a unit bigger than a point; a placed page is not copied with it (the matrix has the size)
+                let unit = page.raw().get::<f32>(b"UserUnit").filter(|u| u.is_finite() && *u > 0.0).map_or(1.0, f64::from);
+                let k = place.map_or(unit, |pl| pl.m[0].hypot(pl.m[1]));
                 let (w, h) = (w * k, h * k);
                 let e = self.sized.entry(key).or_insert((w, h));
                 *e = (e.0.max(w), e.1.max(h));
