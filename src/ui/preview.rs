@@ -123,7 +123,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     let edge = zones.panel.map(|p| p.left());
     let reaches = |v: &PvView, on: bool| on && edge.is_some_and(|e| fit.center().x + v.pan.x + fit.width() * v.zoom / 2.0 > e + 0.5);
     let hide = reaches(view, *autohide);
-    let slid = ctx.animate_bool_with_time(Id::new("preview panel slide"), hide, SLIDE);
+    let slid = ctx.animate_bool_with_time(Id::unique("preview panel slide"), hide, SLIDE);
     let panel = zones.panel.filter(|_| slid < 1.0).map(|p| p.translate(vec2(slid * p.width(), 0.0)));
     let right = zones.panel.map_or(room.right(), |p| p.left() + slid * p.width());
     let area = Rect::from_min_max(room.min, egui::pos2(right, room.bottom()));

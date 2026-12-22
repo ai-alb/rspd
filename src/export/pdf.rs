@@ -11,7 +11,7 @@ use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
 use super::forms::Forms;
 use super::copier::{Alloc, Copier, Layer};
 use super::imgpage::{self, Img};
-use crate::model::source::ImgKind;
+use crate::io::imghead::ImgKind;
 use super::links::Targets;
 use super::outline;
 use super::place;
