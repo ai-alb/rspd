@@ -307,7 +307,7 @@ fn begin_find(ctx: &egui::Context, page: &Page, job: &Shared) {
     let (job, again) = (job.clone(), ctx.clone());
     std::thread::spawn(move || {
         let answer = crate::guard::run(|| match &source.kind {
-            SourceKind::Pdf { pdf, .. } => pdf.pages().get(index).and_then(|p| crate::textedit::find(p).map(|f| (f, p.render_dimensions()))),
+            SourceKind::Pdf { pdf, .. } => pdf.pages().get(index).and_then(|p| crate::textfind::find(p).map(|f| (f, p.render_dimensions()))),
             SourceKind::Image { .. } => None,
         });
         *lock(&job) = match answer {

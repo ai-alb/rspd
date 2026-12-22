@@ -10,7 +10,7 @@ mod io;
 mod keys;
 mod model;
 mod settings;
-mod textedit;
+mod textfind;
 mod thumbs;
 mod ui;
 

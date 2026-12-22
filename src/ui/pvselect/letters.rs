@@ -2,7 +2,7 @@
 //! (moved out of `pvselect.rs`).
 
 use crate::export::textlayer::PageText;
-use crate::textedit::{CallGlyphs, Found};
+use crate::textfind::{CallGlyphs, Found};
 
 /// Letters kept from one page at most (a hostile page).
 const MAX_CHARS: usize = 200_000;
