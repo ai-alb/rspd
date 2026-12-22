@@ -1,13 +1,12 @@
 //! A picture as an image object of the output PDF (html `embedImage`, 1024-1088).
 //! Nothing is re-encoded when it can be avoided (user: "no quality loss"):
 //! - JPEG (8 bit, baseline or progressive) goes in as the file is; an EXIF turn becomes a page turn (idea I6),
-//! - PNG without alpha, interlace or colour key goes in as its own compressed data (PNG predictor, idea I5),
+//! - PNG without alpha, interlace or colour key goes in as its own compressed data (PNG predictor, idea I5); a turn as with JPEG,
 //! - a JPEG that cannot go in as it is (mirrored turn, 12 / 16 bit) is turned upright and encoded as JPEG again,
 //! - everything else is decoded and stored lossless (Flate), alpha as a soft mask.
 
 
-use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder};
+use image::DynamicImage;
 use pdf_writer::types::Predictor;
 use pdf_writer::{Filter, Finish, Name, Ref};
 
@@ -65,7 +64,7 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
         }
         ImgKind::Png => {
             // R54: the zlib data must inflate to what the header says, else the decode path gives the error text
-            if let Some(p) = png_pass(data).filter(idat_ok) {
+            if let (Some(p), Some(turn)) = (png_pass(data).filter(idat_ok), exif_turn(info.orient)) {
                 let id = alloc.next();
                 let mut x = out.image_xobject(id, &p.idat);
                 x.width(p.w as i32).height(p.h as i32).bits_per_component(i32::from(p.depth));
@@ -87,7 +86,7 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
                 x.filter(Filter::FlateDecode);
                 x.decode_parms().predictor(Predictor::PngOptimum).colors(colors).bits_per_component(i32::from(p.depth)).columns(p.w as i32);
                 x.finish();
-                return Ok(Img { id, w: p.w, h: p.h, turn: 0, lw: p.w, lh: p.h });
+                return Ok(Img { id, w: p.w, h: p.h, turn, lw: p.w, lh: p.h });
             }
         }
         _ => {}
@@ -138,24 +137,11 @@ fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgIn
     store_jpeg(out, alloc, upright(data, info)?, quality, None)
 }
 
-/// The picture decoded and turned upright (its EXIF orientation applied). A JPEG goes through libjpeg-turbo with the
-/// turn of `info`; one it does not take goes through the `image` decoder, which reads the turn itself.
+/// The picture decoded and turned upright by the turn of `info`, the same one the screen and the image export use (R97).
 fn upright(data: &[u8], info: &ImgInfo) -> Result<DynamicImage, String> {
-    if info.kind == ImgKind::Jpeg {
-        if let Some(img) = crate::io::decode::turbo(data) {
-            return Ok(crate::io::orient::apply(img, info.orient));
-        }
-    }
-    // AVIF: own decoder, its `irot` / `imir` turn is applied inside
-    if crate::io::avif::sniff(data) {
-        return crate::io::avif::decode(data);
-    }
-    let reader = crate::io::decode::reader(data).map_err(|e| e.to_string())?;
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let orient = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    img.apply_orientation(orient);
-    Ok(img)
+    // AVIF: own decoder, its `irot` / `imir` turn is applied inside (`info.orient` is 1)
+    let img = crate::io::decode::load(data).map_err(|e| e.to_string())?;
+    Ok(crate::io::orient::apply(img, info.orient))
 }
 
 /// `img` (already upright) as an RGB JPEG of `quality`, transparent parts over white.

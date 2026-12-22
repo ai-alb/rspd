@@ -157,7 +157,26 @@ fn png(d: &[u8]) -> Option<ImgInfo> {
     if d.get(12..16)? != b"IHDR" {
         return None;
     }
-    Some(ImgInfo { kind: ImgKind::Png, w: be32(d, 16)?, h: be32(d, 20)?, orient: 1 })
+    let (w, h) = (be32(d, 16)?, be32(d, 20)?);
+    let orient = png_orientation(d).unwrap_or(1);
+    let (w, h) = if orient >= 5 { (h, w) } else { (w, h) };
+    Some(ImgInfo { kind: ImgKind::Png, w, h, orient })
+}
+
+/// The `eXIf` chunk in front of the picture data (a TIFF block).
+fn png_orientation(d: &[u8]) -> Option<u8> {
+    let mut at = 8_usize;
+    loop {
+        let len = be32(d, at)? as usize;
+        let start = at.checked_add(8)?;
+        match d.get(at + 4..start)? {
+            b"IDAT" | b"IEND" => return None,
+            b"eXIf" => return exif_orientation(d.get(start..start.checked_add(len)?)?),
+            _ => {}
+        }
+        // data, then 4 bytes of checksum
+        at = start.checked_add(len)?.checked_add(4)?;
+    }
 }
 
 fn gif(d: &[u8]) -> Option<ImgInfo> {
@@ -204,5 +223,25 @@ fn webp(d: &[u8]) -> Option<ImgInfo> {
         }
         _ => return None,
     };
-    Some(ImgInfo { kind: ImgKind::Webp, w, h, orient: 1 })
+    let orient = webp_orientation(d).unwrap_or(1);
+    let (w, h) = if orient >= 5 { (h, w) } else { (w, h) };
+    Some(ImgInfo { kind: ImgKind::Webp, w, h, orient })
+}
+
+/// The `EXIF` chunk of an extended WebP (a TIFF block, some writers put `Exif\0\0` in front).
+fn webp_orientation(d: &[u8]) -> Option<u8> {
+    if d.get(12..16)? != b"VP8X" {
+        return None;
+    }
+    let mut at = 12_usize;
+    loop {
+        let start = at.checked_add(8)?;
+        let len = le32(d, at + 4)? as usize;
+        if d.get(at..at + 4)? == b"EXIF" {
+            let t = d.get(start..start.checked_add(len)?)?;
+            return exif_orientation(t.strip_prefix(b"Exif\0\0").unwrap_or(t));
+        }
+        // chunks are padded to an even length
+        at = start.checked_add(len)?.checked_add(len & 1)?;
+    }
 }
