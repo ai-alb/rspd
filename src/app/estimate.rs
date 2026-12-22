@@ -23,8 +23,8 @@ const WAIT: Duration = Duration::from_millis(300);
 /// Above this many bytes of source files no figure is made: the run copies the whole output in memory (R34).
 const MAX_SOURCE_BYTES: u64 = 512 << 20;
 
-/// What a run sends: the list signature it was made for, the size of all pages, the size of the selected ones.
-type Answer = (u64, Option<u64>, Option<u64>);
+/// What a run sends: the signature it was made for, that of the pages alone, the size of all pages, of the selected ones.
+type Answer = (u64, u64, Option<u64>, Option<u64>);
 
 pub struct Estimate {
     /// Signature of the list now, and when it last changed.
@@ -35,13 +35,29 @@ pub struct Estimate {
     cancel: Option<Arc<AtomicBool>>,
     rx: Option<Receiver<Answer>>,
     all: Option<u64>,
+    /// The pages (no selection) `all` was made for: a selection change keeps it (R103).
+    all_for: u64,
     sel: Option<u64>,
 }
 
 impl Default for Estimate {
     fn default() -> Self {
-        Self { key: 0, changed: Instant::now(), started: true, cancel: None, rx: None, all: None, sel: None }
+        Self { key: 0, changed: Instant::now(), started: true, cancel: None, rx: None, all: None, all_for: 0, sel: None }
     }
+}
+
+/// The part of the signature that decides the size of all pages: the same without the selection.
+fn pages_signature(items: &[Item], jpeg: bool, quality: u8) -> u64 {
+    let mut h = DefaultHasher::new();
+    jpeg.hash(&mut h);
+    if jpeg {
+        quality.hash(&mut h);
+    }
+    items.len().hash(&mut h);
+    for item in items {
+        item.page.id.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// Page order, selection and the picture mode of the PDF options decide the size; the turn does not.
@@ -77,9 +93,10 @@ impl App {
         let sig = signature(&self.items, jpeg, quality);
         let e = &mut self.est;
         if let Some(rx) = &e.rx {
-            while let Ok((key, all, sel)) = rx.try_recv() {
+            while let Ok((key, pages, all, sel)) = rx.try_recv() {
                 if key == e.key {
                     e.all = all;
+                    e.all_for = pages;
                     e.sel = sel;
                 }
             }
@@ -132,12 +149,14 @@ impl App {
         let (key, again, stop) = (e.key, ctx.clone(), cancel.clone());
         e.cancel = Some(cancel);
         e.rx = Some(rx);
+        let pages = pages_signature(&self.items, jpeg, quality);
+        let known = e.all.filter(|_| e.all_for == pages);
         std::thread::spawn(move || {
             let stopped = || stop.load(Ordering::Relaxed);
-            let a = estimate::pdf_bytes(&all, jpeg, quality, &stopped);
+            let a = known.or_else(|| estimate::pdf_bytes(&all, jpeg, quality, &stopped));
             let s = if sel.is_empty() || stopped() { None } else { estimate::pdf_bytes(&sel, jpeg, quality, &stopped) };
             if !stopped() {
-                let _ = tx.send((key, a, s));
+                let _ = tx.send((key, pages, a, s));
                 again.request_repaint();
             }
         });

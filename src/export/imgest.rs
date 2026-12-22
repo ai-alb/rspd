@@ -116,6 +116,12 @@ pub fn as_is(f: &Facts, format: Format, dpi: Dpi) -> Option<u64> {
             }
         }
     }
+    // a turned PNG stays a PNG under `Originals`: about the size of the file (R91)
+    if f.turned && format == Format::Originals {
+        if let What::Picture { file: ImgKind::Png, bytes } = &f.what {
+            return (*bytes > 0).then_some(*bytes);
+        }
+    }
     if f.turned {
         return None;
     }

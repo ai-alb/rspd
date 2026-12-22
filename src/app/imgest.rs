@@ -69,9 +69,9 @@ impl App {
         h.finish()
     }
 
-    /// Reads the facts of every page on a thread. Measured sample sizes (`calib`) of the old state are kept.
+    /// Reads the facts of every page on a thread. Measured sample sizes (`calib`) of earlier states are kept.
     fn start_img_est(&mut self, ctx: &egui::Context) {
-        let calib = self.img_est.take().and_then(|mut old| old.calib.take());
+        let calib = self.img_est.take().and_then(|mut old| old.calib.take()).or_else(|| self.img_calib.take());
         let sig = self.img_sig();
         let items: Vec<(Arc<Page>, u16)> = self.items.iter().map(|item| (item.page.clone(), item.rot)).collect();
         let stop = Arc::new(AtomicBool::new(false));
@@ -89,7 +89,10 @@ impl App {
 
     /// PDF mode chosen, or no export possible (an export runs, pages are being added): both threads stop.
     fn stop_img_est(&mut self) {
-        self.img_est = None;
+        // the measured figures outlive the threads (R104); `Calib::fits` says when they no longer apply
+        if let Some(calib) = self.img_est.take().and_then(|mut old| old.calib.take()) {
+            self.img_calib = Some(calib);
+        }
     }
 
     /// The settings as the export would use them: format, sharpness, quality 1 to 100, selected only. None in PDF mode.

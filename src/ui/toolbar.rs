@@ -81,7 +81,9 @@ fn separator(ui: &mut egui::Ui) {
 
 /// The progress bar of the OCR run, with the pages done in it.
 fn progress(ui: &mut egui::Ui, r: Reading) {
-    let (rect, response) = ui.allocate_exact_size(vec2(260.0, 22.0), Sense::hover());
+    // shorter in a narrow window
+    let wide = if ui.ctx().content_rect().width() < 1200.0 { 180.0 } else { 260.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(wide, 22.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 6.0, theme::SURF2);
     let share = (r.done as f32 / r.total.max(1) as f32).min(1.0);
@@ -101,6 +103,7 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
     let mut a = BarAction::default();
     let Bar { pages, selected, can_undo, can_redo, can_clear, can_export, ocr, zoom, range } = bar;
     egui::Panel::top("count bar").frame(frame).show(ui, |ui| {
+        let mut below = false;
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let s = if pages == 1 { "" } else { "s" };
             ui.label(RichText::new(format!("{pages} page{s}")).font(theme::semibold(14.4)).color(theme::TEXT));
@@ -120,24 +123,51 @@ pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
             let (icon, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             super::glyph::draw(ui.painter(), icon, Glyph::Grid, theme::MUTED);
             look::slider(ui, zoom, grid::ZOOM_MIN, grid::ZOOM_MAX, 110.0, "Thumbnail size (Ctrl + mouse wheel)");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // html header: Clear all, then Help at the right end
-                a.help = look::flow(ui, Role::Warn, Some(Glyph::Help), "Help", "How it works and the shortcuts (? or F1)", true);
-                a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear && pages > 0);
-                if selected > 0 {
-                    separator(ui);
-                    let label = format!("Delete selected ({selected})");
-                    a.delete = look::flow(ui, Role::Danger, Some(Glyph::Trash), &label, "Remove the selected pages (Delete)", true);
-                    let label = format!("Export selected ({selected})");
-                    a.export_selected = look::flow(ui, Role::Secondary, Some(Glyph::Down), &label, "Save the selected pages as one PDF", can_export);
-                    a.duplicate = look::icon_flow(ui, Glyph::Copy, "Duplicate selected pages (D)", true);
-                    a.rot_right = look::icon_flow(ui, Glyph::RotR, "Rotate selected pages clockwise (R)", true);
-                    a.rot_left = look::icon_flow(ui, Glyph::RotL, "Rotate selected pages counter-clockwise (Shift+R)", true);
-                }
-            });
+            // the buttons of the right end go here when there is room for them, else into a row of their own (R115)
+            if ui.available_width() >= right_width(ui, selected) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| right_end(ui, pages, selected, can_clear, can_export, &mut a));
+            } else {
+                below = true;
+            }
         });
+        if below {
+            ui.add_space(8.0);
+            let size = vec2(ui.available_width(), look::HEIGHT);
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| right_end(ui, pages, selected, can_clear, can_export, &mut a));
+        }
     });
     a
+}
+
+fn selected_labels(selected: usize) -> (String, String) {
+    (format!("Delete selected ({selected})"), format!("Export selected ({selected})"))
+}
+
+/// The width `right_end` needs: its buttons and the gaps between them.
+fn right_width(ui: &egui::Ui, selected: usize) -> f32 {
+    let gap = ui.spacing().item_spacing.x;
+    let mut need = look::width(ui, true, "Help") + look::width(ui, true, "Clear all") + 2.0 * gap;
+    if selected > 0 {
+        let (delete, export) = selected_labels(selected);
+        need += 1.0 + look::width(ui, true, &delete) + look::width(ui, true, &export) + 3.0 * look::HEIGHT + 6.0 * gap;
+    }
+    need
+}
+
+/// Html header: Clear all, then Help at the right end; the buttons for the selected pages left of them. Laid out right
+/// to left.
+fn right_end(ui: &mut egui::Ui, pages: usize, selected: usize, can_clear: bool, can_export: bool, a: &mut BarAction) {
+    a.help = look::flow(ui, Role::Warn, Some(Glyph::Help), "Help", "How it works and the shortcuts (? or F1)", true);
+    a.clear = look::flow(ui, Role::Danger, Some(Glyph::Trash), "Clear all", "Remove all pages from the list", can_clear && pages > 0);
+    if selected > 0 {
+        separator(ui);
+        let (delete, export) = selected_labels(selected);
+        a.delete = look::flow(ui, Role::Danger, Some(Glyph::Trash), &delete, "Remove the selected pages (Delete)", true);
+        a.export_selected = look::flow(ui, Role::Secondary, Some(Glyph::Down), &export, "Save the selected pages as one PDF", can_export);
+        a.duplicate = look::icon_flow(ui, Glyph::Copy, "Duplicate selected pages (D)", true);
+        a.rot_right = look::icon_flow(ui, Glyph::RotR, "Rotate selected pages clockwise (R)", true);
+        a.rot_left = look::icon_flow(ui, Glyph::RotL, "Rotate selected pages counter-clockwise (Shift+R)", true);
+    }
 }
 
 /// Html `#selAll`, `#selOdd`, `#selEven`, `#selBlank`, the page box.

@@ -87,15 +87,74 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
             ui.add(egui::Label::new(RichText::new(&status.text).font(theme::regular(13.0)).color(colour)).truncate());
             ui.add_space(8.0);
         }
+        // a narrow window: the settings on one row, the size pills and the export buttons on the next (R115)
+        let tight = width < 1350.0;
+        let mut settings = |ui: &mut egui::Ui, pressed: &mut Dock, images: &mut bool, format: &mut Format| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.label(RichText::new("Export as").font(theme::regular(12.8)).color(theme::MUTED));
+            let at = if *images {
+                match *format {
+                    Format::Png => 1,
+                    Format::Jpeg => 2,
+                    Format::Webp => 3,
+                    Format::Originals => 4,
+                }
+            } else {
+                0
+            };
+            if let Some(i) = look::segmented(ui, &AS, at) {
+                *images = i > 0;
+                match i {
+                    1 => *format = Format::Png,
+                    2 => *format = Format::Jpeg,
+                    3 => *format = Format::Webp,
+                    4 => *format = Format::Originals,
+                    _ => {}
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("Filename").font(theme::regular(12.8)).color(theme::MUTED));
+            look::text_field(ui, "filename", &mut *name, 130.0, 80, "", false).on_hover_text("Name of the file (a PDF), of the ZIP, or the {name} of the picture names. Characters Windows does not allow are removed");
+            let ext = match *format {
+                _ if !*images => ".pdf",
+                Format::Png => ".png",
+                Format::Jpeg => ".jpg",
+                Format::Webp => ".webp",
+                Format::Originals => "(own types)",
+            };
+            ui.label(RichText::new(ext).font(theme::regular(13.0)).color(theme::MUTED));
+            ui.add_space(4.0);
+            let size = vec2(look::width(ui, true, "Export settings"), look::HEIGHT);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            *settings_at = rect;
+            if look::button(ui, rect, Role::Secondary, Some(glyph::Glyph::Sliders), "Export settings", "Page size and margin, picture quality, sharpness and file names", can_export) {
+                *pressed = Dock::Settings;
+            }
+            if open {
+                ui.painter().rect(rect, 8.0, Color32::TRANSPARENT, Stroke::new(1.5, theme::ACCENT_TEXT), egui::StrokeKind::Inside);
+            }
+            ui.add_space(6.0);
+            if !summary.is_empty() && ui.available_width() > look::chip_width(ui, summary) + 8.0 {
+                look::chip(ui, summary, "The export settings now (open Export settings to change them)");
+            }
+            if inline && !status.text.is_empty() {
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(&status.text).font(theme::regular(13.0)).color(theme::MUTED)).truncate());
+            }
+        };
+        if tight {
+            ui.horizontal(|ui| settings(ui, &mut pressed, &mut *images, &mut *format));
+            ui.add_space(8.0);
+        }
         ui.allocate_ui_with_layout(vec2(width, 38.0), Layout::right_to_left(Align::Center), |ui| {
-            let (label, tip, ext) = if !*images {
-                ("Create PDF", "Save all pages as one PDF (Ctrl+S)", ".pdf")
+            let (label, tip) = if !*images {
+                ("Create PDF", "Save all pages as one PDF (Ctrl+S)")
             } else {
                 match *format {
-                    Format::Png => ("Export PNGs", "Save the pages as PNG pictures (the selected ones when some are selected)", ".png"),
-                    Format::Jpeg => ("Export JPEGs", "Save the pages as JPEG pictures (the selected ones when some are selected)", ".jpg"),
-                    Format::Webp => ("Export WebPs", "Save the pages as WebP pictures (the selected ones when some are selected)", ".webp"),
-                    Format::Originals => ("Export originals", "Save the pictures as they are (the selected ones when some are selected)", "(own types)"),
+                    Format::Png => ("Export PNGs", "Save the pages as PNG pictures (the selected ones when some are selected)"),
+                    Format::Jpeg => ("Export JPEGs", "Save the pages as JPEG pictures (the selected ones when some are selected)"),
+                    Format::Webp => ("Export WebPs", "Save the pages as WebP pictures (the selected ones when some are selected)"),
+                    Format::Originals => ("Export originals", "Save the pictures as they are (the selected ones when some are selected)"),
                 }
             };
             if look::flow(ui, Role::Primary, None, label, tip, can_export) {
@@ -116,52 +175,9 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
             if !all.is_empty() {
                 look::pill(ui, &all, false, tip);
             }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new("Export as").font(theme::regular(12.8)).color(theme::MUTED));
-                let at = if *images {
-                    match *format {
-                        Format::Png => 1,
-                        Format::Jpeg => 2,
-                        Format::Webp => 3,
-                        Format::Originals => 4,
-                    }
-                } else {
-                    0
-                };
-                if let Some(i) = look::segmented(ui, &AS, at) {
-                    *images = i > 0;
-                    match i {
-                        1 => *format = Format::Png,
-                        2 => *format = Format::Jpeg,
-                        3 => *format = Format::Webp,
-                        4 => *format = Format::Originals,
-                        _ => {}
-                    }
-                }
-                ui.add_space(4.0);
-                ui.label(RichText::new("Filename").font(theme::regular(12.8)).color(theme::MUTED));
-                look::text_field(ui, "filename", &mut *name, 130.0, 80, "", false).on_hover_text("Name of the file (a PDF), of the ZIP, or the {name} of the picture names. Characters Windows does not allow are removed");
-                ui.label(RichText::new(ext).font(theme::regular(13.0)).color(theme::MUTED));
-                ui.add_space(4.0);
-                let size = vec2(look::width(ui, true, "Export settings"), look::HEIGHT);
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                *settings_at = rect;
-                if look::button(ui, rect, Role::Secondary, Some(glyph::Glyph::Sliders), "Export settings", "Page size and margin, picture quality, sharpness and file names", can_export) {
-                    pressed = Dock::Settings;
-                }
-                if open {
-                    ui.painter().rect(rect, 8.0, Color32::TRANSPARENT, Stroke::new(1.5, theme::ACCENT_TEXT), egui::StrokeKind::Inside);
-                }
-                ui.add_space(6.0);
-                if !summary.is_empty() && ui.available_width() > look::chip_width(ui, summary) + 8.0 {
-                    look::chip(ui, summary, "The export settings now (open Export settings to change them)");
-                }
-                if inline && !status.text.is_empty() {
-                    ui.add_space(8.0);
-                    ui.add(egui::Label::new(RichText::new(&status.text).font(theme::regular(13.0)).color(theme::MUTED)).truncate());
-                }
-            });
+            if !tight {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| settings(ui, &mut pressed, &mut *images, &mut *format));
+            }
         });
     });
     *dock_at = bar.response.rect;

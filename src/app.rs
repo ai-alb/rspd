@@ -86,6 +86,8 @@ pub struct App {
     fname: String,
     /// Page facts and Measure of the Export settings popover (picture modes).
     img_est: Option<imgest::ImgEst>,
+    /// Measured picture sizes, kept while `img_est` is off (an export runs, PDF is chosen).
+    img_calib: Option<crate::export::imgest::Calib>,
     /// Closing the window with pages loaded asks first.
     leave: leave::Leave,
     /// The blank page finder is running.
@@ -139,6 +141,7 @@ impl App {
             dock_at: egui::Rect::NOTHING,
             fname: "combined".to_owned(),
             img_est: None,
+            img_calib: None,
             leave: leave::Leave::default(),
             scan: None,
             saved: prefs.clone(),

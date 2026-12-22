@@ -3,6 +3,7 @@
 //! picture and its size come out as shown (EXIF orientation of `ImgInfo` stays 1). Not supported by the crate: HDR,
 //! ICC profiles, animation (the first frame is shown).
 
+use std::borrow::Cow;
 use std::sync::Mutex;
 
 use avif_decode::{Decoder, Image as Av};
@@ -11,9 +12,26 @@ use image::{DynamicImage, GrayImage, RgbImage, RgbaImage};
 /// Most pixels one AVIF picture may have (RGBA decode = 4 bytes a pixel).
 const MAX_PIXELS: u64 = 400_000_000;
 
-/// `true` when the first bytes are an AVIF `ftyp` box (brand `avif` or `avis`).
+/// `true` when the first bytes are an AVIF `ftyp` box: brand `avif` or `avis`, as the main brand or a compatible one.
 pub fn sniff(d: &[u8]) -> bool {
-    d.len() >= 12 && &d[4..8] == b"ftyp" && (&d[8..12] == b"avif" || &d[8..12] == b"avis")
+    if d.len() < 12 || &d[4..8] != b"ftyp" {
+        return false;
+    }
+    let ours = |b: &[u8]| b == b"avif" || b == b"avis";
+    let end = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) as usize;
+    // the compatible brands follow the main brand and the minor version
+    ours(&d[8..12]) || d.get(16..end.min(d.len())).is_some_and(|list| list.chunks_exact(4).any(ours))
+}
+
+/// `avif-parse` 2.1.0 takes the main brand `avif` only: a file that names it elsewhere is read from a copy that says so
+/// (R100).
+fn readable(d: &[u8]) -> Cow<'_, [u8]> {
+    if d.get(8..12).is_none_or(|b| b == b"avif") {
+        return Cow::Borrowed(d);
+    }
+    let mut copy = d.to_vec();
+    copy[8..12].copy_from_slice(b"avif");
+    Cow::Owned(copy)
 }
 
 /// Width and height as shown (after the `irot` turn) from the AV1 sequence header; no pixel is decoded.
@@ -24,7 +42,8 @@ pub fn size(d: &[u8]) -> Option<(u32, u32)> {
 
 /// Width and height as stored.
 fn stored_size(d: &[u8]) -> Option<(u32, u32)> {
-    let mut rd = d;
+    let d = readable(d);
+    let mut rd: &[u8] = &d;
     let data = avif_parse::read_avif(&mut rd).ok()?;
     let meta = data.primary_item_metadata().ok()?;
     Some((meta.max_frame_width.get(), meta.max_frame_height.get()))
@@ -43,7 +62,7 @@ pub fn decode(d: &[u8]) -> Result<DynamicImage, String> {
     }
     let img = {
         let _one = GATE.lock().unwrap_or_else(|e| e.into_inner());
-        Decoder::from_avif(d).map_err(|e| e.to_string())?.to_image().map_err(|e| e.to_string())?
+        Decoder::from_avif(&readable(d)).map_err(|e| e.to_string())?.to_image().map_err(|e| e.to_string())?
     };
     Ok(super::orient::apply(to_dynamic(img)?, super::avifbox::orientation(d)))
 }
