@@ -156,6 +156,9 @@ impl App {
             (Some(size), true) => format!("Selected \u{2248} {}", fmt_size(size)),
             _ => String::new(),
         };
-        (format!("All \u{2248} {}", fmt_size(all)), sel)
+        // the dry run copies the pictures as they are: say so when the export will make them smaller (R102)
+        let o = self.pdf_options();
+        let before = if o.shrink.is_some() || o.target > 0 { " before shrink" } else { "" };
+        (format!("All \u{2248} {}{before}", fmt_size(all)), sel)
     }
 }

@@ -1,6 +1,6 @@
 //! Gets the text files that are not on the PC yet (models and the 3 runtime dlls) into the models folder, on a
 //! thread of its own, with the `curl.exe` and `tar.exe` that come with Windows (design.md s67). The models come from the
-//! oar-ocr release, the dlls from Microsoft's `onnxruntime-directml` wheel on PyPI (a zip). A file is downloaded to a `.part` file, its size is checked, then it is renamed.
+//! oar-ocr release, the dlls from Microsoft's `onnxruntime-directml` wheel on PyPI (a zip). A file is downloaded to a `.part` file, its size and SHA-256 are checked, then it is renamed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,6 +33,18 @@ fn min_size(name: &str) -> u64 {
         n if n.contains("medium_rec") => 70_000_000,
         _ => 1,
     }
+}
+
+/// SHA-256 of the model files of release v0.7.0 (computed from the downloads 2026-12-22); change with `MODELS_URL`.
+fn model_sha256(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "ppocrv6_dict.txt" => "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+        "pp-ocrv6_small_det.onnx" => "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+        "pp-ocrv6_small_rec.onnx" => "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+        "pp-ocrv6_medium_det.onnx" => "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+        "pp-ocrv6_medium_rec.onnx" => "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+        _ => return None,
+    })
 }
 
 /// What the thread is doing.
@@ -83,7 +95,8 @@ fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), Strin
     let (dlls, models): (Vec<&String>, Vec<&String>) = lacking.iter().partition(|f| RUNTIME_FILES.contains(&f.as_str()));
     for name in models {
         set(state, State::Running(format!("Downloading {name}")));
-        download(&format!("{MODELS_URL}{name}"), &dir.join(name), min_size(name))?;
+        let want = model_sha256(name).ok_or_else(|| format!("No check value for {name}."))?;
+        download(&format!("{MODELS_URL}{name}"), &dir.join(name), min_size(name), want)?;
     }
     if !dlls.is_empty() {
         set(state, State::Running("Downloading the OCR runtime".to_owned()));
@@ -99,8 +112,7 @@ fn run(dir: &Path, lacking: &[String], state: &Mutex<State>) -> Result<(), Strin
 }
 
 fn runtime(dir: &Path, zip: &Path, tmp: &Path, dlls: &[&String]) -> Result<(), String> {
-    download(RUNTIME_URL, zip, 20_000_000)?;
-    check_hash(zip, RUNTIME_SHA256)?;
+    download(RUNTIME_URL, zip, 20_000_000, RUNTIME_SHA256)?;
     std::fs::create_dir_all(tmp).map_err(|e| format!("Could not make a temp folder: {e}"))?;
     let mut cmd = Command::new(system("tar.exe"));
     cmd.arg("-xf").arg(zip).arg("-C").arg(tmp);
@@ -133,11 +145,11 @@ fn check_hash(file: &Path, want: &str) -> Result<(), String> {
     cmd.arg("-hashfile").arg(file).arg("SHA256");
     quiet(&mut cmd);
     cmd.stdout(Stdio::piped());
-    let out = cmd.output().map_err(|e| format!("Could not start certutil.exe to check the runtime file: {e}"))?;
+    let out = cmd.output().map_err(|e| format!("Could not start certutil.exe to check the download: {e}"))?;
     if out.status.success() && hash_in(&String::from_utf8_lossy(&out.stdout)).is_some_and(|got| got == want) {
         Ok(())
     } else {
-        Err("The downloaded runtime file failed its check and was not used. Try again.".to_owned())
+        Err("A downloaded file failed its check and was not used. Try again.".to_owned())
     }
 }
 
@@ -163,8 +175,8 @@ fn quiet(cmd: &mut Command) {
     let _ = cmd;
 }
 
-/// `url` to `to`, through a `.part` file; fails when the size is under `min`.
-fn download(url: &str, to: &Path, min: u64) -> Result<(), String> {
+/// `url` to `to`, through a `.part` file; fails when the size is under `min` or the SHA-256 is not `sha`.
+fn download(url: &str, to: &Path, min: u64, sha: &str) -> Result<(), String> {
     let part = PathBuf::from(format!("{}.part", to.display()));
     let _ = std::fs::remove_file(&part);
     let mut cmd = Command::new(system("curl.exe"));
@@ -180,6 +192,10 @@ fn download(url: &str, to: &Path, min: u64) -> Result<(), String> {
     if std::fs::metadata(&part).map_or(0, |m| m.len()) < min {
         let _ = std::fs::remove_file(&part);
         return Err(format!("The download of {url} is too small."));
+    }
+    if let Err(e) = check_hash(&part, sha) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
     }
     std::fs::rename(&part, to).map_err(|e| format!("Could not write {}: {e}", to.display()))
 }
@@ -202,5 +218,8 @@ mod tests {
             assert!(min_size(f) > 1, "{f}");
         }
         assert!(min_size("pp-ocrv6_medium_det.onnx") > min_size("pp-ocrv6_small_det.onnx"));
+        for f in ["ppocrv6_dict.txt", "pp-ocrv6_small_det.onnx", "pp-ocrv6_medium_rec.onnx"] {
+            assert!(model_sha256(f).is_some_and(|h| h.len() == 64), "{f}");
+        }
     }
 }
