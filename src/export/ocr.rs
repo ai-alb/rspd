@@ -98,6 +98,23 @@ pub fn find(model: Model, gpu: bool) -> Result<Cfg, String> {
     }
 }
 
+/// `GPU`, `CPU` or `loading models`: what the reader in work (or the last one) runs on.
+pub fn backend() -> &'static str {
+    super::ocr_engine::backend()
+}
+
+/// A reading time for a label: `2.4 s`, `48 s`, `3 min 5 s`.
+pub fn took(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 10 {
+        format!("{:.1} s", d.as_secs_f32())
+    } else if secs < 60 {
+        format!("{secs} s")
+    } else {
+        format!("{} min {} s", secs / 60, secs % 60)
+    }
+}
+
 /// A page is stored under its key (copies share it) and the turn it was read at.
 type Key = (u64, u16);
 

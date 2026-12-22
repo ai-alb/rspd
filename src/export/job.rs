@@ -60,6 +60,8 @@ pub struct Job {
     pub title: &'static str,
     /// Steps counted for each page in `done` / `total` (2 when the text of the pages is read first).
     pub per_page: usize,
+    /// When it started, for the time shown with the progress.
+    pub began: std::time::Instant,
 }
 
 impl Job {
@@ -93,7 +95,7 @@ impl Job {
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total, title, per_page: 1 }
+        Job { rx, done, cancel, total, title, per_page: 1, began: std::time::Instant::now() }
     }
 
     /// Pages finished so far.

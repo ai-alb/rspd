@@ -4,10 +4,11 @@
 //! and export threads.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 use image::RgbImage;
-use oar_ocr::core::config::OrtSessionConfig;
+use oar_ocr::core::config::{OrtExecutionProvider, OrtSessionConfig};
 use oar_ocr::oarocr::{OAROCRBuilder, OAROCR};
 
 use super::ocr_order::{reading_order, Line};
@@ -39,6 +40,18 @@ fn load_runtime(dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("Could not load {} from {}: {e}. The Microsoft Visual C++ runtime may be missing. After installing it, close the app and open it again.", RUNTIME_FILES[0], dir.display()))
 }
 
+/// What the models loaded last run on: 0 not loaded yet, 1 the card, 2 the processor.
+static BACKEND: AtomicU8 = AtomicU8::new(0);
+
+/// The same in words, for the progress labels.
+pub fn backend() -> &'static str {
+    match BACKEND.load(Ordering::Relaxed) {
+        1 => "GPU",
+        2 => "CPU",
+        _ => "loading models",
+    }
+}
+
 /// Models loaded, ready to read pages.
 pub struct Reader {
     engine: OAROCR,
@@ -48,16 +61,22 @@ impl Reader {
     /// Loads the runtime (first time) and the models of one size from `dir`. `gpu`: DirectML first, the processor
     /// when the card cannot be used.
     pub fn new(dir: &Path, small: bool, gpu: bool) -> Result<Self, String> {
+        BACKEND.store(0, Ordering::Relaxed);
         init_runtime(dir)?;
         let w = if small { "small" } else { "medium" };
         let det = dir.join(format!("pp-ocrv6_{w}_det.onnx"));
         let rec = dir.join(format!("pp-ocrv6_{w}_rec.onnx"));
         let dict = dir.join("ppocrv6_dict.txt");
         let mut builder = OAROCRBuilder::new(&det, &rec, &dict);
+        let mut card = false;
         if gpu {
-            builder = builder.ort_session(OrtSessionConfig::auto()).gpu_memory_budget(GPU_BUDGET);
+            // resolved here, as the builder would: what is left in the list is what the models run on
+            let session = OrtSessionConfig::auto().resolve_auto();
+            card = session.get_execution_providers().iter().any(|p| matches!(p, OrtExecutionProvider::DirectML { .. }));
+            builder = builder.ort_session(session).gpu_memory_budget(GPU_BUDGET);
         }
         let engine = builder.build().map_err(|e| format!("The {w} OCR models could not be loaded: {e}"))?;
+        BACKEND.store(if card { 1 } else { 2 }, Ordering::Relaxed);
         Ok(Self { engine })
     }
 

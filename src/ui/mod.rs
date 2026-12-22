@@ -8,6 +8,7 @@ pub mod help;
 pub mod images;
 mod inserter;
 pub mod look;
+mod ocrclock;
 pub mod preview;
 mod pvselect;
 pub mod shell;

@@ -241,13 +241,17 @@ impl App {
             Outcome::Images(saved) => self.images_done(saved),
             Outcome::Read { read, want, secs, cancelled } => {
                 let took = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
+                let on = match ocr::backend() {
+                    b @ ("GPU" | "CPU") if read > 0 => format!(" on the {b}"),
+                    _ => String::new(),
+                };
                 let s = if read == 1 { "" } else { "s" };
                 let text = if cancelled {
-                    format!("OCR stopped after {took}: {read} of {want} pages read. They stay read.")
+                    format!("OCR stopped after {took}{on}: {read} of {want} pages read. They stay read.")
                 } else if want == 0 {
                     "OCR: nothing to read. Every page has text already.".to_owned()
                 } else {
-                    format!("OCR read {read} page{s} in {took}. Select text in the preview; an exported PDF is searchable.")
+                    format!("OCR read {read} page{s} in {took}{on}. Select text in the preview; an exported PDF is searchable.")
                 };
                 self.say(text, false);
             }
@@ -278,7 +282,9 @@ impl App {
                 } else if per > 1 && done == 0 && self.ocr_job.is_some() {
                     "Waiting for OCR to finish (see the top bar)".to_owned()
                 } else if per > 1 {
-                    format!("{} of {} pages (reading text first)", done / per, total / per)
+                    let time = ocr::took(job.began.elapsed());
+                    let on = if done < total / per { format!(" \u{b7} {}", ocr::backend()) } else { String::new() };
+                    format!("{} of {} pages (reading text first) \u{b7} {time}{on}", done / per, total / per)
                 } else {
                     format!("{done} of {total} pages")
                 };

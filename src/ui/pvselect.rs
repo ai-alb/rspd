@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use eframe::egui::{self, pos2, Color32, CursorIcon, Key, Modifiers, Painter, Pos2, Rect, Response, Ui};
 
 use super::chrome;
+use super::ocrclock::Clock;
 use crate::export::ocr;
 use crate::export::textlayer::PageText;
 use crate::model::page::{Page, PageSrc};
@@ -56,6 +57,8 @@ fn lock(m: &Mutex<Job>) -> MutexGuard<'_, Job> {
 pub struct Select {
     found: Shared,
     scan: Shared,
+    /// Time of the reading in `scan`.
+    clock: Clock,
     /// Anchor and caret letter of the selection.
     sel: Option<(usize, usize)>,
     dragging: bool,
@@ -70,7 +73,7 @@ impl Select {
         } else {
             None
         };
-        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), sel: None, dragging: false, why }
+        Self { found: Arc::new(Mutex::new(Job::Idle)), scan: Arc::new(Mutex::new(Job::Idle)), clock: Clock::default(), sel: None, dragging: false, why }
     }
 
     /// Starts reading the words of the page the first time; a page without any goes to the OCR reader. `own` = the turn
@@ -90,8 +93,11 @@ impl Select {
             } else if ocr::busy() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             } else {
-                begin_ocr(ctx, page, own, &self.scan);
+                begin_ocr(ctx, page, own, &self.scan, &self.clock);
             }
+        }
+        if matches!(*lock(&self.scan), Job::Running) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
 
@@ -113,13 +119,13 @@ impl Select {
 
     /// What the OCR reader is doing or did on this page, for the top bar; `true` = the words are read. `None` = the
     /// page was not given to the reader.
-    pub fn scan_status(&self) -> Option<(&'static str, bool)> {
+    pub fn scan_status(&self) -> Option<(String, bool)> {
         match &*lock(&self.scan) {
             Job::Idle => None,
-            Job::Running => Some(("Reading this page\u{2026}", false)),
-            Job::Done(c) if c.is_empty() => Some(("OCR found no words", false)),
-            Job::Done(_) => Some(("Text read (OCR)", true)),
-            Job::Failed(_) => Some(("OCR failed (see side panel)", false)),
+            Job::Running => Some((format!("Reading this page\u{2026}{}", self.clock.label()), false)),
+            Job::Done(c) if c.is_empty() => Some((format!("OCR found no words{}", self.clock.label()), false)),
+            Job::Done(_) => Some((format!("Text read (OCR){}", self.clock.label()), true)),
+            Job::Failed(_) => Some(("OCR failed (see side panel)".to_owned(), false)),
         }
     }
 
@@ -277,7 +283,7 @@ impl Select {
         }
         let (go, below) = chrome::action(ui, panel, y, "Recognize text", "Read the words on this page with the OCR reader, so that they can be selected and copied", !running && !ocr::busy());
         if go {
-            begin_ocr(ctx, page, own, &self.scan);
+            begin_ocr(ctx, page, own, &self.scan, &self.clock);
         }
         below
     }
@@ -464,7 +470,7 @@ fn begin_find(ctx: &egui::Context, page: &Page, job: &Shared) {
 }
 
 /// Starts the OCR reader on the page, with the options the person remembered (Export settings, OCR).
-fn begin_ocr(ctx: &egui::Context, page: &Arc<Page>, own: u16, job: &Shared) {
+fn begin_ocr(ctx: &egui::Context, page: &Arc<Page>, own: u16, job: &Shared, clock: &Clock) {
     let prefs = crate::settings::load();
     let model = if prefs.ocr_medium { ocr::Model::Medium } else { ocr::Model::Small };
     let cfg = match ocr::find(model, !prefs.ocr_cpu) {
@@ -475,9 +481,11 @@ fn begin_ocr(ctx: &egui::Context, page: &Arc<Page>, own: u16, job: &Shared) {
         }
     };
     *lock(job) = Job::Running;
-    let (page, job, again) = (page.clone(), job.clone(), ctx.clone());
+    clock.start();
+    let (page, job, clock, again) = (page.clone(), job.clone(), clock.clone(), ctx.clone());
     std::thread::spawn(move || {
         let answer = crate::guard::run(|| ocr::read_page(&cfg, &page, own));
+        clock.stop();
         *lock(&job) = match answer {
             Ok(Ok((turn, text))) => Job::Done(Arc::new(from_lines(text.as_ref(), turn))),
             Ok(Err(why)) => Job::Failed(why),

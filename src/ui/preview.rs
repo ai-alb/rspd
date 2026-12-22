@@ -104,7 +104,7 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, reading: Option<(usize, usize)>, view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, reading: Option<String>, view: &mut PvView) -> Answer {
     let (item, total) = (&items[index], items.len());
     let screen = ctx.content_rect();
     let page = &item.page;
@@ -193,9 +193,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
 
         let percent = format!("{}%", (zoom_now * 100.0).round() as u32);
         let zoomed = zoom_now > 1.0 + 1e-4;
-        let mut status = select.scan_status().map(|(words, done)| (words.to_owned(), if done { theme::ACCENT_TEXT } else { theme::MUTED }));
-        if let Some((done, all)) = reading {
-            let run = format!("OCR {done} / {all}");
+        let mut status = select.scan_status().map(|(words, done)| (words, if done { theme::ACCENT_TEXT } else { theme::MUTED }));
+        if let Some(run) = reading {
             status = Some(match status {
                 Some((words, colour)) => (format!("{words} \u{b7} {run}"), colour),
                 None => (run, theme::MUTED),

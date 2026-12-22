@@ -59,7 +59,10 @@ impl App {
             self.close_preview();
             return;
         }
-        let reading = self.ocr_job.as_ref().map(|j| (j.done(), j.total.max(1)));
+        let reading = self.ocr_job.as_ref().map(|j| format!("OCR {} / {} \u{b7} {} \u{b7} {}", j.done(), j.total.max(1), crate::export::ocr::took(j.began.elapsed()), crate::export::ocr::backend()));
+        if reading.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
         match preview::show(ctx, &mut self.pv_thumbs, &self.items, i, self.pv_save.is_some(), reading, &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),

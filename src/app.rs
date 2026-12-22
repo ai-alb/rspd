@@ -634,7 +634,7 @@ impl eframe::App for App {
             can_redo: self.history.can_redo(),
             can_clear: !self.adder.busy(),
             can_export: self.can_export(),
-            ocr: self.ocr_job.as_ref().map(|j| toolbar::Reading { done: j.done(), total: j.total.max(1), stopping: j.cancelled() }),
+            ocr: self.ocr_job.as_ref().map(|j| toolbar::Reading { done: j.done(), total: j.total.max(1), stopping: j.cancelled(), time: j.began.elapsed(), backend: crate::export::ocr::backend() }),
             zoom: &mut self.zoom,
             range: &mut self.range,
         };

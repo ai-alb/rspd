@@ -32,6 +32,10 @@ pub struct Reading {
     pub total: usize,
     /// Stop was pressed; the page in work is finished first.
     pub stopping: bool,
+    /// Since the run began.
+    pub time: std::time::Duration,
+    /// `GPU`, `CPU` or `loading models`.
+    pub backend: &'static str,
 }
 
 /// The "Pages: 3-7, 10" box of the Select menu.
@@ -77,16 +81,19 @@ fn separator(ui: &mut egui::Ui) {
 
 /// The progress bar of the OCR run, with the pages done in it.
 fn progress(ui: &mut egui::Ui, r: Reading) {
-    let (rect, response) = ui.allocate_exact_size(vec2(120.0, 22.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(260.0, 22.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 6.0, theme::SURF2);
     let share = (r.done as f32 / r.total.max(1) as f32).min(1.0);
     let filled = egui::Rect::from_min_size(rect.min, vec2(rect.width() * share, rect.height()));
     painter.rect_filled(filled, 6.0, theme::mix(theme::ACCENT, theme::SURF2, 0.55));
     painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-    let text = if r.stopping { "Stopping\u{2026}".to_owned() } else { format!("OCR {} / {}", r.done, r.total) };
-    painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, theme::semibold(12.0), theme::TEXT);
-    response.on_hover_text(format!("Reading text: {} of {} pages done", r.done, r.total));
+    let time = crate::export::ocr::took(r.time);
+    let head = if r.stopping { "Stopping\u{2026}".to_owned() } else { format!("OCR {} / {}", r.done, r.total) };
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("{head} \u{b7} {time} \u{b7} {}", r.backend), theme::semibold(12.0), theme::TEXT);
+    response.on_hover_text(format!("Reading text: {} of {} pages done. {time} so far. Runs on: {}", r.done, r.total, r.backend));
+    // the time runs on between pages
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
 }
 
 pub fn show(ui: &mut egui::Ui, bar: Bar<'_>) -> BarAction {
