@@ -6,13 +6,14 @@
 //! - everything else is decoded and stored lossless (Flate), alpha as a soft mask.
 
 
-use image::DynamicImage;
+use image::{ColorType, DynamicImage};
 use pdf_writer::types::Predictor;
 use pdf_writer::{Filter, Finish, Name, Ref};
 
 use super::sink::Sink;
 
 use super::copier::Alloc;
+use super::imgicc;
 use super::pdf::Mode;
 use crate::io::imghead::{ImgInfo, ImgKind};
 
@@ -44,17 +45,14 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
         ImgKind::Jpeg => {
             if let (Some(sof), Some(turn)) = (jpeg_sof(data), exif_turn(info.orient)) {
                 if matches!(sof.comps, 1 | 3 | 4) && sof.precision == 8 {
+                    let icc = imgicc::write(out, alloc, data, sof.comps);
                     let id = alloc.next();
                     let mut x = out.image_xobject(id, data);
                     x.width(sof.w as i32).height(sof.h as i32).bits_per_component(8);
-                    match sof.comps {
-                        1 => x.color_space().device_gray(),
-                        3 => x.color_space().device_rgb(),
-                        _ => {
-                            x.color_space().device_cmyk();
-                            // CMYK JPEGs store inverted values (what pdf-lib does for every 4 component JPEG)
-                            x.decode([1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
-                        }
+                    imgicc::set_space(&mut x, sof.comps, icc);
+                    // Adobe programs store CMYK inverted and say so with their marker (R93)
+                    if sof.comps == 4 && imgicc::adobe_marker(data) {
+                        x.decode([1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
                     }
                     x.filter(Filter::DctDecode);
                     x.finish();
@@ -65,16 +63,23 @@ pub fn embed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo,
         ImgKind::Png => {
             // R54: the zlib data must inflate to what the header says, else the decode path gives the error text
             if let (Some(p), Some(turn)) = (png_pass(data).filter(idat_ok), exif_turn(info.orient)) {
+                // a palette keeps its plain RGB base
+                let comps = match p.color {
+                    0 => 1,
+                    2 => 3,
+                    _ => 0,
+                };
+                let icc = imgicc::write(out, alloc, data, comps);
                 let id = alloc.next();
                 let mut x = out.image_xobject(id, &p.idat);
                 x.width(p.w as i32).height(p.h as i32).bits_per_component(i32::from(p.depth));
                 let colors = match p.color {
                     0 => {
-                        x.color_space().device_gray();
+                        imgicc::set_space(&mut x, 1, icc);
                         1
                     }
                     2 => {
-                        x.color_space().device_rgb();
+                        imgicc::set_space(&mut x, 3, icc);
                         3
                     }
                     _ => {
@@ -118,14 +123,12 @@ fn shrunk(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mo
     if mode == Mode::Original && jpeg.len() >= data.len() {
         return Ok(None);
     }
+    let comps = if grey { 1 } else { 3 };
+    let icc = imgicc::write(out, alloc, data, comps);
     let id = alloc.next();
     let mut x = out.image_xobject(id, &jpeg);
     x.width(nw as i32).height(nh as i32).bits_per_component(8);
-    if grey {
-        x.color_space().device_gray();
-    } else {
-        x.color_space().device_rgb();
-    }
+    imgicc::set_space(&mut x, comps, icc);
     x.filter(Filter::DctDecode);
     x.finish();
     Ok(Some(Img { id, w: nw, h: nh, turn: 0, lw: w, lh: h }))
@@ -134,21 +137,30 @@ fn shrunk(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, mo
 /// `Compressed JPEG` mode (html `canvasBytes` with white): decode, turn upright, transparent parts over white,
 /// encode as an RGB JPEG of `quality`.
 fn recompressed(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo, quality: u8) -> Result<Img, String> {
-    store_jpeg(out, alloc, upright(data, info)?, quality, None)
+    store_jpeg(out, alloc, data, upright(data, info)?, quality, None)
 }
 
 /// The picture decoded and turned upright by the turn of `info`, the same one the screen and the image export use (R97).
 fn upright(data: &[u8], info: &ImgInfo) -> Result<DynamicImage, String> {
     // AVIF: own decoder, its `irot` / `imir` turn is applied inside (`info.orient` is 1)
     let img = crate::io::decode::load(data).map_err(|e| e.to_string())?;
-    Ok(crate::io::orient::apply(img, info.orient))
+    let img = crate::io::orient::apply(img, info.orient);
+    // the JPEG decoder gives RGB for a grey file too: one channel again (R92)
+    if info.kind == ImgKind::Jpeg && jpeg_sof(data).is_some_and(|sof| sof.comps == 1) {
+        return Ok(DynamicImage::ImageLuma8(img.into_luma8()));
+    }
+    Ok(img)
 }
 
-/// `img` (already upright) as an RGB JPEG of `quality`, transparent parts over white.
-fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality: u8, cap: Cap<'_>) -> Result<Img, String> {
+/// `img` (already upright) as a JPEG of `quality`, grey or RGB, transparent parts over white.
+fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], img: DynamicImage, quality: u8, cap: Cap<'_>) -> Result<Img, String> {
     let (w, h) = (img.width(), img.height());
     // an opaque picture needs no alpha pass (R23: no RGBA copy, 4 bytes a pixel less at the peak)
-    let rgb: Vec<u8> = if img.color().has_alpha() {
+    let grey = img.color() == ColorType::L8;
+    let comps: u8 = if grey { 1 } else { 3 };
+    let rgb: Vec<u8> = if grey {
+        img.into_luma8().into_raw()
+    } else if img.color().has_alpha() {
         let rgba = img.to_rgba8();
         drop(img);
         let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
@@ -164,17 +176,18 @@ fn store_jpeg(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage, quality:
     };
     // I16: the dpi cap, the page box stays made from the full size (`lw`, `lh`)
     let (rgb, nw, nh) = match cap.and_then(|c| c(w, h)) {
-        Some((nw, nh)) => match super::shrink::area_down(&rgb, 3, w as usize, h as usize, nw as usize, nh as usize) {
+        Some((nw, nh)) => match super::shrink::area_down(&rgb, usize::from(comps), w as usize, h as usize, nw as usize, nh as usize) {
             Some(small) => (small, nw, nh),
             None => (rgb, w, h),
         },
         None => (rgb, w, h),
     };
-    let jpeg = super::jpegenc::encode_rgb(&rgb, nw, nh, quality)?;
+    let jpeg = if grey { super::jpegenc::encode_gray(&rgb, nw, nh, quality)? } else { super::jpegenc::encode_rgb(&rgb, nw, nh, quality)? };
+    let icc = imgicc::write(out, alloc, data, comps);
     let id = alloc.next();
     let mut x = out.image_xobject(id, &jpeg);
     x.width(nw as i32).height(nh as i32).bits_per_component(8);
-    x.color_space().device_rgb();
+    imgicc::set_space(&mut x, comps, icc);
     x.filter(Filter::DctDecode);
     x.finish();
     Ok(Img { id, w: nw, h: nh, turn: 0, lw: w, lh: h })
@@ -215,11 +228,11 @@ pub(super) fn flate(d: &[u8]) -> Vec<u8> {
 
 /// Decode, turn upright, store lossless.
 fn decoded(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], info: &ImgInfo) -> Result<Img, String> {
-    store_decoded(out, alloc, upright(data, info)?)
+    store_decoded(out, alloc, data, upright(data, info)?)
 }
 
 /// `img` (already upright) stored lossless; an alpha channel becomes a soft mask.
-fn store_decoded(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage) -> Result<Img, String> {
+fn store_decoded(out: &mut Sink<'_>, alloc: &mut Alloc, data: &[u8], img: DynamicImage) -> Result<Img, String> {
     let (w, h) = (img.width(), img.height());
     let gray = !img.color().has_color();
     // split colour and alpha; an alpha that is 255 everywhere is dropped
@@ -264,15 +277,13 @@ fn store_decoded(out: &mut Sink<'_>, alloc: &mut Alloc, img: DynamicImage) -> Re
         m.finish();
         id
     });
+    let comps = if gray { 1 } else { 3 };
+    let icc = imgicc::write(out, alloc, data, comps);
     let id = alloc.next();
     let body = flate(&pixels);
     let mut x = out.image_xobject(id, &body);
     x.width(w as i32).height(h as i32).bits_per_component(8);
-    if gray {
-        x.color_space().device_gray();
-    } else {
-        x.color_space().device_rgb();
-    }
+    imgicc::set_space(&mut x, comps, icc);
     x.filter(Filter::FlateDecode);
     if let Some(m) = mask {
         x.s_mask(m);

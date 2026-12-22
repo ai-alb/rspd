@@ -5,7 +5,7 @@
 
 use std::io::{self, Write};
 
-use pdf_writer::writers::{Catalog, DocumentInfo, ImageXObject, Page, Pages};
+use pdf_writer::writers::{Catalog, DocumentInfo, IccProfile, ImageXObject, Page, Pages};
 use pdf_writer::{Chunk, Obj, Ref, Stream};
 
 /// Buffer size at which the written objects go to the file (1 GiB: 32 GB RAM, small exports touch the disk once).
@@ -84,6 +84,11 @@ impl<'w> Sink<'w> {
     pub fn image_xobject<'a>(&'a mut self, id: Ref, samples: &'a [u8]) -> ImageXObject<'a> {
         self.mark(id);
         self.chunk.image_xobject(id, samples)
+    }
+
+    pub fn icc_profile<'a>(&'a mut self, id: Ref, data: &'a [u8]) -> IccProfile<'a> {
+        self.mark(id);
+        self.chunk.icc_profile(id, data)
     }
 
     pub fn page(&mut self, id: Ref) -> Page<'_> {

@@ -5,6 +5,7 @@ pub mod forms;
 pub mod imgest;
 pub mod imgfacts;
 pub mod imgjob;
+pub mod imgicc;
 pub mod imgpage;
 mod pngcheck;
 pub mod imgs;
