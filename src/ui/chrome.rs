@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
-use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder};
+use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use super::glyph::{self, Glyph};
 use super::look::{self, Role};
@@ -194,7 +194,7 @@ pub struct Strip<'a> {
     pub can_out: bool,
     pub can_in: bool,
     pub can_fit: bool,
-    /// The side panel slides away from a zoomed page; `None` = no side panel (narrow window), no choice shown.
+    /// The side panel and this bar slide away from a zoomed page; `None` = no choice shown.
     pub autohide: Option<bool>,
 }
 
@@ -230,17 +230,23 @@ pub fn strip(ui: &mut Ui, z: &Zones, s: &Strip) -> Option<StripAct> {
     if ghost(ui, at(fit_x, fw), Some(Glyph::Fit), "Fit", "Fit the page to the window (0 key)", s.can_fit) {
         out = Some(StripAct::Fit);
     }
-    // the two panel choices, left of the zoom buttons
+    // the two panel choices, left of the zoom buttons: one small button each, the chosen one filled
     let mut right = minus_x;
     if let Some(on) = s.autohide {
-        let items = [("Keep panel", "The side panel always stays"), ("Auto-hide panel", "The side panel slides away when the zoomed page reaches it, and comes back when it no longer does")];
-        // as `look::segmented` sizes itself: 26 per label, 2 between, 3 around
-        let w = items.iter().map(|(t, _)| text_w(ui, t, theme::semibold(13.76)) + 26.0).sum::<f32>() + 8.0;
-        right = minus_x - 16.0 - w;
-        let rect = Rect::from_min_size(pos2(right, cy - 19.0), vec2(w, 38.0));
-        let picked = ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| look::segmented(ui, &items, usize::from(on))).inner;
-        if let Some(i) = picked {
-            out = Some(StripAct::AutoHide(i == 1));
+        right -= 10.0;
+        for (hide, label, tip) in [(true, "Auto-hide", "The side panel and this bar slide away when the zoomed page reaches them. Move the pointer to the bottom edge to get the bar back"), (false, "Keep", "The side panel and this bar always stay")] {
+            let w = text_w(ui, label, theme::regular(12.0)) + 18.0;
+            right -= w + 4.0;
+            let rect = at(right, w);
+            let response = ui.interact(rect, ui.make_persistent_id(("panels", label)), Sense::click());
+            let (fill, line) = if on == hide { (theme::ACCENT, theme::ACCENT) } else if response.hovered() { (theme::SURF4, theme::ACCENT_TEXT) } else { (theme::SURF3, theme::EDGE) };
+            let colour = if on == hide { Color32::WHITE } else { theme::TEXT };
+            ui.painter().rect(rect, 7.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, theme::regular(12.0), colour);
+            if response.clicked() {
+                out = Some(StripAct::AutoHide(hide));
+            }
+            response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
         }
     }
     let painter = ui.painter();

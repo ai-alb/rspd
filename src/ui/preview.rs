@@ -124,10 +124,17 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     let reaches = |v: &PvView, on: bool| on && edge.is_some_and(|e| fit.center().x + v.pan.x + fit.width() * v.zoom / 2.0 > e + 0.5);
     let hide = reaches(view, *autohide);
     let slid = ctx.animate_bool_with_time(Id::unique("preview panel slide"), hide, SLIDE);
-    let panel = zones.panel.filter(|_| slid < 1.0).map(|p| p.translate(vec2(slid * p.width(), 0.0)));
+    // the bottom bar goes the same way, and is back while the pointer is where it was
+    let low = |v: &PvView, on: bool| on && fit.center().y + v.pan.y + fit.height() * v.zoom / 2.0 > zones.strip.top() + 0.5;
+    let near = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y >= zones.strip.top());
+    let sink = low(view, *autohide) && !near;
+    let sunk = ctx.animate_bool_with_time(Id::unique("preview strip slide"), sink, SLIDE);
+    let strip = zones.strip.translate(vec2(0.0, sunk * zones.strip.height()));
+    let bottom = strip.top();
+    let panel = zones.panel.filter(|_| slid < 1.0).map(|p| Rect::from_min_max(p.min, egui::pos2(p.right(), bottom)).translate(vec2(slid * p.width(), 0.0)));
     let right = zones.panel.map_or(room.right(), |p| p.left() + slid * p.width());
-    let area = Rect::from_min_max(room.min, egui::pos2(right, room.bottom()));
-    let zones = chrome::Zones { panel, area, ..zones };
+    let area = Rect::from_min_max(room.min, egui::pos2(right, bottom));
+    let zones = chrome::Zones { panel, area, strip, ..zones };
 
     // zoom from the wheel and pinch (over the page only) and the keys + - 0
     let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
@@ -149,7 +156,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     }
     clamp_pan(view, fit, area);
     // this frame's zoom changed the answer: draw again so the panel starts to move
-    if reaches(view, *autohide) != hide {
+    if reaches(view, *autohide) != hide || (!near && low(view, *autohide) != sink) {
         ctx.request_repaint();
     }
     let image = Rect::from_center_size(fit.center() + view.pan, fit.size() * view.zoom);
@@ -227,7 +234,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
             (false, true) => "Drag over text to select it, Ctrl+C copies. Wheel or + / - zooms. Left / Right: other page. Esc closes.",
             (false, false) => "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes.",
         };
-        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, autohide: edge.map(|_| *autohide) };
+        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, autohide: Some(*autohide) };
         match chrome::strip(ui, &zones, &strip) {
             Some(StripAct::Out) => button_zoom = 1.0 / STEP,
             Some(StripAct::In) => button_zoom = STEP,
