@@ -206,7 +206,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
                     (Some(t), None) => t.get(page, *own).and_then(|pt| {
-                        let c = src_page.crop_box();
+                        let c = src_page.intersected_crop_box();
                         let turn = (place::degrees(src_page.rotation()) + i32::from(*own)).rem_euclid(360) as u32;
                         let geo = Geometry { x: c.x0 as f32, y: c.y0 as f32, w: (c.x1 - c.x0) as f32, h: (c.y1 - c.y0) as f32, rotate: turn, px_w: pt.px_w, px_h: pt.px_h };
                         text_stream(&mut out, &mut alloc, &mut font, &pt, &geo)
