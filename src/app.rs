@@ -63,6 +63,8 @@ pub struct App {
     /// The help window is open.
     help: bool,
     idinfo: Option<idinfo::IdInfo>,
+    /// Identifying info that PDF exports leave out (`inspect::bit`); not saved.
+    remove: u8,
     help_ui: help::HelpState,
     /// Shortcut keys, and what `keys.txt` holds now.
     keys: KeyMap,
@@ -128,6 +130,7 @@ impl App {
             password: None,
             help: false,
             idinfo: None,
+            remove: 0,
             help_ui: help::HelpState::default(),
             keys_saved: keys.clone(),
             keys,
@@ -483,6 +486,7 @@ impl App {
         if a.clear {
             self.history.record(&self.items);
             self.items.clear();
+            self.remove = 0;
             self.anchor = None;
             self.mouse = Mouse::default();
             self.thumbs.clear();

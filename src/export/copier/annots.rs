@@ -11,6 +11,7 @@ use pdf_writer::{Name, Ref};
 
 use super::{Copier, MAX_ANNOTS, MAX_QUADS};
 use crate::export::forms::{self, Forms};
+use crate::export::inspect;
 use crate::export::pdf::Left;
 use crate::export::place::Place;
 use crate::export::sink::Sink;
@@ -71,6 +72,10 @@ impl<'a> Copier<'a> {
                 continue;
             }
             if &*kind == b"Widget" {
+                let which = if forms::signed(self.pdf, &dict) { inspect::SIGNATURE } else { inspect::FORM };
+                if self.removes(which) {
+                    continue;
+                }
                 match from {
                     Some(f) => widgets.push((f, dict)),
                     // a widget that is no object of its own cannot be part of a field
@@ -80,6 +85,9 @@ impl<'a> Copier<'a> {
             }
             if !NOTES.iter().any(|n| *n == &*kind) {
                 left.notes += 1;
+                continue;
+            }
+            if self.removes(if &*kind == b"FileAttachment" { inspect::ATTACHED } else { inspect::COMMENT }) {
                 continue;
             }
             let popup = &*kind == b"Popup";

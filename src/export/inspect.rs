@@ -15,14 +15,21 @@ const MAX_TEXT: usize = 200;
 
 /// The kinds, in the order they are shown.
 pub const KINDS: [&str; 8] = ["Document info", "Picture data", "Comments", "Attached files", "Form answers", "Signatures", "Hidden layers", "File paths in links"];
-const DOC: usize = 0;
-const PICTURE: usize = 1;
-const COMMENT: usize = 2;
-const ATTACHED: usize = 3;
-const FORM: usize = 4;
-const SIGNATURE: usize = 5;
-const LAYER: usize = 6;
-const LINK: usize = 7;
+pub const DOC: usize = 0;
+pub const PICTURE: usize = 1;
+pub const COMMENT: usize = 2;
+pub const ATTACHED: usize = 3;
+pub const FORM: usize = 4;
+pub const SIGNATURE: usize = 5;
+pub const LAYER: usize = 6;
+pub const LINK: usize = 7;
+/// Every kind a PDF export can leave out: all but hidden layers.
+pub const EVERYTHING: u8 = !bit(LAYER);
+
+/// The place of `kind` in a set of kinds to remove.
+pub const fn bit(kind: usize) -> u8 {
+    1 << kind
+}
 
 pub struct Row {
     /// Index into `KINDS`.

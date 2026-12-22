@@ -20,6 +20,7 @@ use super::place::{degrees, Place};
 use super::shrink::{self, Shrink};
 use super::textlayer::FONT_NAME;
 
+use super::inspect;
 use super::links::{dest_of, write_dest, Dest, Names, Targets};
 use super::outline;
 use super::sink::Sink;
@@ -65,8 +66,8 @@ pub struct Copier<'a> {
     unreadable: usize,
     /// I14: shrink the picture of scan pages (`None` = copy every stream as it is).
     shrink: Option<Shrink>,
-    /// "Remove all document info": private keys and picture data are left out.
-    clean: bool,
+    /// Kinds of identifying info left out (`inspect::bit`).
+    remove: u8,
     /// I14: picture object -> size in points of the biggest place a scan page draws it at (the sharpest need wins).
     sized: HashMap<(u32, i32), (f64, f64)>,
     /// I14: pictures that a page other than a scan page can draw: kept at full size.
@@ -89,8 +90,8 @@ impl Alloc {
 }
 
 impl<'a> Copier<'a> {
-    pub fn new(pdf: &'a Pdf, source_id: u64, shrink: Option<Shrink>, clean: bool) -> Self {
-        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, shrink, clean, sized: HashMap::new(), blocked: Default::default() }
+    pub fn new(pdf: &'a Pdf, source_id: u64, shrink: Option<Shrink>, remove: u8) -> Self {
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, shrink, remove, sized: HashMap::new(), blocked: Default::default() }
     }
 
     pub fn pdf(&self) -> &'a Pdf {
@@ -136,6 +137,14 @@ impl<'a> Copier<'a> {
                     continue;
                 }
             };
+            // a link to a file on somebody's computer carries its path
+            if self.removes(inspect::LINK) && match &go {
+                Go::Uri(u) => u.starts_with(b"file:"),
+                Go::Remote(_) => true,
+                Go::Page(_) => false,
+            } {
+                continue;
+            }
             let to_page = match &go {
                 Go::Page(d) => match targets.get(self.source_id, d.page) {
                     Some(r) => Some(r),
@@ -477,13 +486,17 @@ impl<'a> Copier<'a> {
         }
     }
 
+    fn removes(&self, kind: usize) -> bool {
+        self.remove & inspect::bit(kind) != 0
+    }
+
     /// A key that holds data about the file or its making, not about how it looks.
     fn private(&self, key: &[u8]) -> bool {
-        self.clean && matches!(key, b"Metadata" | b"PieceInfo" | b"LastModified")
+        (self.removes(inspect::DOC) || self.removes(inspect::PICTURE)) && matches!(key, b"Metadata" | b"PieceInfo" | b"LastModified")
     }
 
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref, key: (u32, i32)) {
-        let data = if self.clean && only_dct(s.dict()) { Cow::Owned(super::clean::jpeg(&s.raw_data(), 0)) } else { s.raw_data() };
+        let data = if self.removes(inspect::PICTURE) && only_dct(s.dict()) { Cow::Owned(super::clean::jpeg(&s.raw_data(), 0)) } else { s.raw_data() };
         // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
         let plan = self.shrink.zip(self.sized.get(&key).copied()).filter(|_| !self.blocked.contains(&key));
         if let Some((cfg, (w_pt, h_pt))) = plan {
