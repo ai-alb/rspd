@@ -1,6 +1,5 @@
 //! Comments and drawings of a source page (R81): every annotation that is not a link (`Copier::links` has those) is
-//! carried to the output page. On a page that is resized, straightened or cropped it moves with the page. An export with
-//! cannot be carried and says how many were left out.
+//! carried to the output page. On a page that is resized, straightened or cropped it moves with the page. What cannot be carried is left out and counted.
 //! Media annotations (sound, film, 3D) are not carried and are counted. Form widgets go to `forms`; a signed signature
 //! stays as a picture (`Stamp`), because a rewritten file cannot keep it valid.
 
