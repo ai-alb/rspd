@@ -46,6 +46,8 @@ pub struct Out {
     pub measure: bool,
     /// The button that downloads the text files.
     pub fetch: bool,
+    /// The button that lists identifying info.
+    pub inspect: bool,
 }
 
 /// Whether the text option can be used.
@@ -131,7 +133,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
     let width = 560.0_f32.min(screen.width() - 24.0).max(320.0);
     let left = at.left().min(screen.right() - width - 12.0).max(12.0);
     let room = (at.top() - 8.0 - 130.0).max(160.0);
-    let mut out = Out { close: false, measure: false, fetch: false };
+    let mut out = Out { close: false, measure: false, fetch: false, inspect: false };
     let shown = egui::Area::new(egui::Id::unique("export settings popover"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
@@ -154,7 +156,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     if prefs.bar_images {
                         out.measure = pictures(ui, prefs, name, info);
                     } else {
-                        out.fetch = pdf(ui, prefs, text);
+                        out.fetch = pdf(ui, prefs, text, &mut out.inspect);
                     }
                 });
                 ui.add_space(14.0);
@@ -208,7 +210,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
 }
 
 /// PDF mode. Pages from PDFs keep their own size; these apply to picture pages.
-fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
+fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState, inspect: &mut bool) -> bool {
     let mut first = true;
     let mut fetch = false;
     muted(ui, "Size, orientation and margin apply to pictures. Pages from PDFs keep their size unless you resize them below.");
@@ -291,6 +293,10 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     }
 
     heading(ui, &mut first, "Document info");
+    if look::dialog_button(ui, Role::Secondary, "Show identifying info", "List what your files tell about who they came from") {
+        *inspect = true;
+    }
+    ui.add_space(6.0);
     look::check(ui, &mut prefs.meta_strip, "Remove all document info", "The file gets no title, author, subject, keywords or program name. Location, camera and dates are taken out of JPEG pictures");
     ui.add_space(6.0);
     ui.add_enabled_ui(!prefs.meta_strip, |ui| {

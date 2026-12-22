@@ -5,6 +5,7 @@ pub mod expopts;
 pub mod glyph;
 pub mod grid;
 pub mod help;
+pub mod idinfo;
 pub mod images;
 mod inserter;
 pub mod look;

@@ -43,8 +43,11 @@ impl App {
         if out.measure {
             self.start_measure(ctx);
         }
-        if out.close {
+        if out.close || out.inspect {
             self.close_xopts();
+        }
+        if out.inspect {
+            self.open_idinfo(ctx);
         }
     }
 
