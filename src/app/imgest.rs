@@ -194,7 +194,7 @@ impl App {
         if jobs.is_empty() {
             return;
         }
-        let settings = Settings { format, dpi, quality, scrub: false };
+        let settings = Settings { format, dpi, quality };
         let done = Arc::new(AtomicUsize::new(0));
         let (tx, rx) = channel();
         let (flag, count, again) = (est.stop.clone(), done.clone(), ctx.clone());

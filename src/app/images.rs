@@ -73,16 +73,16 @@ impl App {
             return;
         }
         let base = names::file_name(&ask.name);
-        let settings = Settings { format: ask.format, dpi: ask.dpi, quality: ask.quality.round().clamp(1.0, 100.0) as u8, scrub: self.scrubs_pictures() };
         let mut files: Vec<String> = items
             .iter()
             .enumerate()
             .map(|(i, (page, own))| {
                 let src = page.source().map_or("", |s| stem(&s.name));
-                imgs::image_name(&ask.pattern, &base, i, n, src, page.page_no(), render::ext_of(page, *own, &settings))
+                imgs::image_name(&ask.pattern, &base, i, n, src, page.page_no(), render::ext_of(page, *own, ask.format))
             })
             .collect();
         imgs::unique(&mut files);
+        let settings = Settings { format: ask.format, dpi: ask.dpi, quality: ask.quality.round().clamp(1.0, 100.0) as u8 };
         // one picture in a ZIP makes no sense: it goes into a folder (html saves a single image as a plain file)
         let zip = ask.zip && n > 1;
         let dir = items.iter().find_map(|(page, _)| page.source()).and_then(|s| s.path.parent().map(PathBuf::from));

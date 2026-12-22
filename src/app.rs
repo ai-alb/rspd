@@ -28,7 +28,6 @@ mod blank;
 mod estimate;
 mod export;
 mod expopts;
-mod idinfo;
 mod images;
 mod leave;
 mod imgest;
@@ -62,9 +61,6 @@ pub struct App {
     password: Option<(PasswordAsk, Sender<Option<String>>)>,
     /// The help window is open.
     help: bool,
-    idinfo: Option<idinfo::IdInfo>,
-    /// Identifying info that PDF exports leave out (`inspect::bit`); not saved.
-    remove: u8,
     help_ui: help::HelpState,
     /// Shortcut keys, and what `keys.txt` holds now.
     keys: KeyMap,
@@ -129,8 +125,6 @@ impl App {
             status: Status::default(),
             password: None,
             help: false,
-            idinfo: None,
-            remove: 0,
             help_ui: help::HelpState::default(),
             keys_saved: keys.clone(),
             keys,
@@ -318,7 +312,7 @@ impl App {
             self.zoom = (self.zoom - 10.0).max(grid::ZOOM_MIN);
         }
         // an open menu has the keys too (its Esc closes it, html: Esc clears the selection only with no menu open)
-        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.idinfo.is_some() || self.export.is_some() || self.split.is_some() || self.xopts || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
+        if ctx.egui_wants_keyboard_input() || self.password.is_some() || self.help || self.export.is_some() || self.split.is_some() || self.xopts || self.scan.is_some() || self.preview.is_some() || self.leave == leave::Leave::Asking || egui::Popup::is_any_open(ctx) {
             return;
         }
         let k = ui.input(|i| {
@@ -486,7 +480,6 @@ impl App {
         if a.clear {
             self.history.record(&self.items);
             self.items.clear();
-            self.remove = 0;
             self.anchor = None;
             self.mouse = Mouse::default();
             self.thumbs.clear();
@@ -722,7 +715,6 @@ impl eframe::App for App {
         }
         self.show_split(&ctx);
         self.show_xopts(&ctx);
-        self.show_idinfo(&ctx);
         self.show_preview(&ctx);
         self.export_overlay(&ctx);
         self.scan_overlay(&ctx);

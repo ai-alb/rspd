@@ -4,7 +4,6 @@
 
 use eframe::egui;
 
-use crate::export::inspect;
 use super::App;
 use crate::export::ocr;
 use crate::export::ocr_fetch::{Fetch, State};
@@ -44,11 +43,8 @@ impl App {
         if out.measure {
             self.start_measure(ctx);
         }
-        if out.close || out.inspect {
+        if out.close {
             self.close_xopts();
-        }
-        if out.inspect {
-            self.open_idinfo(ctx);
         }
     }
 
@@ -87,21 +83,12 @@ impl App {
         }
     }
 
-    /// Picture data (GPS, camera, dates) is left out of exports.
-    pub(super) fn scrubs_pictures(&self) -> bool {
-        self.prefs.meta_strip || self.remove & inspect::bit(inspect::PICTURE) != 0
-    }
-
     /// The options for the export that starts now (html `readOpts`, read once). The title is set per file by the job.
     pub(super) fn pdf_options(&self) -> Options {
         let p = &self.prefs;
-        let mut remove = self.remove;
-        if p.meta_strip {
-            remove |= inspect::bit(inspect::DOC) | inspect::bit(inspect::PICTURE);
-        }
-        Options { remove, target: u64::from(p.pdf_target) * 1000, size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit,
+        Options { target: u64::from(p.pdf_target) * 1000, size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit,
             shrink: (p.pdf_shrink > 0).then(|| crate::export::shrink::Shrink { dpi: p.pdf_shrink, quality: p.shrink_quality.round().clamp(50.0, 100.0) as u8, text: p.shrink_text }),
-            meta: Meta { title: clean(&p.meta_title), author: clean(&p.meta_author), subject: clean(&p.meta_subject), keywords: clean(&p.meta_keywords), strip: remove & inspect::bit(inspect::DOC) != 0 },
+            meta: Meta { title: clean(&p.meta_title), author: clean(&p.meta_author), subject: clean(&p.meta_subject), keywords: clean(&p.meta_keywords), strip: p.meta_strip },
             ..Options::default()
         }
     }

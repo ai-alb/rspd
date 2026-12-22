@@ -1,14 +1,11 @@
-pub mod clean;
 pub mod copier;
 pub mod estimate;
-mod exif;
 pub mod fit;
 pub mod forms;
 pub mod imgest;
 pub mod imgfacts;
 pub mod imgjob;
 pub mod imgpage;
-pub mod inspect;
 mod pngcheck;
 pub mod imgs;
 pub mod jpegenc;
