@@ -245,24 +245,16 @@ impl Select {
         (selecting, over)
     }
 
-    /// The part of the side panel for the text: what to do, the selection, the Copy and Recognize buttons. `y` = where it
-    /// starts.
+    /// The part of the side panel for a page without words: why, and the Recognize button. `y` = where it starts.
     pub fn panel(&mut self, ui: &mut Ui, ctx: &egui::Context, panel: Rect, y: f32, page: &Arc<Page>, own: u16) -> f32 {
         let painter = ui.painter().clone();
+        // words to select: nothing to say here (user s161d); the bottom strip has the hint, Ctrl+C copies
+        if self.why.is_none() && self.text().is_some() {
+            return y;
+        }
         let mut y = chrome::section(&painter, panel, y, "TEXT");
         if let Some(why) = self.why {
             return chrome::note(&painter, panel, y, why);
-        }
-        if let Some(chs) = self.text() {
-            y = chrome::note(&painter, panel, y, "Drag over the text to select it. Double click a word, triple click a line. Ctrl+A selects all, Ctrl+C copies.");
-            let have = self.selected(&chs);
-            let size = have.as_ref().map_or_else(|| "Nothing yet".to_owned(), |t| format!("{} characters", t.chars().count()));
-            y = chrome::row(&painter, panel, y, "Selected", &size, None);
-            let (clicked, below) = chrome::action(ui, panel, y + 4.0, "Copy text", "Copy the selected text (Ctrl+C)", have.is_some());
-            if let (true, Some(t)) = (clicked, have) {
-                ctx.copy_text(t);
-            }
-            return below;
         }
         if matches!(*lock(&self.found), Job::Running) {
             return chrome::note(&painter, panel, y, "Reading the text of this page\u{2026}");

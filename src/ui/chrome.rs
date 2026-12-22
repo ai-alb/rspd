@@ -233,18 +233,6 @@ pub fn strip(ui: &mut Ui, z: &Zones, s: &Strip) -> Option<StripAct> {
     out
 }
 
-/// Title and one line under it, at the top of the side panel. Returns the y where the contents start.
-pub fn panel_head(painter: &Painter, panel: Rect, title: &str, sub: &str) -> f32 {
-    let x = panel.left() + 16.0;
-    painter.text(pos2(x, panel.top() + 16.0), Align2::LEFT_TOP, title, theme::semibold(16.0), theme::TEXT);
-    let g = painter.layout(sub.to_owned(), theme::regular(12.5), theme::MUTED, panel.width() - 32.0);
-    let y = panel.top() + 42.0;
-    let below = y + g.size().y + 14.0;
-    painter.galley(pos2(x, y), g, theme::MUTED);
-    painter.line_segment([pos2(panel.left() + 16.0, below), pos2(panel.right() - 16.0, below)], Stroke::new(1.0, theme::LINE));
-    below + 10.0
-}
-
 /// A small heading over a group of rows. Returns the next y.
 pub fn section(painter: &Painter, panel: Rect, y: f32, title: &str) -> f32 {
     painter.text(pos2(panel.left() + 16.0, y + 6.0), Align2::LEFT_TOP, title, theme::semibold(11.0), theme::MUTED);

@@ -54,14 +54,20 @@ const MARGIN: f32 = 28.0;
 /// What the side panel shows while no tool is open: the facts of the page and what was changed on it.
 fn page_panel(painter: &egui::Painter, panel: Rect, item: &Item, pw: f32, ph: f32) -> f32 {
     let page = &item.page;
-    let mut y = chrome::panel_head(painter, panel, "This page", "What the page is and what was changed on it.");
-    y = chrome::section(painter, panel, y, "DETAILS");
+    let mut y = chrome::section(painter, panel, panel.top() + 8.0, "DETAILS");
     let kind = match &page.src {
         PageSrc::Pdf { .. } => "PDF page",
         PageSrc::Image { .. } => "Picture",
         PageSrc::Blank { .. } => "Blank page",
     };
-    y = chrome::row(painter, panel, y, "File", page.name(), None);
+    // the file name in full, on as many lines as it takes
+    painter.text(egui::pos2(panel.left() + 16.0, y), Align2::LEFT_TOP, "File", theme::regular(13.0), theme::MUTED);
+    let mut job = egui::text::LayoutJob::simple(page.name().to_owned(), theme::regular(13.0), theme::TEXT, panel.width() - 32.0 - 48.0);
+    job.halign = egui::Align::RIGHT;
+    let name = painter.layout_job(job);
+    let high = name.size().y;
+    painter.galley(egui::pos2(panel.right() - 16.0, y), name, theme::TEXT);
+    y += (high + 9.0).max(26.0);
     y = chrome::row(painter, panel, y, "Kind", kind, None);
     let unit = if matches!(page.src, PageSrc::Image { .. }) { "px" } else { "pt" };
     y = chrome::row(painter, panel, y, "Size", &format!("{:.0} \u{d7} {:.0} {}", pw, ph, unit), None);
