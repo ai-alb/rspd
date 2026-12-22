@@ -112,7 +112,12 @@ pub fn summary(p: &Prefs, name: &str) -> String {
         let text = if p.pdf_ocr { " \u{b7} OCR text added" } else { "" };
         let info = if p.meta_strip { " \u{b7} no document info" } else { "" };
         let cap = if p.pdf_target > 0 { format!(" \u{b7} max {} MB", fit::show_mb(p.pdf_target)) } else { String::new() };
-        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}{info}{cap}");
+        let shrink = match p.pdf_shrink {
+            0 => String::new(),
+            dpi if p.shrink_text => format!(" \u{b7} scans {dpi} dpi, text scan"),
+            dpi => format!(" \u{b7} scans {dpi} dpi"),
+        };
+        return format!("{size} \u{b7} {margin} \u{b7} {data}{shrink}{fit}{text}{info}{cap}");
     }
     let mut parts: Vec<String> = Vec::new();
     if p.format == Format::Originals {
@@ -328,7 +333,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     look::check(ui, &mut prefs.show_orig, "Show original file type and size on pages", "A badge on each card: the picture's file type and size");
 
     ui.add_space(12.0);
-    look::note(ui, "Links, bookmarks, comments and drawings of source PDFs are kept with their page and so are form fields (none of these in a file with a black box). Form scripts and button actions are not kept.", true);
+    look::note(ui, "Links, bookmarks, comments and drawings of source PDFs are kept with their page and so are form fields. Form scripts and button actions are not kept.", true);
     fetch
 }
 

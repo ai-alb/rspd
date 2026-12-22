@@ -108,10 +108,12 @@ pub fn segmented(ui: &mut egui::Ui, items: &[(&str, &str)], chosen: usize) -> Op
     ui.painter().rect(outer, 10.0, theme::SURF2, Stroke::new(1.0, theme::EDGE), StrokeKind::Inside);
     let mut x = outer.left() + PAD;
     let mut clicked = None;
+    // the row is part of each id: two rows of one `ui` may share a label (`Off`), and equal ids share one place
+    let row: Vec<&str> = items.iter().map(|(text, _)| *text).collect();
     for (i, ((text, tip), w)) in items.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, outer.top() + PAD), vec2(w, H));
         let sense = if ui.is_enabled() { Sense::click() } else { Sense::hover() };
-        let response = ui.interact(r, ui.make_persistent_id(("segmented", *text)), sense);
+        let response = ui.interact(r, ui.make_persistent_id(("segmented", &row, *text)), sense);
         let on = i == chosen;
         let hover = response.hovered();
         let painter = ui.painter();

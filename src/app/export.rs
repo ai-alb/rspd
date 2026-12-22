@@ -218,14 +218,14 @@ impl App {
                 let mut note = String::new();
                 // R81: comments and drawings that are not in the saved file
                 if notes > 0 {
-                    note.push_str(&format!(" {notes} comment{s2}, drawing{s2} or form field{s2} left out (the export has a black box, or it cannot be carried).", s2 = if notes == 1 { "" } else { "s" }));
+                    note.push_str(&format!(" {notes} comment{s2}, drawing{s2} or form field{s2} left out (they cannot be carried).", s2 = if notes == 1 { "" } else { "s" }));
                 }
                 if signs > 0 {
                     note.push_str(&format!(" {signs} signature{} kept as a picture only: no longer valid in this file.", if signs == 1 { "" } else { "s" }));
                 }
                 // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
                 if dropped > 0 {
-                    note.push_str(&format!(" {dropped} link{} left out (page not in the file, not allowed, or under a black box).", if dropped == 1 { "" } else { "s" }));
+                    note.push_str(&format!(" {dropped} link{} left out (page not in the file, or not allowed).", if dropped == 1 { "" } else { "s" }));
                 }
                 // I21: said, never silent
                 if over > 0 {
