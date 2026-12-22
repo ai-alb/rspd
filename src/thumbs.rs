@@ -22,7 +22,7 @@ use crate::model::source::SourceKind;
 /// Thumbnail widths are rounded up to a multiple of this many pixels, so a small zoom change does not render again.
 const STEP: u32 = 64;
 /// No side of a rendered page is longer than this many pixels (a very tall page stays inside the u16 of the pixmap).
-const MAX_SIDE: f32 = 4096.0;
+pub const MAX_SIDE: f32 = 4096.0;
 /// Textures kept; the ones used longest ago go first.
 const KEEP: usize = 600;
 /// Results turned into textures per frame, so a burst of results does not freeze the window.

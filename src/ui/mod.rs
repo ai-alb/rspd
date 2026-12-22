@@ -10,6 +10,7 @@ mod inserter;
 pub mod look;
 pub mod preview;
 mod pvselect;
+mod pvsharp;
 pub mod shell;
 pub mod split;
 pub mod theme;

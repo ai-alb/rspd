@@ -6,10 +6,11 @@ use eframe::egui::{self, vec2, Align2, Color32, CursorIcon, Id, Key, Order, Pos2
 
 use super::chrome::{self, StripAct, TopAct};
 use super::pvselect::Select;
+use super::pvsharp::Sharp;
 use super::grid::draw_thumb;
 use super::theme;
 use crate::model::page::{Item, PageSrc};
-use crate::thumbs::{bucket, Thumbs};
+use crate::thumbs::{bucket, Thumbs, MAX_SIDE};
 
 /// Zoom and pan of the open page. Zoom 1 = the page fits the window (the layout without zoom).
 #[derive(Clone)]
@@ -19,11 +20,13 @@ pub struct PvView {
     pub pan: Vec2,
     /// The selection of text on this page (v9.74): kept while the zoom is reset.
     pub select: Option<Select>,
+    /// The sharp part drawn at high zoom.
+    pub sharp: Sharp,
 }
 
 impl Default for PvView {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: Vec2::ZERO, select: None }
+        Self { zoom: 1.0, pan: Vec2::ZERO, select: None, sharp: Sharp::default() }
     }
 }
 
@@ -34,8 +37,9 @@ fn reset_view(view: &mut PvView) {
     view.select = keep;
 }
 
-/// Largest zoom. The render of a page has no side over 4096 px (`thumbs.rs`): beyond that the picture is scaled up.
-const ZOOM_MAX: f32 = 10.0;
+/// Largest zoom (6400 %, s129). The page bitmap has no side over 4096 px (`thumbs.rs`): beyond that the part of a PDF
+/// page on screen is rendered on its own (`pvsharp.rs`), a picture is scaled up.
+const ZOOM_MAX: f32 = 64.0;
 /// One key press or button click.
 const STEP: f32 = 1.25;
 
@@ -148,7 +152,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     if !blank {
         let unturned_w = if turned { image.height() } else { image.width() };
         thumbs.keep_only(page.key);
-        thumbs.want(&[(page.clone(), bucket(unturned_w * ctx.pixels_per_point()))]);
+        // no wider than the bitmap cap gives: a higher zoom must not render the same bitmap again
+        let shape = if turned { ph / pw.max(1.0) } else { pw / ph.max(1.0) };
+        let cap = MAX_SIDE * shape.min(1.0);
+        thumbs.want(&[(page.clone(), bucket((unturned_w * ctx.pixels_per_point()).min(cap)))]);
     }
     let thumb = if blank { None } else { thumbs.get(page.key) };
     let failed = !blank && thumbs.failed(page.key);
@@ -179,6 +186,7 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
             }
             None => {}
         }
+        view.sharp.draw(ui.ctx(), &clipped, page, item.rot, image, area);
         // select text: drag over the words, double / triple click, Ctrl+A, Ctrl+C
         let (selecting, on_text) = select.interact(ui.ctx(), &bg, &clipped, image, item.rot, area);
         chrome::paint_frame(&painter, &zones);
