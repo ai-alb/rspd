@@ -16,10 +16,6 @@ use crate::model::natsort;
 use crate::model::source::Source;
 
 static SOURCE_ID: AtomicU64 = AtomicU64::new(1);
-/// A new source id, for a source that is made inside the program (a PDF page drawn to a picture) and not read from a file.
-pub fn next_source_id() -> u64 {
-    SOURCE_ID.fetch_add(1, Ordering::Relaxed)
-}
 
 /// Counts pasted pictures: `Pasted image 1.png`, `Pasted image 2.png` (html `pasteN`).
 static PASTE_N: AtomicU64 = AtomicU64::new(1);

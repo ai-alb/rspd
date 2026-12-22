@@ -29,11 +29,6 @@ pub fn to_points(b: PxBox, px: (f32, f32), pt: (f64, f64)) -> Option<PtBox> {
     Some(PtBox { at: (f64::from(b.x0) * sx, f64::from(b.y0) * sy), width: f64::from(b.x1 - b.x0) * sx, height: f64::from(b.y1 - b.y0) * sy })
 }
 
-/// Font size (pt) for a line of height `height` pt: the box holds ascender to descender, about 1.2 x the size.
-pub fn size_for(height: f64) -> f64 {
-    (height / 1.2).clamp(4.0, 200.0)
-}
-
 /// The colour of the paper round the box `b`: per channel median of the pixels in a ring `ring` px wide just outside
 /// it. `rgb` = packed RGB, `w` x `h` px. `None` = no pixel in the ring (box fills the picture) or short buffer.
 pub fn paper_colour(rgb: &[u8], w: usize, h: usize, b: PxBox, ring: usize) -> Option<[u8; 3]> {
@@ -84,13 +79,6 @@ mod tests {
         assert!(to_points(PxBox { x1: f32::NAN, ..ok }, (10.0, 10.0), (1.0, 1.0)).is_none());
         assert!(to_points(ok, (0.0, 10.0), (1.0, 1.0)).is_none());
         assert!(to_points(ok, (10.0, 10.0), (1.0, 0.0)).is_none());
-    }
-
-    #[test]
-    fn size_is_clamped() {
-        assert!((size_for(12.0) - 10.0).abs() < 1e-9);
-        assert_eq!(size_for(0.0), 4.0);
-        assert_eq!(size_for(1e6), 200.0);
     }
 
     fn page(w: usize, h: usize, paper: [u8; 3]) -> Vec<u8> {

@@ -4,12 +4,10 @@
 #[allow(dead_code)]
 mod apply;
 pub mod catalog;
-pub mod coverage;
 pub mod embedded;
 #[allow(dead_code)]
 mod fontembed;
 mod find;
-pub mod fontmatch;
 mod fontname;
 mod formwalk;
 mod group;
@@ -36,23 +34,18 @@ mod tint;
 mod typeset;
 mod xform;
 
-pub use apply::{BoxEdit, Mat, NewBox, Raw, Redact, TextEdits};
-pub use pics::PicEdit;
+pub use apply::{BoxEdit, Mat, Raw, Redact, TextEdits};
 pub use redapply::{cut_words, prove, CallGlyphs};
 pub use redfont::FontCut;
 pub use redimg::{do_names, new_name, stencil_bits, Pic};
 pub use redlink::meets as link_meets;
 pub use redpix::redo;
-pub use apply::edit_key;
-pub use apply::inv as inverse;
-pub use fontembed::{extent, system_font, text_width, EditFont, FontFile};
-pub use ocrbox::{paper_colour, size_for, to_points, PxBox};
-pub use typeset::{lines, Align};
-pub use tint::spread;
+pub use fontembed::EditFont;
+pub use ocrbox::{paper_colour, to_points, PxBox};
 pub use find::{find, Found};
 pub use formwalk::FormCut;
 pub use group::TextBox;
-pub use xform::{is_identity, map, matrix, pose, unmap, Pose, IDENTITY};
+pub use xform::IDENTITY;
 
 /// A page's content with the edits applied, and the fonts its new texts need (one per style used).
 pub struct Edited {

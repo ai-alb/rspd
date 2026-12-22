@@ -29,14 +29,6 @@ pub fn data(family: u16) -> Option<Vec<u8>> {
     kept(|k| k.get(at).cloned())
 }
 
-/// True when the font has a glyph for every letter of `text`.
-pub fn covers(family: u16, text: &str) -> bool {
-    let Some(data) = data(family) else { return false };
-    let Ok(font) = FontRef::new(&data) else { return false };
-    let map = font.charmap();
-    text.chars().filter(|c| !c.is_control()).all(|c| map.map(c).is_some_and(|g| g.to_u32() != 0))
-}
-
 /// The id of the TrueType / OpenType file in the font dictionary `font`, 0 = none that can be used (Type 1, bare CFF,
 /// no Unicode map).
 pub fn register(font: &Dict<'_>) -> u16 {

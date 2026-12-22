@@ -64,88 +64,9 @@ impl Page {
         copy
     }
 
-    /// Size in pixels of the whole picture as shown (EXIF turn applied), `None` for a PDF page or a blank page.
-    pub fn full_size(&self) -> Option<(u32, u32)> {
-        match &self.src {
-            PageSrc::Image { source } => match &source.kind {
-                SourceKind::Image { info, .. } => Some((info.w, info.h)),
-                SourceKind::Pdf { .. } => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The part of the picture this page shows: its crop, else the whole picture. `None` for a page that is not a picture.
-    pub fn region(&self) -> Option<Crop> {
-        let (w, h) = self.full_size()?;
-        Some(self.crop.unwrap_or(Crop { x: 0, y: 0, w, h }))
-    }
-
-    /// A new page of the same picture with `crop` kept (`None` = the whole picture), new id and own thumbnail key.
-    /// `None` when this is not a picture page.
-    pub fn cropped(&self, id: u64, crop: Option<Crop>) -> Option<Self> {
-        let (fw, fh) = self.full_size()?;
-        let (w, h) = crop.map_or((fw, fh), |c| (c.w, c.h));
-        let mut page = Self::new(id, self.src.clone(), w as f32, h as f32);
-        page.crop = crop;
-        page.skew = self.skew;
-        Some(page)
-    }
-
-    /// Size of the whole PDF page as shown: what `keep` was cut from, else `w` x `h`.
-    pub fn whole_size(&self) -> (f32, f32) {
-        self.keep.map_or((self.w, self.h), |k| (k.fw, k.fh))
-    }
-
-    /// A new page of the same PDF page keeping only `keep` (`None` = the whole page again), same straightening, new id and
-    /// own thumbnail key. `None` unless this is a PDF page without text edits (the two do not combine yet).
-    pub fn kept(&self, id: u64, keep: Option<Keep>) -> Option<Self> {
-        if !matches!(self.src, PageSrc::Pdf { .. }) || self.edits.is_some() {
-            return None;
-        }
-        let (fw, fh) = self.whole_size();
-        let (w, h) = keep.map_or((fw, fh), |k| (k.w, k.h));
-        let mut page = Self::new(id, self.src.clone(), w, h);
-        page.keep = keep;
-        page.skew = self.skew;
-        Some(page)
-    }
-
     /// The straightening turn in degrees (clockwise), 0 for none.
     pub fn skew_deg(&self) -> f32 {
         f32::from(self.skew) / 100.0
-    }
-
-    /// A picture or a PDF page can be straightened, a blank page cannot.
-    pub fn can_straighten(&self) -> bool {
-        !matches!(self.src, PageSrc::Blank { .. })
-    }
-
-    /// A new page of the same picture (or PDF page) and crop, straightened by `skew` hundredths of a degree (0 = not turned),
-    /// new id and own thumbnail key. `None` for a blank page.
-    pub fn straightened(&self, id: u64, skew: i16) -> Option<Self> {
-        if !self.can_straighten() {
-            return None;
-        }
-        let mut page = Self::new(id, self.src.clone(), self.w, self.h);
-        page.crop = self.crop;
-        page.keep = self.keep;
-        page.skew = skew;
-        page.edits = self.edits.clone();
-        Some(page)
-    }
-
-    /// A new page of the same PDF page with its text boxes edited (`None` = the page as it is), same straightening, new id and
-    /// own thumbnail key. `None` unless this is a PDF page without a crop (`keep`): the two do not combine yet, the text tool
-    /// works on the whole page.
-    pub fn with_edits(&self, id: u64, edits: Option<Arc<TextEdits>>) -> Option<Self> {
-        if !matches!(self.src, PageSrc::Pdf { .. }) || self.keep.is_some() {
-            return None;
-        }
-        let mut page = Self::new(id, self.src.clone(), self.w, self.h);
-        page.skew = self.skew;
-        page.edits = edits;
-        Some(page)
     }
 
     /// True once, for the caller that has to read the badge.

@@ -1,6 +1,5 @@
 pub mod busy;
 pub mod chrome;
-pub mod stage;
 pub mod drag;
 pub mod expopts;
 pub mod glyph;
@@ -12,7 +11,6 @@ pub mod look;
 pub mod preview;
 mod pvselect;
 pub mod shell;
-mod slider;
 pub mod split;
 pub mod theme;
 pub mod toolbar;

@@ -75,7 +75,6 @@ impl App {
 
     /// Ctrl+Z (`Some(true)`), Ctrl+Y or Ctrl+Shift+Z (`Some(false)`) in the preview. Not while a menu is open or a field has the keys.
     fn history_key(&self, ctx: &egui::Context) -> Option<bool> {
-        let v = &self.pv_view;
         if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
             return None;
         }

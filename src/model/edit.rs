@@ -5,8 +5,6 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::crop::Crop;
-use super::keep::Keep;
 use super::natsort;
 use super::page::{Item, Page, PageSrc};
 
@@ -73,89 +71,6 @@ pub fn duplicate(items: &mut Vec<Item>, i: usize, next_id: &mut u64) -> bool {
     *next_id += 1;
     let copy = Item { page, rot: item.rot, sel: false };
     items.insert(i + 1, copy);
-    true
-}
-
-/// Card `i` keeps only `crop` of its picture (`None` = the whole picture again): the card gets a new page, turn and
-/// selection stay. False when the card is not a picture page or the crop is the one it has.
-pub fn set_crop(items: &mut [Item], i: usize, crop: Option<Crop>, next_id: &mut u64) -> bool {
-    let Some(item) = items.get_mut(i) else {
-        return false;
-    };
-    if item.page.crop == crop {
-        return false;
-    }
-    let Some(page) = item.page.cropped(*next_id, crop) else {
-        return false;
-    };
-    *next_id += 1;
-    item.page = Arc::new(page);
-    true
-}
-
-/// Card `i` keeps only `keep` of its PDF page (`None` = the whole page again): the card gets a new page, turn and selection
-/// stay. False when the card is not a PDF page without text edits or the part is the one it has.
-pub fn set_keep(items: &mut [Item], i: usize, keep: Option<Keep>, next_id: &mut u64) -> bool {
-    let Some(item) = items.get_mut(i) else {
-        return false;
-    };
-    if item.page.keep == keep {
-        return false;
-    }
-    let Some(page) = item.page.kept(*next_id, keep) else {
-        return false;
-    };
-    *next_id += 1;
-    item.page = Arc::new(page);
-    true
-}
-
-/// Card `i` is turned by `skew` hundredths of a degree to straighten it (0 = not turned): the card gets a new page, turn,
-/// crop and selection stay. False when the card is not a picture page or has that angle already.
-pub fn set_skew(items: &mut [Item], i: usize, skew: i16, next_id: &mut u64) -> bool {
-    let Some(item) = items.get_mut(i) else {
-        return false;
-    };
-    if item.page.skew == skew {
-        return false;
-    }
-    let Some(page) = item.page.straightened(*next_id, skew) else {
-        return false;
-    };
-    *next_id += 1;
-    item.page = Arc::new(page);
-    true
-}
-
-/// Card `i` becomes two cards, `first` then `second` (parts of its picture, I12 split): same turn, same selection.
-/// False when the card is not a picture page.
-pub fn split_in_two(items: &mut Vec<Item>, i: usize, first: Crop, second: Crop, next_id: &mut u64) -> bool {
-    let Some(item) = items.get(i) else {
-        return false;
-    };
-    let (rot, sel) = (item.rot, item.sel);
-    let (Some(a), Some(b)) = (item.page.cropped(*next_id, Some(first)), item.page.cropped(*next_id + 1, Some(second))) else {
-        return false;
-    };
-    *next_id += 2;
-    items[i] = Item { page: Arc::new(a), rot, sel };
-    items.insert(i + 1, Item { page: Arc::new(b), rot, sel });
-    true
-}
-
-/// Card `i` becomes two cards, `first` then `second` (parts of its PDF page, I12 split for PDF pages): same turn, same
-/// selection. False when the card is not a PDF page without text edits.
-pub fn split_keep(items: &mut Vec<Item>, i: usize, first: Keep, second: Keep, next_id: &mut u64) -> bool {
-    let Some(item) = items.get(i) else {
-        return false;
-    };
-    let (rot, sel) = (item.rot, item.sel);
-    let (Some(a), Some(b)) = (item.page.kept(*next_id, Some(first)), item.page.kept(*next_id + 1, Some(second))) else {
-        return false;
-    };
-    *next_id += 2;
-    items[i] = Item { page: Arc::new(a), rot, sel };
-    items.insert(i + 1, Item { page: Arc::new(b), rot, sel });
     true
 }
 

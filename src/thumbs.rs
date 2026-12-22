@@ -69,13 +69,6 @@ enum Entry {
     Failed { bucket: u32 },
 }
 
-/// A rendered picture as RGBA bytes.
-pub struct Pixels {
-    pub w: u32,
-    pub h: u32,
-    pub rgba: Vec<u8>,
-}
-
 /// A texture to draw and its size in pixels.
 #[derive(Clone, Copy)]
 pub struct Thumb {
@@ -89,9 +82,6 @@ pub struct Thumbs {
     entries: HashMap<u64, Entry>,
     frame: u64,
     ctx: egui::Context,
-    /// Pictures whose pixels are kept as well (the text tool), and those pixels.
-    held: Vec<u64>,
-    pixels: HashMap<u64, Arc<Pixels>>,
 }
 
 impl Thumbs {
@@ -108,7 +98,7 @@ impl Thumbs {
             let (shared, tx, ctx) = (shared.clone(), tx.clone(), ctx.clone());
             std::thread::spawn(move || worker(&shared, &tx, &ctx));
         }
-        Self { shared, results, entries: HashMap::new(), frame: 0, ctx: ctx.clone(), held: Vec::new(), pixels: HashMap::new() }
+        Self { shared, results, entries: HashMap::new(), frame: 0, ctx: ctx.clone() }
     }
 
     /// Start of a frame: takes finished results (a few per frame) and makes their textures.
@@ -123,9 +113,6 @@ impl Thumbs {
                 Some((w, h, rgba)) if w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4 => {
                     let image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                     let tex = self.ctx.load_texture("thumb", image, TextureOptions::LINEAR);
-                    if self.held.contains(&done.id) {
-                        self.pixels.insert(done.id, Arc::new(Pixels { w, h, rgba }));
-                    }
                     Entry::Ready { tex, bucket: done.bucket, px: [w, h], used: self.frame }
                 }
                 // a failed larger render keeps the good smaller picture (R50); its bucket is raised, so no retry loop
@@ -159,23 +146,6 @@ impl Thumbs {
     /// Drops every texture but the one of page `id` (the preview holds one big picture at a time).
     pub fn keep_only(&mut self, id: u64) {
         self.entries.retain(|k, _| *k == id);
-        self.hold_pixels(&[]);
-    }
-
-    /// Drops every texture but the ones of the pages in `keys` (the text tool).
-    pub fn keep_many(&mut self, keys: &[u64]) {
-        self.entries.retain(|k, _| keys.contains(k));
-    }
-
-    /// From now on the pixels of the pictures in `keys` are kept when they arrive; all others are dropped.
-    pub fn hold_pixels(&mut self, keys: &[u64]) {
-        self.held = keys.to_vec();
-        self.pixels.retain(|k, _| keys.contains(k));
-    }
-
-    /// The pixels of picture `id`, when they were kept.
-    pub fn pixels(&self, id: u64) -> Option<Arc<Pixels>> {
-        self.pixels.get(&id).cloned()
     }
 
     /// The pages wanted now with the width each needs, nearest to the view first. Replaces the queue.
