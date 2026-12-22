@@ -38,6 +38,8 @@ fn reset_view(view: &mut PvView) {
 const ZOOM_MAX: f32 = 4.0;
 /// One key press or button click.
 const STEP: f32 = 1.25;
+/// Seconds the side panel takes to slide out or back.
+const SLIDE: f32 = 0.18;
 
 /// What the person did this frame.
 pub enum Answer {
@@ -102,7 +104,7 @@ fn zoom_by(view: &mut PvView, factor: f32, at: Option<Pos2>, fit: Rect, area: Re
 fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
     let size = fit.size() * view.zoom;
     let centre = fit.center() + view.pan;
-    let fix = |c: f32, full: f32, lo: f32, hi: f32, home: f32| if full <= hi - lo { home } else { c.clamp(hi - full / 2.0, lo + full / 2.0) };
+    let fix = |c: f32, full: f32, lo: f32, hi: f32, home: f32| if full <= hi - lo { home.max(lo + full / 2.0).min(hi - full / 2.0) } else { c.clamp(hi - full / 2.0, lo + full / 2.0) };
     let cx = fix(centre.x, size.x, area.left(), area.right(), fit.center().x);
     let cy = fix(centre.y, size.y, area.top(), area.bottom(), fit.center().y);
     view.pan = vec2(cx - fit.center().x, cy - fit.center().y);
@@ -110,7 +112,7 @@ fn clamp_pan(view: &mut PvView, fit: Rect, area: Rect) {
 
 /// Draws the preview of `item` (card `index` of `total`) over the whole window. `view` is the zoom and pan of this
 /// page; the caller resets it when another page opens.
-pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, reading: Option<String>, view: &mut PvView) -> Answer {
+pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usize, saving: bool, reading: Option<String>, autohide: &mut bool, view: &mut PvView) -> Answer {
     let (item, total) = (&items[index], items.len());
     let screen = ctx.content_rect();
     let page = &item.page;
@@ -118,13 +120,24 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     let count = format!("{} / {}", index + 1, total);
     // top bar, bottom strip and side panel keep their place; the page takes the room between them
     let zones = chrome::zones(screen);
-    let area = zones.area;
+    // the fit is always made for the room beside the panel: the page does not move when the panel slides
+    let room = zones.area;
     let turned = item.rot % 180 == 90;
     let (pw, ph) = if turned { (page.h, page.w) } else { (page.w, page.h) };
-    let avail = vec2((area.width() - 2.0 * MARGIN).max(1.0), (area.height() - 2.0 * MARGIN).max(1.0));
+    let avail = vec2((room.width() - 2.0 * MARGIN).max(1.0), (room.height() - 2.0 * MARGIN).max(1.0));
     let k = (avail.x / pw.max(1.0)).min(avail.y / ph.max(1.0));
     let size = vec2((pw * k).max(1.0), (ph * k).max(1.0));
-    let fit = Rect::from_center_size(area.center(), size);
+    let fit = Rect::from_center_size(room.center(), size);
+
+    // auto-hide: the panel is out of the way while the zoomed page reaches past its left edge
+    let edge = zones.panel.map(|p| p.left());
+    let reaches = |v: &PvView, on: bool| on && edge.is_some_and(|e| fit.center().x + v.pan.x + fit.width() * v.zoom / 2.0 > e + 0.5);
+    let hide = reaches(view, *autohide);
+    let slid = ctx.animate_bool_with_time(Id::new("preview panel slide"), hide, SLIDE);
+    let panel = zones.panel.filter(|_| slid < 1.0).map(|p| p.translate(vec2(slid * p.width(), 0.0)));
+    let right = zones.panel.map_or(room.right(), |p| p.left() + slid * p.width());
+    let area = Rect::from_min_max(room.min, egui::pos2(right, room.bottom()));
+    let zones = chrome::Zones { panel, area, ..zones };
 
     // zoom from the wheel and pinch (over the page only) and the keys + - 0
     let over = ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p));
@@ -145,6 +158,10 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
         zoom_by(view, factor, over, fit, area);
     }
     clamp_pan(view, fit, area);
+    // this frame's zoom changed the answer: draw again so the panel starts to move
+    if reaches(view, *autohide) != hide {
+        ctx.request_repaint();
+    }
     let image = Rect::from_center_size(fit.center() + view.pan, fit.size() * view.zoom);
 
     // the picture: rendered at the pixels the box has on the screen (one big texture at a time)
@@ -220,11 +237,15 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
             (false, true) => "Drag over text to select it, Ctrl+C copies. Wheel or + / - zooms. Left / Right: other page. Esc closes.",
             (false, false) => "Wheel or + / - zooms. Left / Right arrows: other page. Esc closes.",
         };
-        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed };
+        let strip = chrome::Strip { hint, percent, can_out: zoomed, can_in: zoom_now < ZOOM_MAX - 1e-4, can_fit: zoomed, autohide: edge.map(|_| *autohide) };
         match chrome::strip(ui, &zones, &strip) {
             Some(StripAct::Out) => button_zoom = 1.0 / STEP,
             Some(StripAct::In) => button_zoom = STEP,
             Some(StripAct::Fit) => fit_again = true,
+            Some(StripAct::AutoHide(on)) => {
+                *autohide = on;
+                ui.ctx().request_repaint();
+            }
             None => {}
         }
         if let Some(panel) = zones.panel {

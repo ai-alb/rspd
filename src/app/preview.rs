@@ -63,7 +63,7 @@ impl App {
         if reading.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
-        match preview::show(ctx, &mut self.pv_thumbs, &self.items, i, self.pv_save.is_some(), reading, &mut self.pv_view) {
+        match preview::show(ctx, &mut self.pv_thumbs, &self.items, i, self.pv_save.is_some(), reading, &mut self.prefs.pv_autohide, &mut self.pv_view) {
             Answer::Waiting => {}
             Answer::Close => self.close_preview(),
             Answer::Step(d) => {

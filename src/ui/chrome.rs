@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
-use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
+use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
 use super::glyph::{self, Glyph};
 use super::look::{self, Role};
@@ -13,7 +13,7 @@ use super::theme;
 /// Height of the top bar.
 pub const TOP_H: f32 = 52.0;
 /// Height of the bottom strip.
-pub const STRIP_H: f32 = 34.0;
+pub const STRIP_H: f32 = 42.0;
 /// Width of the side panel.
 pub const PANEL_W: f32 = 264.0;
 /// Under this window width the panel is left out, so the page keeps its room.
@@ -194,6 +194,8 @@ pub struct Strip<'a> {
     pub can_out: bool,
     pub can_in: bool,
     pub can_fit: bool,
+    /// The side panel slides away from a zoomed page; `None` = no side panel (narrow window), no choice shown.
+    pub autohide: Option<bool>,
 }
 
 /// What the person clicked in the bottom strip.
@@ -201,6 +203,7 @@ pub enum StripAct {
     Out,
     In,
     Fit,
+    AutoHide(bool),
 }
 
 /// The bottom strip: the hint at the left, `- 100% + Fit` at the right.
@@ -227,8 +230,21 @@ pub fn strip(ui: &mut Ui, z: &Zones, s: &Strip) -> Option<StripAct> {
     if ghost(ui, at(fit_x, fw), Some(Glyph::Fit), "Fit", "Fit the page to the window (0 key)", s.can_fit) {
         out = Some(StripAct::Fit);
     }
+    // the two panel choices, left of the zoom buttons
+    let mut right = minus_x;
+    if let Some(on) = s.autohide {
+        let items = [("Keep panel", "The side panel always stays"), ("Auto-hide panel", "The side panel slides away when the zoomed page reaches it, and comes back when it no longer does")];
+        // as `look::segmented` sizes itself: 26 per label, 2 between, 3 around
+        let w = items.iter().map(|(t, _)| text_w(ui, t, theme::semibold(13.76)) + 26.0).sum::<f32>() + 8.0;
+        right = minus_x - 16.0 - w;
+        let rect = Rect::from_min_size(pos2(right, cy - 19.0), vec2(w, 38.0));
+        let picked = ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| look::segmented(ui, &items, usize::from(on))).inner;
+        if let Some(i) = picked {
+            out = Some(StripAct::AutoHide(i == 1));
+        }
+    }
     let painter = ui.painter();
-    let hint = one_line(painter, s.hint, theme::regular(12.5), theme::MUTED, minus_x - 24.0 - (bar.left() + 16.0));
+    let hint = one_line(painter, s.hint, theme::regular(12.5), theme::MUTED, right - 24.0 - (bar.left() + 16.0));
     painter.galley(pos2(bar.left() + 16.0, cy - hint.size().y / 2.0), hint, theme::MUTED);
     out
 }
