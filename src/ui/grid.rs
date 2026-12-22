@@ -544,7 +544,7 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, danger:
         }
     }
     painter.rect(rect, 8.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
-    glyph::draw(painter, Rect::from_center_size(rect.center(), vec2(STRIP_ICON, STRIP_ICON)), icon, colour);
+    glyph::draw_with(painter, Rect::from_center_size(rect.center(), vec2(STRIP_ICON, STRIP_ICON)), icon, colour, 1.6);
     let clicked = response.clicked();
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
     clicked
