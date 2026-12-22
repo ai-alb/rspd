@@ -1,7 +1,6 @@
 //! Gets the text files that are not on the PC yet (models and the 3 runtime dlls) into the models folder, on a
 //! thread of its own, with the `curl.exe` and `tar.exe` that come with Windows (design.md s67). The models come from the
-//! oar-ocr release, the dlls from Microsoft's `onnxruntime-directml` wheel on PyPI (a zip, same source as
-//! `update.ps1 -Text`). A file is downloaded to a `.part` file, its size is checked, then it is renamed.
+//! oar-ocr release, the dlls from Microsoft's `onnxruntime-directml` wheel on PyPI (a zip). A file is downloaded to a `.part` file, its size is checked, then it is renamed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,7 +10,7 @@ use std::thread;
 use super::ocr_engine::RUNTIME_FILES;
 
 const MODELS_URL: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/";
-/// `onnxruntime-directml` 1.24.4; change together with `update.ps1`.
+/// `onnxruntime-directml` 1.24.4.
 const RUNTIME_URL: &str = "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl";
 /// Where the dlls sit inside the wheel.
 const RUNTIME_DIR: &str = "onnxruntime/capi";

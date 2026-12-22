@@ -1,4 +1,4 @@
-//! Closing the window while pages are loaded asks first (html `beforeunload`, 1433). Child of `app.rs`.
+//! Closing the window while an export runs asks first. With no export it closes at once (user s166). Child of `app.rs`.
 
 use eframe::egui::{self, vec2, Align2, RichText};
 
@@ -18,9 +18,11 @@ pub enum Leave {
 }
 
 impl App {
-    /// Once a frame: a close request with pages loaded opens the box instead of closing.
+    /// Once a frame: a close request during an export opens the box instead of closing.
     pub(super) fn leave_guard(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && self.leave != Leave::Confirmed && !self.items.is_empty() {
+        // a close in the middle of a write leaves the temporary file `<name>.rspdf-tmp` next to the target (R8)
+        let running = matches!(self.export, Some(super::export::Export::Running(_)));
+        if ctx.input(|i| i.viewport().close_requested()) && self.leave != Leave::Confirmed && running {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leave = Leave::Asking;
         }
@@ -30,8 +32,6 @@ impl App {
         busy::block(ctx);
         let frame = look::dialog_frame();
         let mut answer = None;
-        // a close in the middle of a write leaves the temporary file `<name>.rspdf-tmp` next to the target (R8)
-        let running = matches!(self.export, Some(super::export::Export::Running(_)));
         egui::Window::new("Close")
             .id(egui::Id::unique("leave window"))
             .order(egui::Order::Foreground)
@@ -45,14 +45,10 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(RichText::new("Close the window?").font(theme::semibold(16.0)).color(theme::TEXT));
                 ui.add_space(6.0);
-                ui.label(RichText::new("The page list and its order are lost. Your PDFs and images are not changed.").font(theme::regular(13.0)).color(theme::MUTED));
-                if running {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("An export is running. If you close now, an unfinished file ending .rspdf-tmp stays next to the PDF.").font(theme::regular(13.0)).color(theme::TEXT));
-                }
+                ui.label(RichText::new("An export is running. If you close now, an unfinished file ending .rspdf-tmp stays next to the PDF.").font(theme::regular(13.0)).color(theme::TEXT));
                 ui.add_space(16.0);
                 look::button_row(ui, |ui| {
-                    if look::dialog_button(ui, Role::Danger, "Close", "Close the window and lose the page list") {
+                    if look::dialog_button(ui, Role::Danger, "Close", "Close the window and stop the export") {
                         answer = Some(Leave::Confirmed);
                     }
                     if look::dialog_button(ui, Role::Secondary, "Stay", "Keep working (Esc)") {
