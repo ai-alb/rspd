@@ -69,7 +69,7 @@ const AS: [(&str, &str); 5] = [
 ];
 
 /// The bottom bar (html `.dock`, CSS 167-201): one row with `Export as` switch, file name, `Export settings`, then the
-/// size pills, `Split & export...` and the primary button on the right. The status line is above, only when it has text.
+/// size pills, `Split & export...` and the primary button on the right. The status line is in the row where there is room, else above.
 pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
     let DockArgs { status, show, can_export, all, sel, images, format, name, open, settings_at, dock_at, summary } = args;
     if !show {
@@ -80,8 +80,9 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
     let frame = egui::Frame::new().fill(theme::mix(theme::SURF, theme::BG, 0.94)).inner_margin(Margin::symmetric(20, 12));
     let bar = egui::Panel::bottom("dock").frame(frame).show(ui, |ui| {
         let width = ui.available_width();
-        // the status line takes room only while it has something to say
-        if !status.text.is_empty() {
+        // the status sits in the free room of the button row; a narrow window and an error give it its own line
+        let inline = !status.bad && width >= 1500.0;
+        if !status.text.is_empty() && !inline {
             let colour = if status.bad { theme::ERR } else { theme::MUTED };
             ui.add(egui::Label::new(RichText::new(&status.text).font(theme::regular(13.0)).color(colour)).truncate());
             ui.add_space(8.0);
@@ -155,6 +156,10 @@ pub fn dock(ui: &mut egui::Ui, args: DockArgs<'_>) -> Dock {
                 ui.add_space(6.0);
                 if !summary.is_empty() && ui.available_width() > look::chip_width(ui, summary) + 8.0 {
                     look::chip(ui, summary, "The export settings now (open Export settings to change them)");
+                }
+                if inline && !status.text.is_empty() {
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(RichText::new(&status.text).font(theme::regular(13.0)).color(theme::MUTED)).truncate());
                 }
             });
         });
