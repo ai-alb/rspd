@@ -210,6 +210,15 @@ impl<'a> Copier<'a> {
             out.stream(post, b"\nQ");
             (pre, post)
         });
+        // R89: the text layer comes after the page's own content, which may leave its matrix changed (scans often have
+        // a `cm` with no `q`): `q` .. `Q` around the own content (never together with `place`, which has its own)
+        let guard = (place.is_none() && layer.is_some()).then(|| {
+            let pre = alloc.next();
+            let post = alloc.next();
+            out.stream(pre, b"q\n");
+            out.stream(post, b"\nQ");
+            (pre, post)
+        });
         // I14: a scan page's picture may be shrunk when the objects are written (`finish`); a page put on another size draws it scaled
         if self.shrink.is_some() {
             let (pics, masks) = super::orig::picture_keys(page);
@@ -272,12 +281,18 @@ impl<'a> Copier<'a> {
             // the text layer comes after the own streams (only for a page that is not placed)
             None if layer.is_some() => {
                 let mut list = w.insert(Name(b"Contents")).array();
+                if let Some((pre, _)) = guard {
+                    list.push().primitive(pre);
+                }
                 if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
                         self.value(item, list.push(), alloc, 1);
                     }
                 } else if let Some(v) = raw.get_raw::<Object<'_>>(b"Contents") {
                     self.value(v, list.push(), alloc, 1);
+                }
+                if let Some((_, post)) = guard {
+                    list.push().primitive(post);
                 }
                 if let Some(l) = layer {
                     list.push().primitive(l.stream);
