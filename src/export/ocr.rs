@@ -114,9 +114,13 @@ pub fn stored(page: &Page, own: u16) -> Option<(u16, Option<PageText>)> {
     [own % 360, 0, 90, 180, 270].into_iter().find_map(|turn| all.get(&(page.key, turn)).map(|t| (turn, t.clone())))
 }
 
-/// The text layer of an export without the OCR option: what was read already, at the turn the page has.
+/// The text layer of an export without the OCR option: what was read already, at the turn the page has. A page with
+/// text of its own gets none, even if the preview read it: the words would be there twice.
 pub fn stored_source() -> TextSource {
-    TextSource::new(|page, own| store().get(&(page.key, own)).cloned().flatten())
+    TextSource::new(|page, own| {
+        let text = store().get(&(page.key, own)).cloned().flatten()?;
+        needs(page).then_some(text)
+    })
 }
 
 /// A page without text of its own: a picture, or a PDF page that holds none.
