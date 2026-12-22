@@ -1,6 +1,6 @@
-//! "Remove all metadata": private data taken out of picture files and copied PDF objects. No pixel is re-encoded.
-//! A picture keeps what it needs to look right (colour profile, Adobe colour flag) and, for a file on its own, its
-//! turn as a minimal Exif block that holds nothing else.
+//! "Remove all document info": private data taken out of the JPEG pictures that go into the PDF. No pixel is
+//! re-encoded. A picture keeps what it needs to look right (colour profile, Adobe colour flag) and its turn, as a
+//! minimal Exif block that holds nothing else.
 
 /// An Exif (TIFF) block with one entry: the orientation.
 fn turn_tiff(orient: u8) -> [u8; 26] {
@@ -86,84 +86,5 @@ pub fn jpeg(d: &[u8], orient: u8) -> Vec<u8> {
             i = j;
         }
     }
-    out
-}
-
-fn crc32(d: &[u8]) -> u32 {
-    let mut c = u32::MAX;
-    for &b in d {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = (c >> 1) ^ (0xEDB8_8320 & 0_u32.wrapping_sub(c & 1));
-        }
-    }
-    !c
-}
-
-/// A PNG without text blocks (XMP is one), time and Exif, and without anything after its end.
-pub fn png(d: &[u8], orient: u8) -> Vec<u8> {
-    if !d.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return d.to_vec();
-    }
-    let mut out = d[..8].to_vec();
-    let mut i = 8;
-    while i + 12 <= d.len() {
-        let len = u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]) as usize;
-        let Some(end) = len.checked_add(i + 12).filter(|e| *e <= d.len()) else { break };
-        let kind = &d[i + 4..i + 8];
-        if !matches!(kind, b"tEXt" | b"zTXt" | b"iTXt" | b"tIME" | b"eXIf") {
-            out.extend_from_slice(&d[i..end]);
-        }
-        if kind == b"IHDR" && (2..=8).contains(&orient) {
-            let mut chunk = b"eXIf".to_vec();
-            chunk.extend_from_slice(&turn_tiff(orient));
-            out.extend_from_slice(&26_u32.to_be_bytes());
-            out.extend_from_slice(&chunk);
-            out.extend_from_slice(&crc32(&chunk).to_be_bytes());
-        }
-        i = end;
-        if kind == b"IEND" {
-            return out;
-        }
-    }
-    // a damaged file: the rest is kept, so the picture still opens as far as it did
-    out.extend_from_slice(&d[i..]);
-    out
-}
-
-/// A WebP without its Exif and XMP blocks.
-pub fn webp(d: &[u8], orient: u8) -> Vec<u8> {
-    if d.len() < 12 || &d[..4] != b"RIFF" || &d[8..12] != b"WEBP" {
-        return d.to_vec();
-    }
-    let mut out = d[..12].to_vec();
-    let mut i = 12;
-    let mut extended = false;
-    while i + 8 <= d.len() {
-        let len = u32::from_le_bytes([d[i + 4], d[i + 5], d[i + 6], d[i + 7]]) as usize;
-        let Some(end) = len.checked_add(i + 8).filter(|e| *e <= d.len()) else { break };
-        // blocks are padded to an even length
-        let next = (end + (len & 1)).min(d.len());
-        let kind = &d[i..i + 4];
-        if !matches!(kind, b"EXIF" | b"XMP ") {
-            let at = out.len();
-            out.extend_from_slice(&d[i..next]);
-            if kind == b"VP8X" && len >= 1 {
-                extended = true;
-                out[at + 8] &= !0x0C;
-                if (2..=8).contains(&orient) {
-                    out[at + 8] |= 0x08;
-                }
-            }
-        }
-        i = next;
-    }
-    if extended && (2..=8).contains(&orient) {
-        out.extend_from_slice(b"EXIF");
-        out.extend_from_slice(&26_u32.to_le_bytes());
-        out.extend_from_slice(&turn_tiff(orient));
-    }
-    let size = (out.len() - 8) as u32;
-    out[4..8].copy_from_slice(&size.to_le_bytes());
     out
 }

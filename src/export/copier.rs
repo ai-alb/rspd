@@ -9,6 +9,8 @@ mod annots;
 
 use std::collections::HashMap;
 
+use std::borrow::Cow;
+
 use hayro_syntax::object::{Array, Dict, MaybeRef, Name as SrcName, Number, Object, ObjectIdentifier, ObjRef, Stream, String as SrcString};
 use hayro_syntax::page::Page;
 use hayro_syntax::Pdf;
@@ -63,6 +65,8 @@ pub struct Copier<'a> {
     unreadable: usize,
     /// I14: shrink the picture of scan pages (`None` = copy every stream as it is).
     shrink: Option<Shrink>,
+    /// "Remove all document info": private keys and picture data are left out.
+    clean: bool,
     /// I14: picture object -> size in points of the biggest place a scan page draws it at (the sharpest need wins).
     sized: HashMap<(u32, i32), (f64, f64)>,
     /// I14: pictures that a page other than a scan page can draw: kept at full size.
@@ -85,8 +89,8 @@ impl Alloc {
 }
 
 impl<'a> Copier<'a> {
-    pub fn new(pdf: &'a Pdf, source_id: u64, shrink: Option<Shrink>) -> Self {
-        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, shrink, sized: HashMap::new(), blocked: Default::default() }
+    pub fn new(pdf: &'a Pdf, source_id: u64, shrink: Option<Shrink>, clean: bool) -> Self {
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, shrink, clean, sized: HashMap::new(), blocked: Default::default() }
     }
 
     pub fn pdf(&self) -> &'a Pdf {
@@ -396,7 +400,7 @@ impl<'a> Copier<'a> {
         let mut w = obj.dict();
         for (key, value) in d.entries() {
             // `Parent` would pull the whole page tree of the source into the output
-            if &*key == b"Parent" || (skip_len && &*key == b"Length") {
+            if &*key == b"Parent" || (skip_len && &*key == b"Length") || self.private(&key) {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, depth);
@@ -473,8 +477,13 @@ impl<'a> Copier<'a> {
         }
     }
 
+    /// A key that holds data about the file or its making, not about how it looks.
+    fn private(&self, key: &[u8]) -> bool {
+        self.clean && matches!(key, b"Metadata" | b"PieceInfo" | b"LastModified")
+    }
+
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref, key: (u32, i32)) {
-        let data = s.raw_data();
+        let data = if self.clean && only_dct(s.dict()) { Cow::Owned(super::clean::jpeg(&s.raw_data(), 0)) } else { s.raw_data() };
         // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
         let plan = self.shrink.zip(self.sized.get(&key).copied()).filter(|_| !self.blocked.contains(&key));
         if let Some((cfg, (w_pt, h_pt))) = plan {
@@ -501,7 +510,7 @@ impl<'a> Copier<'a> {
             if let Some(new) = new {
                 let mut w = out.stream(id, &new.data);
                 for (k, value) in s.dict().entries() {
-                    if SHRINK_SKIP.iter().any(|x| *x == &*k) {
+                    if SHRINK_SKIP.iter().any(|x| *x == &*k) || self.private(&k) {
                         continue;
                     }
                     self.value(value, w.insert(Name(&k)), alloc, 1);
@@ -519,11 +528,20 @@ impl<'a> Copier<'a> {
         // the dict is written first, so the references inside it are known before the stream body goes out
         let mut w = out.stream(id, &data);
         for (key, value) in s.dict().entries() {
-            if &*key == b"Length" || &*key == b"Parent" {
+            if &*key == b"Length" || &*key == b"Parent" || self.private(&key) {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, 1);
         }
+    }
+}
+
+/// The stream data is one plain JPEG.
+fn only_dct(d: &Dict<'_>) -> bool {
+    let dct = |n: SrcName<'_>| &*n == b"DCTDecode";
+    match d.get::<Array<'_>>(b"Filter") {
+        Some(a) => a.raw_iter().count() == 1 && a.iter::<SrcName<'_>>().next().is_some_and(dct),
+        None => d.get::<SrcName<'_>>(b"Filter").is_some_and(dct),
     }
 }
 

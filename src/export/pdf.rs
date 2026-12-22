@@ -11,6 +11,7 @@ use pdf_writer::{Content, Finish, Name, Rect, Ref, Str, TextStr};
 use super::forms::Forms;
 use super::copier::{Alloc, Copier, Layer};
 use super::imgpage::{self, Img};
+use crate::model::source::ImgKind;
 use super::links::Targets;
 use super::outline;
 use super::place;
@@ -197,7 +198,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     return Err(format!("\"{}\" is not a PDF.", source.name));
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
-                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, o.shrink));
+                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, o.shrink, o.meta.strip));
                 let place = place::place(src_page, *own, o);
                 let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref());
                 annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut form, dropped));
@@ -221,7 +222,8 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     Some(img) => *img,
                     None => {
                         let cap: Option<&dyn Fn(u32, u32) -> Option<(u32, u32)>> = cap_fn.as_ref().map(|f| f as &dyn Fn(u32, u32) -> Option<(u32, u32)>);
-                        let made = imgpage::embed(&mut out, &mut alloc, data, info, o.mode, o.quality, cap);
+                        let bare = (o.meta.strip && info.kind == ImgKind::Jpeg).then(|| super::clean::jpeg(data, info.orient));
+                        let made = imgpage::embed(&mut out, &mut alloc, bare.as_deref().unwrap_or(data), info, o.mode, o.quality, cap);
                         let img = made.map_err(|e| format!("\"{}\": {e}", source.name))?;
                         images.insert(source.id, img);
                         img

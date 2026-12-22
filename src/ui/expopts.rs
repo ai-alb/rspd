@@ -291,7 +291,7 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState) -> bool {
     }
 
     heading(ui, &mut first, "Document info");
-    look::check(ui, &mut prefs.meta_strip, "Remove all document info", "The file gets no title, author, subject, keywords or program name");
+    look::check(ui, &mut prefs.meta_strip, "Remove all document info", "The file gets no title, author, subject, keywords or program name. Location, camera and dates are taken out of JPEG pictures");
     ui.add_space(6.0);
     ui.add_enabled_ui(!prefs.meta_strip, |ui| {
         for (label, hint, value, salt) in [
