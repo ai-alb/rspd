@@ -253,6 +253,10 @@ impl Select {
         if self.why.is_none() && self.text().is_some() {
             return y;
         }
+        // the reader looked and found nothing: the top bar says so, and reading again gives the same (the result is kept)
+        if matches!(&*lock(&self.scan), Job::Done(_)) {
+            return y;
+        }
         let mut y = chrome::section(&painter, panel, y, "TEXT");
         if let Some(why) = self.why {
             return chrome::note(&painter, panel, y, why);
@@ -264,7 +268,6 @@ impl Select {
             let g = lock(&self.scan);
             let news = match &*g {
                 Job::Failed(why) => Some(why.clone()),
-                Job::Done(_) => Some("The reader found no words on this page.".to_owned()),
                 _ => None,
             };
             (matches!(*g, Job::Running), news)
