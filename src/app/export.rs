@@ -213,7 +213,7 @@ impl App {
 
     fn export_done(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Saved { path, pages, files, bytes, made, dropped, notes, signs } => {
+            Outcome::Saved { path, pages, files, bytes, made, dropped, notes, signs, over } => {
                 let s = if pages == 1 { "" } else { "s" };
                 let mut note = String::new();
                 // R81: comments and drawings that are not in the saved file
@@ -226,6 +226,11 @@ impl App {
                 // I2: links that point to a page that is not in the file, or that do something other than open a page or an address
                 if dropped > 0 {
                     note.push_str(&format!(" {dropped} link{} left out (page not in the file, not allowed, or under a black box).", if dropped == 1 { "" } else { "s" }));
+                }
+                // I21: said, never silent
+                if over > 0 {
+                    let which = if files == 1 { "The file is".to_owned() } else { format!("{over} of {files} PDFs are") };
+                    note.push_str(&format!(" {which} still over the target size: this is the smallest that could be made. Only scans and pictures can be made smaller."));
                 }
                 // R29: a password PDF was opened with its password; its pages are saved without it
                 if self.items.iter().any(|item| item.page.source().is_some_and(|s| matches!(s.kind, SourceKind::Pdf { locked: true, .. }))) {

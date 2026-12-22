@@ -2,6 +2,7 @@ pub mod clean;
 pub mod copier;
 pub mod estimate;
 mod exif;
+pub mod fit;
 pub mod forms;
 pub mod imgest;
 pub mod imgfacts;

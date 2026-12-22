@@ -27,6 +27,15 @@ const MARGINS: [(u32, &str, &str); 3] = [(0, "None", ""), (18, "Small", ""), (36
 
 const SHRINKS: [(u32, &str, &str); 4] = [(0, "Off", "Scans are copied as they are"), (150, "150 dpi", "Small file, fine for reading on screen"), (200, "200 dpi", "Good for reading and printing"), (300, "300 dpi", "Large file, sharp print")];
 
+const TARGETS: [(u32, &str, &str); 6] = [
+    (0, "Off", "The file is as big as the settings above make it"),
+    (1, "1 MB", "At most 1 000 000 bytes"),
+    (2, "2 MB", "At most 2 000 000 bytes"),
+    (5, "5 MB", "At most 5 000 000 bytes"),
+    (10, "10 MB", "At most 10 000 000 bytes"),
+    (20, "20 MB", "At most 20 000 000 bytes"),
+];
+
 /// Click-to-insert pieces of the file name pattern, with what each one stands for.
 const TOKENS: [(&str, &str); 4] = [
     ("{name}", "The Filename box"),
@@ -103,7 +112,8 @@ pub fn summary(p: &Prefs, name: &str) -> String {
         let fit = if p.pdf_fit && !matches!(p.pdf_size, Size::FitA4 | Size::Fit) { " \u{b7} PDF pages resized" } else { "" };
         let text = if p.pdf_ocr { " \u{b7} OCR text added" } else { "" };
         let info = if p.meta_strip { " \u{b7} no document info" } else { "" };
-        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}{info}");
+        let cap = if p.pdf_target > 0 { format!(" \u{b7} max {} MB", p.pdf_target) } else { String::new() };
+        return format!("{size} \u{b7} {margin} \u{b7} {data}{fit}{text}{info}{cap}");
     }
     let mut parts: Vec<String> = Vec::new();
     if p.format == Format::Originals {
@@ -164,7 +174,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                 let changed = if prefs.bar_images {
                     prefs.dpi != d.dpi || prefs.quality != d.quality || prefs.pattern != d.pattern || prefs.zip != d.zip
                 } else {
-                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_shrink != d.pdf_shrink || prefs.shrink_quality != d.shrink_quality || prefs.shrink_text != d.shrink_text || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
+                    prefs.pdf_size != d.pdf_size || prefs.pdf_orient != d.pdf_orient || prefs.pdf_margin != d.pdf_margin || prefs.pdf_mode != d.pdf_mode || prefs.pdf_quality != d.pdf_quality || prefs.pdf_shrink != d.pdf_shrink || prefs.shrink_quality != d.shrink_quality || prefs.shrink_text != d.shrink_text || prefs.pdf_target != d.pdf_target || prefs.pdf_fit != d.pdf_fit || prefs.pdf_ocr != d.pdf_ocr || prefs.ocr_cpu != d.ocr_cpu || prefs.ocr_medium != d.ocr_medium
                 };
                 look::button_row(ui, |ui| {
                     if look::flow(ui, Role::Secondary, None, "Done", "Close; the settings are remembered (Esc)", true) {
@@ -173,7 +183,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                     let (tip, reset) = if prefs.bar_images {
                         ("Back to the default size, quality, name pattern and target", true)
                     } else {
-                        ("Back to the default page size, orientation, margin, PDF pages, picture data, quality, shrink and text", false)
+                        ("Back to the default page size, orientation, margin, PDF pages, picture data, quality, shrink, target size and text", false)
                     };
                     if look::flow(ui, Role::Danger, None, "Reset", tip, changed) {
                         if reset {
@@ -190,6 +200,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs, name: &str, at: Rect, bar: R
                             prefs.pdf_shrink = d.pdf_shrink;
                             prefs.shrink_quality = d.shrink_quality;
                             prefs.shrink_text = d.shrink_text;
+                            prefs.pdf_target = d.pdf_target;
                             prefs.pdf_fit = d.pdf_fit;
                             prefs.pdf_ocr = d.pdf_ocr;
                             prefs.ocr_cpu = d.ocr_cpu;
@@ -267,6 +278,11 @@ fn pdf(ui: &mut egui::Ui, prefs: &mut Prefs, text: &TextState, inspect: &mut boo
     });
     ui.add_space(4.0);
     muted(ui, "Scanned pages (a PDF page that is one picture, and picture files) are shrunk to no more than this many pixels per inch and never bigger than before. Other pages are not changed by this setting.");
+
+    heading(ui, &mut first, "Target size");
+    choose(ui, &TARGETS, &mut prefs.pdf_target);
+    ui.add_space(4.0);
+    muted(ui, if prefs.pdf_target == 0 { "Each PDF can be held under a size. Detail of scans and pictures is lowered step by step until it fits." } else { "Scans and pictures lose detail step by step until the file fits. Takes longer. The size shown at the bottom is before this." });
 
     heading(ui, &mut first, "OCR");
     ui.add_enabled_ui(matches!(text, TextState::Ready), |ui| {

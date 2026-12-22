@@ -10,9 +10,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::fit;
 use super::names;
 use super::ocr;
 use super::pdf::{self, Options};
+use super::sink::Count;
 use super::zip;
 use crate::model::page::Page;
 
@@ -41,7 +43,7 @@ pub enum Made {
 
 /// How a job ended.
 pub enum Outcome {
-    Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made, dropped: usize, notes: usize, signs: usize },
+    Saved { path: PathBuf, pages: usize, files: usize, bytes: usize, made: Made, dropped: usize, notes: usize, signs: usize, over: usize },
     /// The OCR button ended: `read` of `want` pages, in `secs` seconds.
     Read { read: usize, want: usize, secs: u64, cancelled: bool },
     /// An image export ended (done, or cancelled with some files already saved).
@@ -218,6 +220,8 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
         },
     }
     let (mut base, mut bytes) = (0, 0);
+    // PDFs that stayed over the target size
+    let mut over = 0;
     let mut dropped = pdf::Left::default();
     // steps per page: 2 when the text of the pages is read before the file is written
     let k = if base_options.ocr.is_some() { 2 } else { 1 };
@@ -243,15 +247,46 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
             }
         }
         let first = base * k + (k - 1) * part.list.len();
+        // target size: the settings are tried into a counter first; the bar shares the part's pages among the tries
+        let mut tries = 1;
+        if options.target > 0 {
+            let steps = fit::ladder(&options);
+            tries = steps.len() + 1;
+            let len = part.list.len();
+            let picked = fit::choose(steps.len(), options.target, |t| {
+                let mut progress = |n: usize, _total: usize| {
+                    done.store(first + (t * len + n) / tries, Ordering::Relaxed);
+                    repaint();
+                    !cancel.load(Ordering::Relaxed)
+                };
+                pdf::build(&part.list, &steps[t], &mut Count(0), &mut pdf::Left::default(), &mut progress)
+            });
+            match picked {
+                Ok((t, fits)) => {
+                    over += usize::from(!fits);
+                    options = steps[t].clone();
+                }
+                Err(e) if e == pdf::CANCELLED => {
+                    abandon(&mut zipw, target, folder.as_deref(), &parts[..i]);
+                    return Outcome::Cancelled;
+                }
+                Err(e) => {
+                    abandon(&mut zipw, target, None, &[]);
+                    return Outcome::Failed(after_saved(e, folder.as_deref(), i));
+                }
+            }
+        }
+        let len = part.list.len();
         let mut progress = |n: usize, _total: usize| {
-            done.store(first + n, Ordering::Relaxed);
+            // the last share of the bar is the real file
+            done.store(first + ((tries - 1) * len + n) / tries, Ordering::Relaxed);
             repaint();
             !cancel.load(Ordering::Relaxed)
         };
         if let Target::Pdf(path) = target {
             let pages = base + part.list.len();
             return match build_to_file(path, &part.list, &options, &mut dropped, &mut progress) {
-                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf, dropped: dropped.links, notes: dropped.notes, signs: dropped.signs },
+                Ok(size) => Outcome::Saved { path: path.clone(), pages, files: 1, bytes: size as usize, made: Made::Pdf, dropped: dropped.links, notes: dropped.notes, signs: dropped.signs, over },
                 Err(e) if e == pdf::CANCELLED => Outcome::Cancelled,
                 Err(e) => Outcome::Failed(e),
             };
@@ -301,13 +336,13 @@ fn run(parts: &[Part], target: &Target, base_options: &Options, done: &AtomicUsi
     }
     match (target, zipw.take()) {
         (Target::Zip(path), Some(w)) => match w.finish() {
-            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip, dropped: dropped.links, notes: dropped.notes, signs: dropped.signs },
+            Ok(()) => Outcome::Saved { path: path.clone(), pages: base, files: parts.len(), bytes, made: Made::Zip, dropped: dropped.links, notes: dropped.notes, signs: dropped.signs, over },
             Err(e) => {
                 let _ = std::fs::remove_file(path);
                 Outcome::Failed(save_error(path, &e))
             }
         },
-        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder, dropped: dropped.links, notes: dropped.notes, signs: dropped.signs },
+        (Target::Zip(path), None) => Outcome::Saved { path: folder.unwrap_or_else(|| path.with_extension("")), pages: base, files: parts.len(), bytes, made: Made::Folder, dropped: dropped.links, notes: dropped.notes, signs: dropped.signs, over },
         (Target::Pdf(_), _) => Outcome::Failed("There is nothing to save.".into()),
     }
 }

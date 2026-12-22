@@ -83,12 +83,14 @@ pub struct Options {
     pub meta: Meta,
     /// Shrink the pictures of scan pages (I14), `None` = copy as they are.
     pub shrink: Option<super::shrink::Shrink>,
+    /// Most bytes a saved PDF should have (I21), 0 = no limit. Used by the export job (`fit`), not by `build`.
+    pub target: u64,
 }
 
 impl Default for Options {
     /// The html defaults: fit to image (max A4), auto, small margin.
     fn default() -> Self {
-        Self { remove: 0, size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None, meta: Meta::default(), shrink: None }
+        Self { remove: 0, size: Size::FitA4, orient: Orient::Auto, margin: 18.0, mode: Mode::Original, quality: 92, fit_pdf: false, title: "combined".into(), text: None, ocr: None, meta: Meta::default(), shrink: None, target: 0 }
     }
 }
 

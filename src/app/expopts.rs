@@ -99,7 +99,7 @@ impl App {
         if p.meta_strip {
             remove |= inspect::bit(inspect::DOC) | inspect::bit(inspect::PICTURE);
         }
-        Options { remove, size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit,
+        Options { remove, target: u64::from(p.pdf_target) * 1_000_000, size: p.pdf_size, orient: p.pdf_orient, margin: p.pdf_margin as f32, mode: p.pdf_mode, quality: p.pdf_quality.round().clamp(50.0, 100.0) as u8, fit_pdf: p.pdf_fit,
             shrink: (p.pdf_shrink > 0).then(|| crate::export::shrink::Shrink { dpi: p.pdf_shrink, quality: p.shrink_quality.round().clamp(50.0, 100.0) as u8, text: p.shrink_text }),
             meta: Meta { title: clean(&p.meta_title), author: clean(&p.meta_author), subject: clean(&p.meta_subject), keywords: clean(&p.meta_keywords), strip: remove & inspect::bit(inspect::DOC) != 0 },
             ..Options::default()
