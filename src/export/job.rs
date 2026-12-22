@@ -62,6 +62,8 @@ pub struct Job {
     pub title: &'static str,
     /// Steps counted for each page in `done` / `total` (2 when the text of the pages is read first).
     pub per_page: usize,
+    /// The job writes a `.rspdf-tmp` file (one PDF saved to disk).
+    pub temp_file: bool,
     /// When it started, for the time shown with the progress.
     pub began: std::time::Instant,
 }
@@ -78,8 +80,10 @@ impl Job {
             (false, _) => "Reading text, creating PDF",
             (true, _) => "Reading text, creating PDFs",
         };
+        let temp_file = matches!(target, Target::Pdf(_));
         let mut job = Job::spawn(pages * per_page, title, repaint, move |done, cancel, repaint| run(&parts, &target, &options, done, cancel, repaint));
         job.per_page = per_page;
+        job.temp_file = temp_file;
         job
     }
 
@@ -97,7 +101,7 @@ impl Job {
             let _ = tx.send(outcome);
             repaint();
         });
-        Job { rx, done, cancel, total, title, per_page: 1, began: std::time::Instant::now() }
+        Job { rx, done, cancel, total, title, per_page: 1, temp_file: false, began: std::time::Instant::now() }
     }
 
     /// Pages finished so far.
