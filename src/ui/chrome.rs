@@ -181,6 +181,8 @@ pub fn top_bar(ui: &mut Ui, z: &Zones, top: &Top) -> Option<TopAct> {
             let pill = Rect::from_min_size(pos2(save.left() - 12.0 - w, cy - 13.0), vec2(w, 26.0));
             painter.rect(pill, 13.0, theme::SURF2, Stroke::new(1.0, theme::LINE2), StrokeKind::Inside);
             painter.galley(pos2(pill.left() + 10.0, cy - g.size().y / 2.0), g, *colour);
+            // the whole line, also when the pill cuts it short
+            ui.interact(pill, ui.make_persistent_id("ocr pill"), Sense::hover()).on_hover_text(words.as_str());
         }
     }
     out

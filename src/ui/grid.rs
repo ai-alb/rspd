@@ -111,6 +111,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     if mouse.marquee.as_ref().is_some_and(|mq| mq.released) {
         mouse.marquee = None;
     }
+    mouse.follow_list(items.iter().map(|item| item.page.id));
     let mut action = None;
     let avail = ui.available_width();
     let m = metrics(avail, card_min);
@@ -261,12 +262,13 @@ fn pointer(ui: &egui::Ui, items: &[Item], mouse: &mut Mouse, bg: &Response, star
         let grab = ui
             .input(|i| i.pointer.press_origin())
             .map_or(vec2(m.card_w / 2.0, m.card_h / 2.0), |o| o - card_rect(area.min, m, from).min);
-        mouse.drag = Some(Drag { from, over: None, grab, pos: HashMap::new() });
+        mouse.drag = Some(Drag { page: items[from].page.id, from, over: None, grab, pos: HashMap::new() });
         mouse.marquee = None;
     } else if mouse.drag.is_none() && mouse.marquee.is_none() && bg.drag_started_by(PointerButton::Primary) {
         if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
             let base = items.iter().map(|item| additive && item.sel).collect();
-            mouse.marquee = Some(Marquee { start: origin - area.min, base, released: false });
+            let ids = items.iter().map(|item| item.page.id).collect();
+            mouse.marquee = Some(Marquee { start: origin - area.min, base, ids, released: false });
         }
     }
 

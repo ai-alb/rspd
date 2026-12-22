@@ -126,7 +126,8 @@ impl Select {
             Job::Running => Some((format!("Reading this page\u{2026}{}", self.clock.label()), false)),
             Job::Done(c) if c.is_empty() => Some((format!("OCR found no words{}", self.clock.label()), false)),
             Job::Done(_) => Some((format!("Text read (OCR){}", self.clock.label()), true)),
-            Job::Failed(_) => Some(("OCR failed (see side panel)".to_owned(), false)),
+            // the reason is in the bar itself: a narrow window has no side panel (R116)
+            Job::Failed(why) => Some((format!("OCR failed: {why}"), false)),
         }
     }
 

@@ -196,6 +196,8 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     let mut fit_again = false;
     let mut dragged = Vec2::ZERO;
     let zoom_now = view.zoom;
+    // read before the menu gets the keys: it closes on Esc without using the key up (R111)
+    let menu_open = egui::Popup::is_any_open(ctx);
     egui::Area::new(Id::unique("preview area")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, bg) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         let painter = ui.painter().clone();
@@ -286,7 +288,9 @@ pub fn show(ctx: &egui::Context, thumbs: &mut Thumbs, items: &[Item], index: usi
     }
     if matches!(answer, Answer::Waiting) {
         let (esc, left, right) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
-        if esc {
+        if esc && menu_open {
+            // that press was for the menu
+        } else if esc {
             // Esc first drops a selection of text, then closes
             if !view.select.as_mut().is_some_and(Select::clear) {
                 answer = Answer::Close;

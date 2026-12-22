@@ -16,6 +16,8 @@ const SPEED: f32 = 600.0;
 
 /// A card being dragged (html `dragFrom`) and the card the pointer is over now.
 pub struct Drag {
+    /// The page held: `from` follows it when the list changes under the pointer (keys, files still being added).
+    pub page: u64,
     pub from: usize,
     pub over: Option<usize>,
     /// Where the pointer took hold of the card, from the card's top left: the ghost keeps this offset.
@@ -30,8 +32,30 @@ pub struct Marquee {
     pub start: Vec2,
     /// Selection at the start (only with Ctrl or Shift held: the pages selected then stay selected), one flag per page.
     pub base: Vec<bool>,
+    /// The pages (ids, in order) `base` belongs to: the marquee ends when the list changes.
+    pub ids: Vec<u64>,
     /// The button is up: the last result is out, the grid drops this on the next frame.
     pub released: bool,
+}
+
+impl Mouse {
+    /// Call before the grid uses the list: a held page is found again by its id, a gone one ends the drag; a marquee
+    /// ends when the list is not the one it began on.
+    pub fn follow_list(&mut self, ids: impl Iterator<Item = u64> + Clone) {
+        if let Some(d) = &mut self.drag {
+            let len = ids.clone().count();
+            match ids.clone().position(|id| id == d.page) {
+                Some(at) => {
+                    d.from = at;
+                    d.over = d.over.filter(|&to| to < len);
+                }
+                None => self.drag = None,
+            }
+        }
+        if self.marquee.as_ref().is_some_and(|mq| !mq.ids.iter().copied().eq(ids)) {
+            self.marquee = None;
+        }
+    }
 }
 
 /// What the mouse is doing in the grid. At most one of the two is set.

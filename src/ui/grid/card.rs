@@ -137,9 +137,10 @@ fn card_tip(page: &Page) -> String {
     }
 }
 
-/// Where the strip goes: right of the frame, inside the grid at its right edge.
+/// Where the strip goes: right of the frame; where the grid ends there, left of it, so that it does not cover the page.
 pub(super) fn strip_rect(frame: Rect, area: Rect) -> Rect {
-    let x = (frame.right() + STRIP_OFF).min(area.right() - STRIP_W);
+    let right = frame.right() + STRIP_OFF;
+    let x = if right + STRIP_W <= area.right() { right } else { (frame.left() - STRIP_OFF - STRIP_W).max(area.left()) };
     let h = 5.0 * STRIP_BTN + 2.0 * STRIP_PAD;
     // a low page in the last row: the strip moves up, so that delete is not cut off
     let y = frame.top().min(area.bottom() - h).max(area.top());
