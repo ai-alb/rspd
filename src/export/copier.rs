@@ -35,31 +35,11 @@ const MAX_QUADS: usize = 1_000;
 /// Keys of a link annotation that are copied as they are.
 const LINK_KEYS: [&[u8]; 9] = [b"Rect", b"Border", b"BS", b"C", b"F", b"H", b"QuadPoints", b"Contents", b"AP"];
 
-/// Keys left out of every copied dict and stream in scrub mode (R6a): carriers of text that is not drawn (XMP and
-/// private data, thumbnails, structure text) and so can hold the words of a black box.
-const SCRUB_KEYS: [&[u8]; 8] = [b"Metadata", b"PieceInfo", b"StructParent", b"StructParents", b"LastModified", b"Thumb", b"Alt", b"ActualText"];
-
 /// A hidden text layer for a copied page: its content stream (written already) and the shared font object.
 #[derive(Clone, Copy)]
 pub struct Layer {
     pub stream: Ref,
     pub font: Ref,
-}
-
-/// A page's content stream rewritten by text edits (written already) and the fonts of its new text, when it has any.
-#[derive(Clone)]
-pub struct Edit {
-    pub stream: Ref,
-    /// Resource name and font object of each style the new text uses.
-    pub fonts: Vec<(String, Ref)>,
-    /// Resource name and object of each picture painted under a black box (R3c).
-    pub images: Vec<(String, Ref)>,
-    /// Names of the page's own pictures that are not written (their pixels must not stay in the file).
-    pub dropped: Vec<Vec<u8>>,
-    /// Scrub mode (R6a): names the new content draws with `Do`; XObjects of the page with other names are left out.
-    pub used: Option<Vec<Vec<u8>>>,
-    /// Codes each font lost under black boxes (R6b): the font is written again with `/Widths` and `/ToUnicode` scrubbed.
-    pub font_cuts: Vec<crate::textedit::FontCut>,
 }
 
 /// What a link does, after the safety filter.
@@ -81,8 +61,6 @@ pub struct Copier<'a> {
     queue: Vec<(ObjRef, Ref)>,
     /// Streams copied empty although the file says they hold data: hayro gives no bytes when decrypting fails (R10).
     unreadable: usize,
-    /// Scrub mode (R6a): the export has a black box somewhere, so `SCRUB_KEYS` are not copied (same on every page).
-    scrub: bool,
     /// I14: shrink the picture of scan pages (`None` = copy every stream as it is).
     shrink: Option<Shrink>,
     /// I14: picture object -> size in points of the biggest place a scan page draws it at (the sharpest need wins).
@@ -107,8 +85,8 @@ impl Alloc {
 }
 
 impl<'a> Copier<'a> {
-    pub fn new(pdf: &'a Pdf, source_id: u64, scrub: bool, shrink: Option<Shrink>) -> Self {
-        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, scrub, shrink, sized: HashMap::new(), blocked: Default::default() }
+    pub fn new(pdf: &'a Pdf, source_id: u64, shrink: Option<Shrink>) -> Self {
+        Self { pdf, source_id, names: Names::new(pdf), map: HashMap::new(), queue: Vec::new(), unreadable: 0, shrink, sized: HashMap::new(), blocked: Default::default() }
     }
 
     pub fn pdf(&self) -> &'a Pdf {
@@ -138,22 +116,13 @@ impl<'a> Copier<'a> {
 
     /// Writes the `Link` annotations of `page` (I2) and returns their object numbers; the page lists them.
     /// Must run BEFORE `page` (the page writer holds `out`). A link is left out when its action is not allowed or its
-    /// page is not in the output; each one left out adds 1 to `dropped`. `covered` = the page's user space to device matrix
-    /// and its black boxes (R5b): a link whose box meets a black box is left out too.
-    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize, place: Option<&Place>, covered: Option<(&crate::textedit::Mat, &[crate::textedit::Redact])>) -> Vec<Ref> {
+    /// page is not in the output; each one left out adds 1 to `dropped`.
+    pub fn links(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, targets: &Targets, dropped: &mut usize, place: Option<&Place>) -> Vec<Ref> {
         let mut refs = Vec::new();
         let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return refs };
         for annot in annots.iter::<Dict<'_>>().take(MAX_ANNOTS) {
             if !annot.get::<SrcName<'_>>(b"Subtype").is_some_and(|s| &*s == b"Link") {
                 continue;
-            }
-            if let Some((init, rects)) = covered {
-                // R5b: no usable `Rect` counts as under a box (fail closed)
-                let rect: Vec<f64> = annot.get::<Array<'_>>(b"Rect").map(|a| a.iter::<f64>().take(5).collect()).unwrap_or_default();
-                if crate::textedit::link_meets(init, &rect, rects) {
-                    *dropped += 1;
-                    continue;
-                }
             }
             let go = match self.go_of(&annot) {
                 None => continue,
@@ -226,9 +195,7 @@ impl<'a> Copier<'a> {
 
     /// Writes page `page` as page object `id` under `parent`, turned by `own` degrees on top of its own rotation
     /// (html: base rotation + own turn). The objects it needs are written by `finish`.
-    /// `edited` = the page's content stream rewritten by the text edits (written already): it stands in for the page's own streams;
-    /// its font (new text) goes into the page resources next to the text layer font.
-    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>, edited: Option<Edit>) {
+    pub fn page(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, page: &Page<'_>, id: Ref, parent: Ref, own: u16, annots: &[Ref], place: Option<&Place>, layer: Option<Layer>) {
         // the two small streams around the page's own content (before the page writer holds `out`)
         let wrap = place.map(|pl| {
             let pre = alloc.next();
@@ -257,30 +224,13 @@ impl<'a> Copier<'a> {
         let media = page.media_box();
         let crop = page.crop_box();
         let raw = page.raw();
-        let edited_stream = edited.as_ref().map(|e| e.stream);
         let mut fonts: Vec<(&[u8], Ref)> = Vec::new();
         if let Some(l) = layer {
             fonts.push((FONT_NAME.as_bytes(), l.font));
         }
-        if let Some(e) = &edited {
-            for (name, f) in &e.fonts {
-                fonts.push((name.as_bytes(), *f));
-            }
-        }
-        // R6b: scrubbed copies of the fonts whose text was cut (same resource name, so the page draws with the copy)
-        if let Some(e) = &edited {
-            let res = page.resources();
-            for cut in &e.font_cuts {
-                if let Some(fd) = res.fonts.get::<Dict<'_>>(cut.font.as_slice()) {
-                    if let Some(copy) = super::fontscrub::write(out, alloc, self, &fd, cut) {
-                        fonts.push((cut.font.as_slice(), copy));
-                    }
-                }
-            }
-        }
-        let images: Vec<(&[u8], Ref)> = edited.as_ref().map(|e| e.images.iter().map(|(n, r)| (n.as_bytes(), *r)).collect()).unwrap_or_default();
-        let dropped: &[Vec<u8>] = edited.as_ref().map_or(&[][..], |e| e.dropped.as_slice());
-        let used: Option<&[Vec<u8>]> = edited.as_ref().and_then(|e| e.used.as_deref());
+        let images: Vec<(&[u8], Ref)> = Vec::new();
+        let dropped: &[Vec<u8>] = &[];
+        let used: Option<&[Vec<u8>]> = None;
         let mut w = out.page(id);
         w.parent(parent);
         match place {
@@ -307,9 +257,7 @@ impl<'a> Copier<'a> {
                 // [prefix, the page's own streams, suffix]; the own streams are not read or changed
                 let mut list = w.insert(Name(b"Contents")).array();
                 list.push().primitive(pre);
-                if let Some(c) = edited_stream {
-                    list.push().primitive(c);
-                } else if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
+                if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
                         self.value(item, list.push(), alloc, 1);
                     }
@@ -321,9 +269,7 @@ impl<'a> Copier<'a> {
             // the text layer comes after the own streams (only for a page that is not placed)
             None if layer.is_some() => {
                 let mut list = w.insert(Name(b"Contents")).array();
-                if let Some(c) = edited_stream {
-                    list.push().primitive(c);
-                } else if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
+                if let Some(a) = raw.get::<Array<'_>>(b"Contents") {
                     for item in a.raw_iter() {
                         self.value(item, list.push(), alloc, 1);
                     }
@@ -335,9 +281,7 @@ impl<'a> Copier<'a> {
                 }
             }
             None => {
-                if let Some(c) = edited_stream {
-                    w.insert(Name(b"Contents")).primitive(c);
-                } else if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
+                if let Some(value) = raw.get_raw::<Object<'_>>(b"Contents") {
                     self.value(value, w.insert(Name(b"Contents")), alloc, 0);
                 }
             }
@@ -402,11 +346,6 @@ impl<'a> Copier<'a> {
         Ok(())
     }
 
-    /// Is `key` left out in scrub mode?
-    fn scrubbed(&self, key: &[u8]) -> bool {
-        self.scrub && SCRUB_KEYS.iter().any(|k| *k == key)
-    }
-
     fn map_ref(&mut self, r: ObjRef, alloc: &mut Alloc) -> Ref {
         if let Some(&to) = self.map.get(&(r.obj_number, r.gen_number)) {
             return to;
@@ -457,7 +396,7 @@ impl<'a> Copier<'a> {
         let mut w = obj.dict();
         for (key, value) in d.entries() {
             // `Parent` would pull the whole page tree of the source into the output
-            if &*key == b"Parent" || (skip_len && &*key == b"Length") || self.scrubbed(&key) {
+            if &*key == b"Parent" || (skip_len && &*key == b"Length") {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, depth);
@@ -534,56 +473,6 @@ impl<'a> Copier<'a> {
         }
     }
 
-    /// R6c-3c(3): the forms `cuts` (drawn from the XObject group `group`) written again with their cut content. Returns the
-    /// new entries for `group` (name, object) and the names of the originals that nothing draws any more (`content` = the cut
-    /// content of the stream that draws them): the caller leaves those out, else the cut text stays in the file. A form dict
-    /// is copied as it is (`/Length`, `/Filter`, `/DecodeParms` aside); a form with its own `/Resources` gets its cut kids
-    /// there. A form that has no `/Resources` of its own draws with its caller's, so kids to swap cannot be written: `Err`.
-    pub fn cut_forms(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, group: &Dict<'_>, cuts: &[crate::textedit::FormCut], content: &[u8]) -> Result<(Vec<(String, Ref)>, Vec<Vec<u8>>), String> {
-        let still = crate::textedit::do_names(content);
-        let (mut adds, mut gone): (Vec<(String, Ref)>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
-        for c in cuts {
-            let orig = group.get::<Stream<'_>>(c.from.as_slice()).ok_or("A form under a black box was not found where the page draws it.")?;
-            let d = orig.dict();
-            let own = d.get::<Dict<'_>>(b"Resources");
-            let (kid_adds, kid_gone) = match &own {
-                Some(r) => {
-                    let kids = r.get::<Dict<'_>>(b"XObject").unwrap_or_default();
-                    self.cut_forms(out, alloc, &kids, &c.kids, &c.data)?
-                }
-                None if c.kids.is_empty() => (Vec::new(), Vec::new()),
-                None => return Err("A form under a black box draws another form with the resources of the page, which the program cannot write again.".to_owned()),
-            };
-            let id = alloc.next();
-            let z = super::imgpage::flate(&c.data);
-            let mut w = out.stream(id, &z);
-            w.filter(Filter::FlateDecode);
-            for (key, value) in d.entries() {
-                let k: &[u8] = &key;
-                if matches!(k, b"Length" | b"Parent" | b"Filter" | b"DecodeParms") || self.scrubbed(k) {
-                    continue;
-                }
-                if k == b"Resources" {
-                    if let Some(r) = &own {
-                        if !kid_adds.is_empty() || !kid_gone.is_empty() {
-                            let imgs: Vec<(&[u8], Ref)> = kid_adds.iter().map(|(n, r)| (n.as_bytes(), *r)).collect();
-                            self.resources_with_fonts(r, w.insert(Name(k)), alloc, &[], &imgs, &kid_gone, None);
-                            continue;
-                        }
-                    }
-                }
-                self.value(value, w.insert(Name(k)), alloc, 1);
-            }
-            drop(w);
-            adds.push((String::from_utf8_lossy(&c.name).into_owned(), id));
-            // the original stays when another `Do` still draws it (the form drawn twice, only one under a box)
-            if !still.iter().any(|n| *n == c.from) {
-                gone.push(c.from.clone());
-            }
-        }
-        Ok((adds, gone))
-    }
-
     fn stream(&mut self, out: &mut Sink<'_>, alloc: &mut Alloc, s: &Stream<'_>, id: Ref, key: (u32, i32)) {
         let data = s.raw_data();
         // I14: the picture of a scan page over the dpi cap, saved smaller (only when the new stream is smaller)
@@ -612,7 +501,7 @@ impl<'a> Copier<'a> {
             if let Some(new) = new {
                 let mut w = out.stream(id, &new.data);
                 for (k, value) in s.dict().entries() {
-                    if SHRINK_SKIP.iter().any(|x| *x == &*k) || self.scrubbed(&k) {
+                    if SHRINK_SKIP.iter().any(|x| *x == &*k) {
                         continue;
                     }
                     self.value(value, w.insert(Name(&k)), alloc, 1);
@@ -630,7 +519,7 @@ impl<'a> Copier<'a> {
         // the dict is written first, so the references inside it are known before the stream body goes out
         let mut w = out.stream(id, &data);
         for (key, value) in s.dict().entries() {
-            if &*key == b"Length" || &*key == b"Parent" || self.scrubbed(&key) {
+            if &*key == b"Length" || &*key == b"Parent" {
                 continue;
             }
             self.value(value, w.insert(Name(&key)), alloc, 1);

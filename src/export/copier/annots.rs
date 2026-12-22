@@ -1,6 +1,6 @@
 //! Comments and drawings of a source page (R81): every annotation that is not a link (`Copier::links` has those) is
 //! carried to the output page. On a page that is resized, straightened or cropped it moves with the page. An export with
-//! a black box carries none of them (a note can quote the words that are cut), and says how many were left out.
+//! cannot be carried and says how many were left out.
 //! Media annotations (sound, film, 3D) are not carried and are counted. Form widgets go to `forms`; a signed signature
 //! stays as a picture (`Stamp`), because a rewritten file cannot keep it valid.
 
@@ -89,10 +89,6 @@ impl<'a> Copier<'a> {
         // a popup window belongs to its note: without the note it is not carried (and not counted on its own)
         let owners: HashSet<(u32, i32)> = notes.iter().filter(|n| !n.popup).filter_map(|n| n.from).collect();
         notes.retain(|n| !n.popup || target(&n.dict, b"Parent").map_or(!n.dict.contains_key(b"Parent"), |p| owners.contains(&p)));
-        if self.scrub {
-            left.notes += notes.iter().filter(|n| !n.popup).count() + widgets.len();
-            return Vec::new();
-        }
         // every note has its number first: they point to each other (`Popup`, `Parent`, `IRT`)
         let ids: Vec<Ref> = notes.iter().map(|_| alloc.next()).collect();
         let new: HashMap<(u32, i32), Ref> = notes.iter().zip(&ids).filter_map(|(n, id)| n.from.map(|f| (f, *id))).collect();

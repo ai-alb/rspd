@@ -201,9 +201,9 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     return Err(format!("\"{}\" is not a PDF.", source.name));
                 };
                 let src_page = pdf.pages().get(*index).ok_or_else(|| format!("\"{}\" has no page {}.", source.name, index + 1))?;
-                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, false, o.shrink));
+                let copier = copiers.entry(source.id).or_insert_with(|| Copier::new(pdf, source.id, o.shrink));
                 let place = place::place(src_page, *own, o, page.skew_deg(), page.keep.as_ref()).map_err(|why| format!("\"{}\" page {} cannot be cropped. {why}", source.name, index + 1))?;
-                let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref(), None);
+                let mut annots = copier.links(&mut out, &mut alloc, src_page, &targets, &mut dropped.links, place.as_ref());
                 annots.extend(copier.notes(&mut out, &mut alloc, src_page, id, place.as_ref(), &mut form, dropped));
                 // the hidden text layer, in the user space of the page as it is written (crop box, turned)
                 let layer = match (&o.text, &place) {
@@ -215,7 +215,7 @@ fn build_pdf(list: &[(Arc<Page>, u16)], o: &Options, w: &mut dyn Write, dropped:
                     }),
                     _ => None,
                 };
-                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer, None);
+                copier.page(&mut out, &mut alloc, src_page, id, tree, *own, &annots, place.as_ref(), layer);
             }
             PageSrc::Image { source } => {
                 let SourceKind::Image { data, info } = &source.kind else {
