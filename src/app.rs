@@ -396,6 +396,10 @@ impl App {
         let to = to as usize;
         if alt && step.abs() == 1 {
             self.move_page(from, to);
+            // the strip goes with the page
+            if self.mouse.strip.is_some() {
+                self.mouse.follow = self.items.get(to).map(|it| (it.page.id, None));
+            }
         }
         self.focus = Some(to);
         self.reveal = Some(to);

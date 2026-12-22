@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, vec2, Painter, Rect, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, vec2, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 use super::theme;
 
@@ -41,6 +41,9 @@ pub struct Mouse {
     pub marquee: Option<Marquee>,
     /// The button strip shown last frame: its page and the area that keeps it open.
     pub strip: Option<(u64, Rect)>,
+    /// Page just moved by Alt + arrows while a strip showed: it has the strip. With the pointer's place then
+    /// (`None` = not seen by the grid yet).
+    pub follow: Option<(u64, Option<Pos2>)>,
 }
 
 /// Scrolls the grid while the pointer is within `EDGE` of the top or bottom of `view`.

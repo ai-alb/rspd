@@ -34,8 +34,10 @@ pub const ZOOM_MIN: f32 = 150.0;
 pub const ZOOM_MAX: f32 = 320.0;
 pub const ZOOM_DEFAULT: f32 = 160.0;
 /// The button strip at the right of the page under the pointer: width, button size, edge space, distance to the frame.
-const STRIP_W: f32 = 38.0;
-const STRIP_BTN: f32 = 32.0;
+const STRIP_W: f32 = 48.0;
+const STRIP_BTN: f32 = 42.0;
+/// Side of an icon in the strip.
+const STRIP_ICON: f32 = 24.0;
 const STRIP_PAD: f32 = 3.0;
 const STRIP_OFF: f32 = 6.0;
 /// Space between the page and its frame.
@@ -124,6 +126,10 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
     // the pointer on the strip keeps its card, even where the strip lies over the next card
     let held = mouse.strip.filter(|&(_, at)| idle && ui.rect_contains_pointer(at)).map(|(id, _)| id);
     let mut top = None;
+    // a page moved by the keys keeps the strip until the pointer moves or is pressed
+    let (at, pressed) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_pressed()));
+    let follow = mouse.follow.take().filter(|f| idle && !pressed && (f.1.is_none() || f.1 == at)).map(|f| f.0);
+    mouse.follow = follow.map(|id| (id, at));
     // while a card is dragged the cards show the order a drop on the target would give (display position -> index)
     let preview: Option<Vec<usize>> = mouse.drag.as_ref().and_then(|d| d.over.map(|to| edit::preview_order(items, d.from, to)));
     let dt = ui.input(|i| i.stable_dt).min(0.05);
@@ -155,7 +161,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item], show_orig: bool, thumbs: &mut Thu
             let thumb = thumbs.get(item.page.key);
             let ring = nav.ring && nav.focus == Some(index);
             let faded = from_drag.is_some_and(|from| index == from || (block && item.sel));
-            let hovered = held.map_or_else(|| ui.rect_contains_pointer(rect), |id| id == item.page.id);
+            let hovered = follow.or(held).map_or_else(|| ui.rect_contains_pointer(rect), |id| id == item.page.id);
             let cell = Cell { m: &m, index, number: place, show_orig, ring, faded, hovered };
             let frame = card(ui, rect, &cell, item, thumb, &mut action, &mut started);
             if idle && hovered {
@@ -480,7 +486,10 @@ fn card_tip(page: &Page) -> String {
 /// Where the strip goes: right of the frame, inside the grid at its right edge.
 fn strip_rect(frame: Rect, area: Rect) -> Rect {
     let x = (frame.right() + STRIP_OFF).min(area.right() - STRIP_W);
-    Rect::from_min_size(pos2(x, frame.top()), vec2(STRIP_W, 5.0 * STRIP_BTN + 2.0 * STRIP_PAD))
+    let h = 5.0 * STRIP_BTN + 2.0 * STRIP_PAD;
+    // a low page in the last row: the strip moves up, so that delete is not cut off
+    let y = frame.top().min(area.bottom() - h).max(area.top());
+    Rect::from_min_size(pos2(x, y), vec2(STRIP_W, h))
 }
 
 /// Rotate clockwise, rotate counter-clockwise, preview, duplicate, delete last (user s160). Nothing lies on the page
@@ -528,7 +537,7 @@ fn button(ui: &mut egui::Ui, rect: Rect, id: Id, icon: Glyph, tip: &str, danger:
         }
     }
     painter.rect(rect, 8.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
-    glyph::draw(painter, rect.shrink(rect.width() * 6.0 / 24.0), icon, colour);
+    glyph::draw(painter, Rect::from_center_size(rect.center(), vec2(STRIP_ICON, STRIP_ICON)), icon, colour);
     let clicked = response.clicked();
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
     clicked
